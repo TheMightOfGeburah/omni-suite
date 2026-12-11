@@ -1,0 +1,17 @@
+{
+  "description": "Optional user pack overrides. Save as $OMNI_HOME/packs.json to extend built-in domain packs.",
+  "packs": {
+    "data-engineering": {
+      "description": "SQL, warehouse, and ETL MCP servers",
+      "servers": ["postgres", "bigquery", "dbt", "sqlite"]
+    },
+    "browser-qa": {
+      "description": "Browser automation and visual QA servers",
+      "servers": ["playwright", "chrome-devtools", "puppeteer"]
+    },
+    "cloud-ops": {
+      "description": "Cloud deployment and infrastructure servers",
+      "servers": ["cloudflare", "vercel", "docker", "kubernetes"]
+    }
+  }
+}

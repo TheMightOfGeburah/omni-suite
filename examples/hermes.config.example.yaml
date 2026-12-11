@@ -1,0 +1,20 @@
+# Example Hermes Agent configuration (~/.hermes/config.yaml)
+# Configure provider credentials via environment variables (never commit raw keys).
+
+model:
+  provider: openai-compatible
+  base_url: "${OMNI_ROUTER_BASE_URL}"
+  api_key_env: "OMNI_ROUTER_API_KEY"
+
+mcp_servers:
+  omni-orchestrator:
+    command: omni-gateway
+    args: []
+    env:
+      OMNI_ORCHESTRATOR_MODE: "gateway"
+      OMNI_META_COMPACT: "1"
+  omni-harness:
+    command: omni-harness
+    args:
+      - "--transport"
+      - "stdio"

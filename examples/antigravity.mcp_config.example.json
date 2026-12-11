@@ -1,0 +1,33 @@
+{
+  "mcpServers": {
+    "omni-orchestrator": {
+      "command": "omni-gateway",
+      "args": [],
+      "env": {
+        "OMNI_ORCHESTRATOR_MODE": "gateway",
+        "OMNI_META_COMPACT": "1"
+      },
+      "disabled": false
+    },
+    "omni-harness": {
+      "command": "omni-harness",
+      "args": ["--transport", "stdio"],
+      "env": {},
+      "disabled": false
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"],
+      "env": {},
+      "disabled": true
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "disabled": true
+    }
+  }
+}

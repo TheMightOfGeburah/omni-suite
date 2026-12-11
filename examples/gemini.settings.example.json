@@ -1,0 +1,18 @@
+{
+  "theme": "Default",
+  "mcpServers": {
+    "omni-orchestrator": {
+      "command": "omni-gateway",
+      "args": [],
+      "env": {
+        "OMNI_ORCHESTRATOR_MODE": "gateway",
+        "OMNI_META_COMPACT": "1"
+      }
+    },
+    "omni-harness": {
+      "command": "omni-harness",
+      "args": ["--transport", "stdio"],
+      "env": {}
+    }
+  }
+}

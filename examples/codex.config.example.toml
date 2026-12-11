@@ -1,0 +1,16 @@
+# Example Codex CLI configuration (~/.codex/config.toml)
+# Uses Omni Gateway in compact 5-tool mode to keep MCP prompt overhead minimal.
+
+model_reasoning_effort = "medium"
+
+[mcp_servers.omni-orchestrator]
+command = "omni-gateway"
+args = []
+
+[mcp_servers.omni-orchestrator.env]
+OMNI_ORCHESTRATOR_MODE = "gateway"
+OMNI_META_COMPACT = "1"
+
+[mcp_servers.omni-harness]
+command = "omni-harness"
+args = ["--transport", "stdio"]

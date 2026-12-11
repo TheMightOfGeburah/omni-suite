@@ -1,0 +1,152 @@
+"""Cross-platform environment diagnostics and actionable setup advisor (``omni-doctor``)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from . import __version__, get_omni_home, mcp_profiles, token_telemetry
+from .collaboration import detect_peers
+
+DIAGNOSTIC_RUNTIMES: Tuple[str, ...] = (
+    "node",
+    "bun",
+    "uv",
+    "pnpm",
+    "git",
+    "gh",
+    "rg",
+    "fd",
+    "jq",
+    "fzf",
+    "sqlite3",
+)
+
+OMNI_CLIS: Tuple[str, ...] = (
+    "omni-setup",
+    "omni-doctor",
+    "omni-mcp-profile",
+    "omni-gateway",
+    "omni-run",
+    "omni-tokens",
+    "omni-harness",
+    "omni-collab",
+)
+
+
+def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Collect cross-platform diagnostics without reading or returning any credentials."""
+    omni_home = get_omni_home()
+    runtimes = {
+        name: {"available": bool(shutil.which(name)), "path": shutil.which(name) or ""}
+        for name in DIAGNOSTIC_RUNTIMES
+    }
+    omni_entrypoints = {
+        name: {"available": bool(shutil.which(name)), "path": shutil.which(name) or ""}
+        for name in OMNI_CLIS
+    }
+    peer_clis = detect_peers()
+    client_audit = mcp_profiles.cross_client_mcp_audit(home_dir=home_dir)
+    profile_status = mcp_profiles.get_profile_status()
+    telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
+
+    tips: List[str] = []
+    if not omni_home.exists():
+        tips.append("Initialize Omni Suite directories and registry: omni-setup --profile core-coding --install-gateway")
+    if client_audit["detected_clients"] == 0:
+        tips.append("No AI agent client configs detected yet; pass --config or install an MCP client, then re-run omni-setup.")
+    if profile_status.get("total_count", 0) > 10 and not profile_status.get("compact_gateway", False):
+        tips.append(
+            "Consider switching to compact 5-tool gateway mode to cut MCP schema overhead: "
+            "omni-mcp-profile apply core-coding --compact"
+        )
+    if not runtimes["uv"]["available"]:
+        tips.append("Optional: install 'uv' for fast isolated Python virtual environments.")
+    if not runtimes["rg"]["available"]:
+        tips.append("Optional: install ripgrep ('rg') for faster workspace code search.")
+    if not tips:
+        tips.append("Environment looks healthy! Run 'omni-tokens bench' to verify token compression performance.")
+
+    return {
+        "ok": True,
+        "version": __version__,
+        "system": {
+            "platform": sys.platform,
+            "os": platform.system(),
+            "release": platform.release(),
+            "machine": platform.machine(),
+            "python_version": platform.python_version(),
+            "python_executable": sys.executable,
+        },
+        "omni_home": {
+            "path": str(omni_home),
+            "exists": omni_home.exists(),
+            "registry_exists": (omni_home / "registry.json").is_file(),
+        },
+        "runtimes": runtimes,
+        "available_runtimes": sorted(k for k, v in runtimes.items() if v["available"]),
+        "omni_clis": omni_entrypoints,
+        "peer_clis": peer_clis,
+        "detected_ai_clients": client_audit,
+        "mcp_profile": {
+            "active_profile": profile_status.get("active_profile"),
+            "config_path": profile_status.get("config_path"),
+            "config_exists": profile_status.get("config_exists"),
+            "enabled_count": profile_status.get("enabled_count", 0),
+            "total_count": profile_status.get("total_count", 0),
+            "compact_gateway": profile_status.get("compact_gateway", False),
+            "estimated_tokens": profile_status.get("estimated_tokens", 0),
+        },
+        "telemetry": {
+            "total_events": telemetry["total_events"],
+            "total_saved_tokens": telemetry["total_saved_tokens"],
+            "overall_savings_pct": telemetry["overall_savings_pct"],
+            "db_path": telemetry["db_path"],
+        },
+        "recommendations": tips,
+    }
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="omni-doctor", description="Omni Suite cross-platform environment diagnostics")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--home", default=None, help="Optional home directory override for client detection")
+    args = parser.parse_args(argv)
+
+    report = run_doctor(home_dir=args.home)
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        sys_info = report["system"]
+        print(f"Omni Suite v{report['version']} | {sys_info['os']} ({sys_info['machine']}) | Python {sys_info['python_version']}")
+        print(f"OMNI_HOME: {report['omni_home']['path']} (exists={report['omni_home']['exists']})")
+        print(f"Runtimes: {', '.join(report['available_runtimes']) or 'none'}")
+        ai_clients = [k for k, v in report["detected_ai_clients"]["clients"].items() if v["detected"]]
+        print(f"Detected AI client configs: {', '.join(ai_clients) or 'none'}")
+        prof = report["mcp_profile"]
+        print(
+            f"MCP Profile: {prof['active_profile']} | "
+            f"Servers: {prof['enabled_count']}/{prof['total_count']} | "
+            f"Compact gateway: {prof['compact_gateway']} | Est. tokens: ~{prof['estimated_tokens']}"
+        )
+        tel = report["telemetry"]
+        print(
+            f"Telemetry: {tel['total_events']} events | "
+            f"Saved {tel['total_saved_tokens']} tokens ({tel['overall_savings_pct']}%)"
+        )
+        print("Tips:")
+        for tip in report["recommendations"]:
+            print(f"  - {tip}")
+
+    return 0
+
+
+__all__ = ["DIAGNOSTIC_RUNTIMES", "OMNI_CLIS", "run_doctor", "main"]
+
+if __name__ == "__main__":
+    raise SystemExit(main())

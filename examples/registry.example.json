@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Example Omni Gateway downstream MCP server registry. Save as $OMNI_HOME/registry.json.",
+  "servers": {
+    "omni-harness": {
+      "command": "omni-harness",
+      "args": ["--transport", "stdio"],
+      "env": {},
+      "tags": ["core", "coding", "harness", "tokens"],
+      "description": "Omni Suite local harness, CAS file editing, symbol search, memory, and token optimizer"
+    },
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": {},
+      "tags": ["core", "files"],
+      "description": "Read and inspect workspace files via MCP"
+    },
+    "git": {
+      "command": "uvx",
+      "args": ["mcp-server-git"],
+      "env": {},
+      "tags": ["core", "git"],
+      "description": "Repository status, diff, and commit inspection"
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      },
+      "tags": ["devops", "git"],
+      "description": "GitHub issues, pull requests, and repository operations"
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"],
+      "env": {},
+      "tags": ["browser", "web"],
+      "description": "Headless and interactive browser automation"
+    }
+  }
+}

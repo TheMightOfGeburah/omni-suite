@@ -1,0 +1,302 @@
+"""Cross-platform auto-detector and idempotent configurator (``omni-setup``) for
+Antigravity, Claude Code, Claude Desktop, Codex, Gemini CLI, OpenCode, Cursor, and Hermes.
+
+Always creates timestamped backups before modifying any existing config file and
+never deletes user servers or credentials.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as _dt
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from . import ensure_omni_dirs, get_omni_home, mcp_profiles
+
+SUPPORTED_CLIENTS: Tuple[str, ...] = (
+    "antigravity",
+    "claude_code",
+    "claude_desktop",
+    "codex",
+    "gemini_cli",
+    "opencode",
+    "cursor",
+    "hermes",
+)
+
+JSON_MCP_CLIENTS = {"antigravity", "claude_code", "claude_desktop", "gemini_cli", "opencode", "cursor"}
+
+
+def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _backup_file(path: Path, backup_dir: Path) -> Optional[str]:
+    if not path.is_file():
+        return None
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = backup_dir / f"{path.name}.{stamp}.bak"
+    shutil.copy2(path, dest)
+    return str(dest)
+
+
+def _resolve_command(cli_name: str, module_name: str) -> Dict[str, Any]:
+    found = shutil.which(cli_name)
+    if found:
+        return {"command": cli_name, "args": []}
+    return {"command": sys.executable, "args": ["-m", module_name]}
+
+
+def _build_harness_entry() -> Dict[str, Any]:
+    base = _resolve_command("omni-harness", "omni_suite.mcp_server")
+    return {
+        "command": base["command"],
+        "args": [*base["args"], "--transport", "stdio"],
+        "disabled": False,
+    }
+
+
+def _build_gateway_entry(compact: bool = True) -> Dict[str, Any]:
+    base = _resolve_command("omni-gateway", "omni_suite.meta_gateway")
+    return {
+        "command": base["command"],
+        "args": list(base["args"]),
+        "env": {
+            "OMNI_ORCHESTRATOR_MODE": "gateway" if compact else "delta",
+            "OMNI_META_COMPACT": "1" if compact else "0",
+        },
+        "disabled": False,
+    }
+
+
+def _select_clients(clients_arg: str, detected_paths: Dict[str, Path]) -> List[str]:
+    raw = (clients_arg or "auto").strip().lower()
+    if raw == "all":
+        return list(SUPPORTED_CLIENTS)
+    if raw == "auto":
+        found = [name for name in SUPPORTED_CLIENTS if detected_paths[name].is_file()]
+        return found if found else ["antigravity"]
+    selected: List[str] = []
+    for item in raw.split(","):
+        key = item.strip().lower().replace("-", "_")
+        if key not in SUPPORTED_CLIENTS:
+            raise ValueError(f"Unknown client '{item}'. Supported: {', '.join(SUPPORTED_CLIENTS)}")
+        if key not in selected:
+            selected.append(key)
+    return selected
+
+
+def run_setup(
+    *,
+    clients: str = "auto",
+    profile: str = "core-coding",
+    dry_run: bool = False,
+    install_mcp: bool = False,
+    install_gateway: bool = False,
+    config_root: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Run idempotent Omni Suite detection and client configuration."""
+    prof_key = (profile or "core-coding").strip().lower()
+    if prof_key not in mcp_profiles.BASE_PROFILES:
+        return {
+            "ok": False,
+            "error": f"Unknown profile '{profile}'. Valid: {', '.join(mcp_profiles.BASE_PROFILES)}",
+        }
+
+    home_override = Path(config_root).expanduser() if config_root is not None else None
+    detected_paths = mcp_profiles.detect_client_config_paths(home_dir=home_override)
+    target_clients = _select_clients(clients, detected_paths)
+
+    resolved_omni_home = Path(omni_home).expanduser() if omni_home is not None else get_omni_home()
+    backup_dir = resolved_omni_home / "backups"
+    registry_path = resolved_omni_home / "registry.json"
+
+    compact_default = bool(mcp_profiles.BASE_PROFILES[prof_key]["default_compact_gateway"])
+    actions: List[Dict[str, Any]] = []
+
+    if not dry_run:
+        ensure_omni_dirs(resolved_omni_home)
+        if not registry_path.exists():
+            _atomic_write_json(
+                registry_path,
+                {
+                    "version": "1.0",
+                    "servers": {},
+                    "notes": "Add downstream stdio MCP servers here to expose them through omni-gateway.",
+                },
+            )
+
+    for client_name in target_clients:
+        cfg_path = detected_paths[client_name]
+        existed = cfg_path.is_file()
+        action: Dict[str, Any] = {
+            "client": client_name,
+            "config_path": str(cfg_path),
+            "config_existed": existed,
+            "format": cfg_path.suffix.lstrip(".") or "json",
+            "changed": False,
+            "backup_path": None,
+            "notes": [],
+        }
+
+        if client_name not in JSON_MCP_CLIENTS:
+            # Non-JSON configs (Codex TOML / Hermes YAML): report non-destructive guidance
+            action["notes"].append(
+                f"Detected {client_name} ({action['format']}); non-JSON config left untouched. "
+                "See examples/ for ready-to-paste MCP block."
+            )
+            actions.append(action)
+            continue
+
+        if existed:
+            try:
+                original = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+                if not isinstance(original, dict):
+                    original = {}
+            except Exception as exc:
+                action["notes"].append(f"Skipped invalid JSON config: {exc}")
+                actions.append(action)
+                continue
+        else:
+            original = {}
+
+        updated = copy.deepcopy(original)
+        root_key = "mcp" if (client_name == "opencode" and "mcp" in updated) else "mcpServers"
+        if not isinstance(updated.get(root_key), dict):
+            updated[root_key] = {}
+        servers = updated[root_key]
+
+        if install_mcp and "omni-harness" not in servers:
+            servers["omni-harness"] = _build_harness_entry()
+            action["notes"].append("Added omni-harness stdio MCP server")
+        elif install_mcp:
+            action["notes"].append("omni-harness already configured (preserved)")
+
+        if install_gateway and "omni-gateway" not in servers and "omni-orchestrator" not in servers:
+            servers["omni-gateway"] = _build_gateway_entry(compact=compact_default)
+            action["notes"].append("Added omni-gateway 5-tool MCP server")
+        elif install_gateway:
+            action["notes"].append("Gateway server already configured (preserved)")
+
+        # Apply profile disabled toggles non-destructively if any servers exist
+        if servers:
+            resolved = mcp_profiles.resolve_profile_servers(
+                prof_key,
+                all_configured=servers.keys(),
+                compact_gateway=compact_default,
+            )
+            enabled_set = set(resolved["enabled"])
+            for sname, sentry in servers.items():
+                if not isinstance(sentry, dict):
+                    continue
+                sentry["disabled"] = sname not in enabled_set
+                if sname in mcp_profiles.GATEWAY_SERVER_NAMES:
+                    env_map = sentry.get("env")
+                    if not isinstance(env_map, dict):
+                        env_map = {}
+                        sentry["env"] = env_map
+                    env_map["OMNI_ORCHESTRATOR_MODE"] = "gateway" if compact_default else "delta"
+                    env_map["OMNI_META_COMPACT"] = "1" if compact_default else "0"
+            action["enabled_count"] = len(resolved["enabled"])
+            action["total_count"] = len(servers)
+
+        changed = updated != original or (not existed and (install_mcp or install_gateway))
+        action["changed"] = changed
+
+        if changed and not dry_run:
+            if existed:
+                action["backup_path"] = _backup_file(cfg_path, backup_dir)
+            _atomic_write_json(cfg_path, updated)
+        elif changed and dry_run:
+            action["notes"].append("Dry-run: no files modified")
+
+        actions.append(action)
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "profile": prof_key,
+        "omni_home": str(resolved_omni_home),
+        "registry_path": str(registry_path),
+        "detected_clients": sorted(k for k, p in detected_paths.items() if p.is_file()),
+        "targeted_clients": target_clients,
+        "actions": actions,
+    }
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="omni-setup", description="Cross-platform Omni Suite setup wizard")
+    parser.add_argument("--clients", default="auto", help="Target clients: auto, all, or comma-separated list")
+    parser.add_argument(
+        "--profile",
+        choices=list(mcp_profiles.BASE_PROFILES.keys()),
+        default="core-coding",
+        help="MCP profile to configure",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Preview planned changes without writing files")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument("--yes", action="store_true", help="Non-interactive confirmation")
+    parser.add_argument("--install-mcp", action="store_true", help="Register omni-harness stdio MCP server")
+    parser.add_argument("--install-gateway", action="store_true", help="Register omni-gateway 5-tool MCP server")
+    parser.add_argument("--config-root", default=None, help="Override home directory root (for isolated testing)")
+
+    args = parser.parse_args(argv)
+    try:
+        result = run_setup(
+            clients=args.clients,
+            profile=args.profile,
+            dry_run=bool(args.dry_run),
+            install_mcp=bool(args.install_mcp),
+            install_gateway=bool(args.install_gateway),
+            config_root=args.config_root,
+        )
+    except Exception as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            sys.stderr.write(f"omni-setup error: {exc}\n")
+        return 1
+
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        prefix = "[DRY-RUN] " if result["dry_run"] else ""
+        print(f"{prefix}Omni Suite setup (profile={result['profile']}, home={result['omni_home']})")
+        print(f"Detected clients: {', '.join(result['detected_clients']) or 'none'}")
+        for act in result["actions"]:
+            status = "changed" if act["changed"] else "unchanged"
+            print(f"  - {act['client']}: {status} ({act['config_path']})")
+            for note in act["notes"]:
+                print(f"      * {note}")
+
+    return 0 if result.get("ok", True) else 1
+
+
+__all__ = ["SUPPORTED_CLIENTS", "run_setup", "main"]
+
+if __name__ == "__main__":
+    raise SystemExit(main())

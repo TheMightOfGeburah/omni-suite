@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -146,7 +147,7 @@ def test_doctor_diagnostics_and_cli(
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "1.0.0"
+    assert report["version"] == "1.1.0"
     assert "system" in report
     assert "runtimes" in report
     assert "detected_ai_clients" in report
@@ -154,4 +155,73 @@ def test_doctor_diagnostics_and_cli(
     rc = doctor.main(["--home", str(fake_home), "--json"])
     assert rc == 0
     cli_out = json.loads(capsys.readouterr().out)
-    assert cli_out["version"] == "1.0.0"
+    assert cli_out["version"] == "1.1.0"
+
+
+def test_doctor_probe_mcps_flag_isolated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_home = tmp_path / "doctor_probe_home"
+    fake_home.mkdir()
+    mock_srv = tmp_path / "doctor_mock_mcp.py"
+    mock_srv.write_text(
+        "\n".join(
+            [
+                "import json, sys",
+                "for raw in sys.stdin:",
+                "    line = raw.strip()",
+                "    if not line: continue",
+                "    msg = json.loads(line)",
+                "    m = msg.get('method', '')",
+                "    if m == 'initialize':",
+                "        r = {'jsonrpc':'2.0','id':msg.get('id'),'result':{'protocolVersion':'2024-11-05','capabilities':{},'serverInfo':{'name':'doc-mock','version':'1.1.0'}}}",
+                "    elif m == 'notifications/initialized':",
+                "        continue",
+                "    elif m == 'tools/list':",
+                "        r = {'jsonrpc':'2.0','id':msg.get('id'),'result':{'tools':[{'name':'health_ping','description':'Ping'}]}} ",
+                "    else:",
+                "        r = {'jsonrpc':'2.0','id':msg.get('id'),'error':{'code':-32601,'message':'unknown'}}",
+                "    sys.stdout.write(json.dumps(r) + '\\n')",
+                "    sys.stdout.flush()",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    cfg_path = tmp_path / "doctor_mcp.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "doc-mock": {
+                        "command": sys.executable,
+                        "args": ["-u", str(mock_srv)],
+                        "env": {"API_SECRET": "DUMMY_PLACEHOLDER_KEY"},
+                        "disabled": False,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rc = doctor.main(
+        [
+            "--home",
+            str(fake_home),
+            "--config",
+            str(cfg_path),
+            "--probe-mcps",
+            "--timeout",
+            "5",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    raw_out = capsys.readouterr().out
+    assert "DUMMY_PLACEHOLDER_KEY" not in raw_out
+    payload = json.loads(raw_out)
+    assert payload["version"] == "1.1.0"
+    assert payload["mcp_probe"]["ok"] is True
+    assert payload["mcp_probe"]["healthy_count"] == 1
+    assert payload["mcp_probe"]["total_tools"] == 1

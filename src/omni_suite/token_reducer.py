@@ -1,10 +1,12 @@
-"""Token reduction utilities: CLI log compression, AST/structural code compression, terse prose,
-prompt bloat auditing, and unified 14-mode ``run_token_optimizer`` dispatcher.
+"""Token reduction utilities: CLI log compression, delta/diff-aware CLI compression,
+AST/structural code compression, terse prose, prompt bloat auditing, and unified
+16-mode ``run_token_optimizer`` dispatcher.
 """
 
 from __future__ import annotations
 
 import ast
+import difflib
 import os
 import re
 import subprocess
@@ -17,6 +19,10 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[@-Z\\-_]"
 _IMPORTANT_LINE_RE = re.compile(
     r"(?i)\b(error|exception|traceback|failed|failure|fatal|panic|assert(?:ionerror)?|warn(?:ing)?|passed|skipped|summary|exit code)\b"
 )
+_ERROR_CRITICAL_RE = re.compile(
+    r"(?i)\b(error|exception|traceback|failed|failure|fatal|panic|assert(?:ionerror)?)\b"
+)
+_TRACEBACK_START_RE = re.compile(r"(?i)^\s*traceback\s*\(most recent call last\)\s*:")
 _NOISE_LINE_RE = re.compile(
     r"(?i)^\s*(downloading|fetching|unpacking|resolving deltas|receiving objects|compressing objects|"
     r"progress:|building wheel|copying\s+\S+\s*->|creating\s+build/|byte-compiling|\[\s*\d+%\s*\])\b"
@@ -54,6 +60,7 @@ _FENCE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
 
 OPTIMIZER_MODES: Tuple[str, ...] = (
     "compress_cli_output",
+    "compress_cli_delta",
     "compress_code_ast",
     "caveman_terse",
     "ponytail_audit",
@@ -66,6 +73,7 @@ OPTIMIZER_MODES: Tuple[str, ...] = (
     "profile_estimate",
     "profile_search",
     "profile_apply",
+    "profile_probe",
     "cross_client_audit",
 )
 
@@ -220,6 +228,178 @@ def compress_cli_output(
         "lines_before": len(raw_lines),
         "lines_after": len(compressed.splitlines()),
         "raw_log_path": raw_log_path,
+    }
+
+
+def _extract_error_and_traceback_lines(lines: Sequence[str]) -> List[str]:
+    """Extract critical error lines and full Python/CLI traceback blocks from output lines."""
+    extracted: List[str] = []
+    seen: set[str] = set()
+    i = 0
+    n = len(lines)
+
+    def _add(ln: str) -> None:
+        stripped = ln.rstrip()
+        if stripped and stripped not in seen:
+            seen.add(stripped)
+            extracted.append(stripped)
+
+    while i < n:
+        line = lines[i].rstrip()
+        if _TRACEBACK_START_RE.match(line):
+            _add(line)
+            i += 1
+            while i < n:
+                nxt = lines[i].rstrip()
+                if not nxt.strip():
+                    break
+                _add(nxt)
+                # Exception summary line is typically unindented right after indented frames
+                if not nxt.startswith((" ", "\t")):
+                    i += 1
+                    break
+                i += 1
+            continue
+        if _ERROR_CRITICAL_RE.search(line):
+            _add(line)
+        i += 1
+    return extracted
+
+
+def compress_cli_delta(
+    current_text: str,
+    previous_text: str,
+    max_lines: int = 120,
+    *,
+    record: bool = True,
+    caller: str = "omni_token_reducer",
+    label: str = "",
+    db_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Compress repeated CLI output relative to a previous run.
+
+    - Identical runs collapse to a compact 1-line summary (plus up to 3 critical error lines if present).
+    - Differing runs emit only changed/added lines while guaranteeing preservation of errors and tracebacks.
+    """
+    raw_cur = current_text or ""
+    raw_prev = previous_text or ""
+    cur_clean = strip_ansi(raw_cur)
+    prev_clean = strip_ansi(raw_prev)
+    cur_lines = cur_clean.splitlines()
+    prev_lines = prev_clean.splitlines()
+
+    budget = max(8, int(max_lines))
+    preserved_errors = _extract_error_and_traceback_lines(cur_lines)
+
+    identical = cur_clean == prev_clean
+    unchanged_lines = 0
+    added_lines = 0
+    removed_lines = 0
+
+    if identical:
+        unchanged_lines = len(cur_lines)
+        out_lines = [f"[delta: identical to previous run ({len(cur_lines)} lines unchanged)]"]
+        if preserved_errors:
+            out_lines.extend(preserved_errors[-3:])
+    else:
+        matcher = difflib.SequenceMatcher(None, prev_lines, cur_lines)
+        diff_body: List[str] = []
+        shown_raw_lines: set[str] = set()
+
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                unchanged_lines += j2 - j1
+            elif tag == "insert":
+                added_lines += j2 - j1
+                for ln in _collapse_repeated_lines(cur_lines[j1:j2]):
+                    diff_body.append(f"+ {ln}")
+                    shown_raw_lines.add(ln.rstrip())
+            elif tag == "replace":
+                removed_lines += i2 - i1
+                added_lines += j2 - j1
+                removed_slice = prev_lines[i1:i2]
+                if len(removed_slice) <= 4:
+                    for ln in removed_slice:
+                        diff_body.append(f"- {ln.rstrip()}")
+                else:
+                    diff_body.append(f"- {removed_slice[0].rstrip()}")
+                    diff_body.append(f"  ... [{len(removed_slice) - 1} replaced lines omitted]")
+                for ln in _collapse_repeated_lines(cur_lines[j1:j2]):
+                    diff_body.append(f"+ {ln}")
+                    shown_raw_lines.add(ln.rstrip())
+            elif tag == "delete":
+                removed_lines += i2 - i1
+                removed_slice = prev_lines[i1:i2]
+                if len(removed_slice) <= 3:
+                    for ln in removed_slice:
+                        diff_body.append(f"- {ln.rstrip()}")
+                else:
+                    diff_body.append(f"  ... [{len(removed_slice)} lines removed]")
+
+        header = f"[delta: +{added_lines} -{removed_lines} lines ({unchanged_lines} unchanged)]"
+        missing_errors = [ln for ln in preserved_errors if ln not in shown_raw_lines]
+
+        error_section: List[str] = []
+        if missing_errors:
+            error_cap = max(4, int(budget * 0.4))
+            error_section = ["[preserved errors/tracebacks]"] + missing_errors[:error_cap]
+
+        diff_budget = max(4, budget - 1 - len(error_section))
+        if len(diff_body) > diff_budget:
+            head_n = max(2, int(diff_budget * 0.45))
+            tail_n = max(2, diff_budget - head_n - 1)
+            omitted = len(diff_body) - head_n - tail_n
+            # Keep any critical error lines from the omitted middle slice
+            mid_errors = [
+                ln for ln in diff_body[head_n : len(diff_body) - tail_n] if _ERROR_CRITICAL_RE.search(ln)
+            ][: max(0, min(6, omitted))]
+            marker = f"... [{max(0, omitted - len(mid_errors))} diff lines omitted] ..."
+            trimmed_diff = diff_body[:head_n] + [marker] + mid_errors + diff_body[len(diff_body) - tail_n :]
+        else:
+            trimmed_diff = diff_body
+
+        out_lines = [header] + trimmed_diff + error_section
+
+    compressed = "\n".join(out_lines)
+    if raw_cur.endswith("\n") and compressed and not compressed.endswith("\n"):
+        compressed += "\n"
+
+    raw_chars = len(raw_cur)
+    comp_chars = len(compressed)
+    raw_tokens = estimate_tokens(raw_cur)
+    comp_tokens = estimate_tokens(compressed)
+    saved_tokens = max(0, raw_tokens - comp_tokens)
+    savings_pct = round((saved_tokens / raw_tokens) * 100.0, 2) if raw_tokens > 0 else 0.0
+
+    if record and raw_tokens > 0:
+        token_telemetry.record_savings(
+            caller=caller,
+            mode="compress_cli_delta",
+            raw_chars=raw_chars,
+            compressed_chars=comp_chars,
+            raw_tokens=raw_tokens,
+            compressed_tokens=comp_tokens,
+            label=label,
+            db_path=db_path,
+        )
+
+    return {
+        "ok": True,
+        "identical": identical,
+        "compressed": compressed,
+        "output": compressed,
+        "raw_chars": raw_chars,
+        "compressed_chars": comp_chars,
+        "raw_tokens": raw_tokens,
+        "compressed_tokens": comp_tokens,
+        "saved_tokens": saved_tokens,
+        "savings_pct": savings_pct,
+        "lines_before": len(cur_lines),
+        "lines_after": len(compressed.splitlines()),
+        "unchanged_lines": unchanged_lines,
+        "added_lines": added_lines,
+        "removed_lines": removed_lines,
+        "preserved_error_lines": len(preserved_errors),
     }
 
 
@@ -553,7 +733,7 @@ def run_token_optimizer(
     mode: str,
     arguments: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Unified 14-mode token optimization and MCP profile control dispatcher."""
+    """Unified 16-mode token optimization and MCP profile control dispatcher."""
     args = dict(arguments or {})
     m = (mode or "").strip().lower()
 
@@ -562,6 +742,17 @@ def run_token_optimizer(
             str(args.get("text", "")),
             max_lines=int(args.get("max_lines", 120)),
             raw_log_path=str(args.get("raw_log_path", "")),
+            record=bool(args.get("record", True)),
+            caller=str(args.get("caller", "omni_token_optimizer")),
+            label=str(args.get("label", "")),
+            db_path=args.get("db_path"),
+        )
+
+    if m == "compress_cli_delta":
+        return compress_cli_delta(
+            str(args.get("current_text", args.get("text", ""))),
+            str(args.get("previous_text", "")),
+            max_lines=int(args.get("max_lines", 120)),
             record=bool(args.get("record", True)),
             caller=str(args.get("caller", "omni_token_optimizer")),
             label=str(args.get("label", "")),
@@ -699,6 +890,14 @@ def run_token_optimizer(
             config_path=args.get("config_path"),
         )
 
+    if m == "profile_probe":
+        return mcp_profiles.probe_mcp_fleet(
+            servers=args.get("servers"),
+            enabled_only=bool(args.get("enabled_only", True)),
+            timeout_s=float(args.get("timeout_s", 10.0)),
+            config_path=args.get("config_path"),
+        )
+
     if m == "cross_client_audit":
         return {"ok": True, **mcp_profiles.cross_client_mcp_audit(home_dir=args.get("home_dir"))}
 
@@ -713,6 +912,7 @@ __all__ = [
     "estimate_tokens",
     "strip_ansi",
     "compress_cli_output",
+    "compress_cli_delta",
     "compress_code_ast",
     "caveman_terse",
     "ponytail_audit",

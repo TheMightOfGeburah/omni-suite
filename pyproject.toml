@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-suite"
-version = "1.0.0"
+version = "1.1.0"
 description = "Universal MCP Gateway, Token Optimizer, Cross-Platform Agent Harness, and Multi-Agent Collaborator"
 readme = "README.md"
 requires-python = ">=3.10"

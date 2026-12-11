@@ -12,10 +12,18 @@ import argparse
 import copy
 import datetime as _dt
 import json
+import math
 import os
+import queue
 import re
+import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import threading
+import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
@@ -24,7 +32,7 @@ try:
 except ImportError:  # Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-from . import get_omni_home
+from . import __version__, get_omni_home
 from .token_reducer import estimate_tokens
 
 META_GATEWAY_CORE_TOOLS: Tuple[str, ...] = (
@@ -676,49 +684,545 @@ def restore_golden_backup(
     return {"ok": True, "config_path": str(cfg_path), "backup_path": str(bkp)}
 
 
+_BM25_K1 = 1.5
+_BM25_B = 0.75
+_BM25_WEIGHT_TOOL = 3.0
+_BM25_WEIGHT_SERVER = 2.0
+_BM25_WEIGHT_PACK = 1.5
+_BM25_WEIGHT_DESC = 1.0
+_BM25_SUBSTRING_FACTOR = 0.35
+
+_CAMEL_BOUNDARY_RE = re.compile(r"([a-z0-9])([A-Z])")
+_SEARCH_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+_PROBE_PROTOCOL_VERSION = "2024-11-05"
+_DIAG_REDACT_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b" + "AI" + r"za[0-9A-Za-z_-]{12,}\b"),
+    re.compile(r"(?<![A-Za-z0-9_-])" + "sk" + r"-[A-Za-z0-9_-]{12,}\b"),
+    re.compile(r"\b" + "gh" + r"[pousr]_[A-Za-z0-9_]{12,}\b"),
+    re.compile(r"\b" + "github" + r"_pat_[A-Za-z0-9_]{12,}\b"),
+    re.compile(r"\b" + "xox" + r"[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASS|AUTH)[A-Z0-9_]*)\s*=\s*\S+"),
+)
+
+
+def _tokenize_search_text(text: str) -> List[str]:
+    """Tokenize identifiers and prose into lowercase alphanumeric search terms."""
+    if not text:
+        return []
+    expanded = _CAMEL_BOUNDARY_RE.sub(r"\1 \2", str(text))
+    return _SEARCH_TOKEN_RE.findall(expanded.lower())
+
+
+def _redact_diagnostic(text: str, max_chars: int = 240) -> str:
+    """Sanitize error diagnostics so secrets or tokens are never leaked."""
+    cleaned = " ".join((text or "").split())
+    for pat in _DIAG_REDACT_PATTERNS:
+        cleaned = pat.sub("<redacted>", cleaned)
+    if len(cleaned) > max_chars:
+        return cleaned[: max_chars - 3] + "..."
+    return cleaned
+
+
 def search_cached_tools(
     query: str = "",
     limit: int = 15,
     cache_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Zero-spawn search across cached MCP tool schema files."""
+    """Zero-spawn Okapi BM25-ranked search across cached MCP tool schema files.
+
+    Applies Okapi BM25 (``k1=1.5``, ``b=0.75``) over field-weighted tokenized
+    tool name (``3x``), server name (``2x``), pack id (``1.5x``), and
+    description (``1x``).
+    """
     cdir = resolve_cache_dir(cache_dir)
-    tokens = [t for t in re.split(r"\s+", (query or "").strip().lower()) if t]
-    matches: List[Dict[str, Any]] = []
+    query_tokens = _tokenize_search_text(query or "")
+
+    raw_docs: List[Tuple[str, str, str, Path]] = []
+    discovered_servers: Set[str] = set()
 
     if cdir.is_dir():
         for server_dir in sorted(p for p in cdir.iterdir() if p.is_dir()):
             server_name = server_dir.name
+            discovered_servers.add(server_name)
             for tool_file in sorted(server_dir.glob("*.json")):
                 data = _load_json_safe(tool_file)
                 tool_name = str(data.get("name", tool_file.stem))
                 desc = str(data.get("description", ""))
-                haystack = f"{server_name} {tool_name} {desc}".lower()
-                score = 0
-                if not tokens:
-                    score = 1
-                else:
-                    if all(tok in haystack for tok in tokens):
-                        score = sum(3 if tok in tool_name.lower() else 1 for tok in tokens)
-                    else:
-                        continue
+                raw_docs.append((server_name, tool_name, desc, tool_file))
+
+    domain_packs = load_domain_packs(discovered_servers)
+    server_to_packs: Dict[str, List[str]] = {}
+    for pack_id, spec in domain_packs.items():
+        for srv in spec.get("servers", ()):
+            server_to_packs.setdefault(str(srv), []).append(pack_id)
+
+    matches: List[Dict[str, Any]] = []
+    doc_count = len(raw_docs)
+
+    if doc_count > 0:
+        if not query_tokens:
+            for server_name, tool_name, desc, tool_file in raw_docs:
                 matches.append(
                     {
                         "server": server_name,
                         "tool": tool_name,
                         "description": desc[:240],
-                        "score": score,
+                        "packs": sorted(server_to_packs.get(server_name, [])),
+                        "score": 1.0,
                         "schema_path": str(tool_file),
                     }
                 )
+        else:
+            indexed_docs: List[Dict[str, Any]] = []
+            total_dl = 0.0
+            for server_name, tool_name, desc, tool_file in raw_docs:
+                packs_for_srv = sorted(server_to_packs.get(server_name, []))
+                t_tool = _tokenize_search_text(tool_name)
+                t_server = _tokenize_search_text(server_name)
+                t_pack = _tokenize_search_text(" ".join(packs_for_srv))
+                t_desc = _tokenize_search_text(desc)
+
+                dl = (
+                    _BM25_WEIGHT_TOOL * len(t_tool)
+                    + _BM25_WEIGHT_SERVER * len(t_server)
+                    + _BM25_WEIGHT_PACK * len(t_pack)
+                    + _BM25_WEIGHT_DESC * len(t_desc)
+                )
+                total_dl += dl
+                indexed_docs.append(
+                    {
+                        "server": server_name,
+                        "tool": tool_name,
+                        "description": desc,
+                        "packs": packs_for_srv,
+                        "schema_path": str(tool_file),
+                        "t_tool": t_tool,
+                        "t_server": t_server,
+                        "t_pack": t_pack,
+                        "t_desc": t_desc,
+                        "c_tool": Counter(t_tool),
+                        "c_server": Counter(t_server),
+                        "c_pack": Counter(t_pack),
+                        "c_desc": Counter(t_desc),
+                        "dl": dl,
+                    }
+                )
+
+            avgdl = (total_dl / doc_count) if total_dl > 0.0 else 1.0
+
+            def _weighted_tf(term: str, doc: Dict[str, Any]) -> float:
+                exact_tf = (
+                    _BM25_WEIGHT_TOOL * doc["c_tool"].get(term, 0)
+                    + _BM25_WEIGHT_SERVER * doc["c_server"].get(term, 0)
+                    + _BM25_WEIGHT_PACK * doc["c_pack"].get(term, 0)
+                    + _BM25_WEIGHT_DESC * doc["c_desc"].get(term, 0)
+                )
+                if exact_tf > 0.0:
+                    return exact_tf
+                if len(term) < 2:
+                    return 0.0
+                sub_tf = 0.0
+                if any(term in tok for tok in doc["t_tool"]):
+                    sub_tf += _BM25_WEIGHT_TOOL
+                if any(term in tok for tok in doc["t_server"]):
+                    sub_tf += _BM25_WEIGHT_SERVER
+                if any(term in tok for tok in doc["t_pack"]):
+                    sub_tf += _BM25_WEIGHT_PACK
+                if any(term in tok for tok in doc["t_desc"]):
+                    sub_tf += _BM25_WEIGHT_DESC
+                return sub_tf * _BM25_SUBSTRING_FACTOR
+
+            unique_terms = list(dict.fromkeys(query_tokens))
+            term_tfs: Dict[str, List[float]] = {}
+            term_idf: Dict[str, float] = {}
+            for term in unique_terms:
+                tfs = [_weighted_tf(term, doc) for doc in indexed_docs]
+                df = sum(1 for val in tfs if val > 0.0)
+                term_tfs[term] = tfs
+                # Lucene-smoothed Robertson-Sparck Jones IDF (strictly positive even when N == 1)
+                term_idf[term] = math.log(1.0 + (doc_count - df + 0.5) / (df + 0.5))
+
+            for idx, doc in enumerate(indexed_docs):
+                bm25_score = 0.0
+                length_norm = 1.0 - _BM25_B + _BM25_B * (doc["dl"] / avgdl)
+                for term in query_tokens:
+                    tf = term_tfs[term][idx]
+                    if tf <= 0.0:
+                        continue
+                    denom = tf + _BM25_K1 * length_norm
+                    bm25_score += term_idf[term] * ((tf * (_BM25_K1 + 1.0)) / denom)
+                if bm25_score > 0.0:
+                    matches.append(
+                        {
+                            "server": doc["server"],
+                            "tool": doc["tool"],
+                            "description": doc["description"][:240],
+                            "packs": doc["packs"],
+                            "score": round(float(bm25_score), 4),
+                            "schema_path": doc["schema_path"],
+                        }
+                    )
 
     matches.sort(key=lambda item: (-item["score"], item["server"], item["tool"]))
     cap = max(1, int(limit))
     return {
         "query": query,
         "cache_dir": str(cdir),
+        "ranking": "bm25",
         "total_matches": len(matches),
         "results": matches[:cap],
+    }
+
+
+def _terminate_process_tree(
+    proc: subprocess.Popen[bytes],
+    reader_thread: Optional[threading.Thread] = None,
+) -> None:
+    """Guarantee teardown of a spawned stdio MCP server and all descendant processes.
+
+    Terminates the child process tree *before* closing ``stdout``/``stderr`` so a
+    blocked reader thread holding CPython's stream lock never deadlocks teardown.
+    """
+    if proc.stdin is not None:
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+
+    if proc.poll() is None:
+        if sys.platform == "win32":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            except Exception:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        else:
+            try:
+                pgid = os.getpgid(proc.pid)
+                os.killpg(pgid, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(pgid, signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+    try:
+        proc.wait(timeout=2.0)
+    except Exception:
+        pass
+
+    if reader_thread is not None and reader_thread.is_alive():
+        reader_thread.join(timeout=1.0)
+
+    for stream in (proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+
+def _stdio_reader_worker(stdout: Any, out_queue: "queue.Queue[Any]") -> None:
+    """Read newline-delimited or Content-Length-framed JSON-RPC messages from a child stdout."""
+    try:
+        while True:
+            line = stdout.readline()
+            if not line:
+                break
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.lower().startswith(b"content-length:"):
+                try:
+                    length = int(stripped.split(b":", 1)[1].strip())
+                except ValueError:
+                    continue
+                while True:
+                    hdr = stdout.readline()
+                    if not hdr or hdr in (b"\r\n", b"\n"):
+                        break
+                body = stdout.read(length)
+                if not body:
+                    break
+                try:
+                    msg = json.loads(body.decode("utf-8", errors="replace"))
+                    if isinstance(msg, dict):
+                        out_queue.put(msg)
+                except json.JSONDecodeError:
+                    continue
+                continue
+            try:
+                msg = json.loads(stripped.decode("utf-8", errors="replace"))
+                if isinstance(msg, dict):
+                    out_queue.put(msg)
+            except json.JSONDecodeError:
+                continue
+    except Exception:
+        pass
+    finally:
+        out_queue.put(None)
+
+
+def _probe_single_stdio_server(
+    name: str,
+    entry: Dict[str, Any],
+    timeout_s: float,
+) -> Dict[str, Any]:
+    """Probe one configured stdio MCP server via initialize + notifications/initialized + tools/list."""
+    started = time.monotonic()
+    is_disabled = bool(entry.get("disabled", False))
+    cmd = entry.get("command")
+
+    if not cmd or not str(cmd).strip():
+        has_remote = any(bool(entry.get(k)) for k in ("url", "serverUrl", "httpUrl", "sseUrl"))
+        return {
+            "server": name,
+            "ok": False,
+            "status": "skipped_non_stdio" if has_remote else "invalid_config",
+            "disabled": is_disabled,
+            "latency_ms": round((time.monotonic() - started) * 1000.0, 2),
+            "protocol_version": "",
+            "server_info": {},
+            "tool_count": 0,
+            "tool_names": [],
+            "estimated_tokens": 0,
+            "error": (
+                "Non-stdio server (remote URL configured; local stdio probe skipped)"
+                if has_remote
+                else "Server entry has no 'command' configured"
+            ),
+        }
+
+    cmd_str = str(cmd).strip()
+    resolved_cmd = shutil.which(cmd_str) or cmd_str
+    args = [str(a) for a in (entry.get("args") or [])]
+    argv = [resolved_cmd, *args]
+
+    env = os.environ.copy()
+    extra_env = entry.get("env")
+    if isinstance(extra_env, dict):
+        for k, v in extra_env.items():
+            env[str(k)] = str(v)
+
+    cwd = entry.get("cwd") or None
+    popen_kwargs: Dict[str, Any] = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "cwd": cwd,
+        "env": env,
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(
+            subprocess, "CREATE_NO_WINDOW", 0
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    proc: Optional[subprocess.Popen[bytes]] = None
+    reader_thread: Optional[threading.Thread] = None
+    budget_s = max(0.2, float(timeout_s))
+    deadline = started + budget_s
+
+    try:
+        proc = subprocess.Popen(argv, **popen_kwargs)
+        assert proc.stdin is not None and proc.stdout is not None
+        msg_queue: "queue.Queue[Any]" = queue.Queue()
+        reader_thread = threading.Thread(
+            target=_stdio_reader_worker,
+            args=(proc.stdout, msg_queue),
+            daemon=True,
+        )
+        reader_thread.start()
+
+        def _send(payload: Dict[str, Any]) -> None:
+            assert proc is not None and proc.stdin is not None
+            raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+            proc.stdin.write(raw)
+            proc.stdin.flush()
+
+        def _await_response(expected_id: int) -> Dict[str, Any]:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"Timed out after {budget_s:.1f}s waiting for JSON-RPC response")
+                try:
+                    msg = msg_queue.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise TimeoutError(f"Timed out after {budget_s:.1f}s waiting for JSON-RPC response") from exc
+                if msg is None:
+                    raise RuntimeError("Server closed stdout before completing MCP handshake")
+                if msg.get("id") == expected_id:
+                    if "error" in msg and msg["error"] is not None:
+                        err = msg["error"]
+                        err_msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                        raise RuntimeError(f"JSON-RPC error: {err_msg}")
+                    res = msg.get("result")
+                    return res if isinstance(res, dict) else {}
+
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": _PROBE_PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": {"name": "omni-mcp-prober", "version": __version__},
+                },
+            }
+        )
+        init_result = _await_response(1)
+        _send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        _send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        tools_result = _await_response(2)
+
+        raw_tools = tools_result.get("tools", [])
+        tools = [t for t in raw_tools if isinstance(t, dict)] if isinstance(raw_tools, list) else []
+        tool_names = [str(t.get("name", "")) for t in tools if t.get("name")]
+        est_tokens = estimate_tokens(json.dumps(tools, ensure_ascii=False)) if tools else 0
+
+        raw_info = init_result.get("serverInfo")
+        server_info: Dict[str, str] = {}
+        if isinstance(raw_info, dict):
+            if raw_info.get("name"):
+                server_info["name"] = str(raw_info["name"])
+            if raw_info.get("version"):
+                server_info["version"] = str(raw_info["version"])
+
+        return {
+            "server": name,
+            "ok": True,
+            "status": "healthy",
+            "disabled": is_disabled,
+            "latency_ms": round((time.monotonic() - started) * 1000.0, 2),
+            "protocol_version": str(init_result.get("protocolVersion", "")),
+            "server_info": server_info,
+            "tool_count": len(tools),
+            "tool_names": tool_names,
+            "estimated_tokens": est_tokens,
+            "error": "",
+        }
+    except TimeoutError as exc:
+        return {
+            "server": name,
+            "ok": False,
+            "status": "timeout",
+            "disabled": is_disabled,
+            "latency_ms": round((time.monotonic() - started) * 1000.0, 2),
+            "protocol_version": "",
+            "server_info": {},
+            "tool_count": 0,
+            "tool_names": [],
+            "estimated_tokens": 0,
+            "error": _redact_diagnostic(str(exc)),
+        }
+    except Exception as exc:
+        return {
+            "server": name,
+            "ok": False,
+            "status": "error",
+            "disabled": is_disabled,
+            "latency_ms": round((time.monotonic() - started) * 1000.0, 2),
+            "protocol_version": "",
+            "server_info": {},
+            "tool_count": 0,
+            "tool_names": [],
+            "estimated_tokens": 0,
+            "error": _redact_diagnostic(str(exc)),
+        }
+    finally:
+        if proc is not None:
+            _terminate_process_tree(proc, reader_thread=reader_thread)
+        elif reader_thread is not None and reader_thread.is_alive():
+            reader_thread.join(timeout=1.0)
+
+
+def probe_mcp_fleet(
+    servers: Optional[Sequence[str]] = None,
+    *,
+    enabled_only: bool = True,
+    timeout_s: float = 10.0,
+    config_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Live-probe configured stdio MCP servers via JSON-RPC 2.0 handshake and ``tools/list``.
+
+    Enforces a strict per-server timeout, guarantees process-tree teardown on
+    Windows and POSIX, and never exposes environment variables, credentials, or
+    command arguments in the returned report.
+    """
+    cfg_path = resolve_mcp_config_path(config_path)
+    config_exists = cfg_path.is_file()
+    cfg = _load_json_safe(cfg_path) if config_exists else {}
+    _, all_servers = _extract_servers_dict(cfg)
+
+    results: Dict[str, Dict[str, Any]] = {}
+    requested = [str(s).strip() for s in (servers or ()) if str(s).strip()]
+
+    if requested:
+        target_names = list(dict.fromkeys(requested))
+    else:
+        target_names = []
+        for sname, entry in sorted(all_servers.items()):
+            if not isinstance(entry, dict):
+                continue
+            if enabled_only and bool(entry.get("disabled", False)):
+                continue
+            target_names.append(sname)
+
+    for sname in target_names:
+        entry = all_servers.get(sname)
+        if not isinstance(entry, dict):
+            results[sname] = {
+                "server": sname,
+                "ok": False,
+                "status": "not_found",
+                "disabled": False,
+                "latency_ms": 0.0,
+                "protocol_version": "",
+                "server_info": {},
+                "tool_count": 0,
+                "tool_names": [],
+                "estimated_tokens": 0,
+                "error": f"Server '{sname}' not found in MCP config",
+            }
+            continue
+        results[sname] = _probe_single_stdio_server(sname, entry, timeout_s=timeout_s)
+
+    healthy_count = sum(1 for r in results.values() if r["ok"])
+    skipped_count = sum(1 for r in results.values() if r["status"] == "skipped_non_stdio")
+    failed_count = sum(1 for r in results.values() if not r["ok"] and r["status"] != "skipped_non_stdio")
+    total_tools = sum(int(r.get("tool_count", 0)) for r in results.values())
+    total_est_tokens = sum(int(r.get("estimated_tokens", 0)) for r in results.values())
+
+    return {
+        "ok": failed_count == 0,
+        "config_path": str(cfg_path),
+        "config_exists": config_exists,
+        "enabled_only": bool(enabled_only),
+        "timeout_s": float(timeout_s),
+        "probed_count": len(results),
+        "healthy_count": healthy_count,
+        "failed_count": failed_count,
+        "skipped_count": skipped_count,
+        "total_tools": total_tools,
+        "total_estimated_tokens": total_est_tokens,
+        "servers": results,
     }
 
 
@@ -854,6 +1358,17 @@ def _build_parser() -> argparse.ArgumentParser:
     p_audit = sub.add_parser("audit", help="Audit MCP configs across local AI clients (zero secrets)")
     p_audit.add_argument("--json", action="store_true", dest="sub_json")
 
+    p_probe = sub.add_parser("probe", help="Live-probe stdio MCP servers via JSON-RPC initialize + tools/list")
+    p_probe.add_argument("--all", action="store_true", dest="probe_all", help="Include disabled servers")
+    p_probe.add_argument(
+        "--server",
+        action="append",
+        default=[],
+        help="Specific server name to probe (repeatable)",
+    )
+    p_probe.add_argument("--timeout", type=float, default=10.0, help="Per-server timeout in seconds")
+    p_probe.add_argument("--json", action="store_true", dest="sub_json")
+
     return parser
 
 
@@ -886,6 +1401,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             result = search_cached_tools(args.query, limit=args.limit)
         elif cmd == "audit":
             result = cross_client_mcp_audit()
+        elif cmd == "probe":
+            result = probe_mcp_fleet(
+                servers=args.server or None,
+                enabled_only=not bool(args.probe_all),
+                timeout_s=float(args.timeout),
+                config_path=args.config,
+            )
         else:
             parser.print_help()
             return 2
@@ -931,6 +1453,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for cname, info in result["clients"].items():
                 if info["detected"]:
                     print(f"  - {cname}: {info['enabled_servers']}/{info['total_servers']} enabled ({info['config_path']})")
+        elif cmd == "probe":
+            print(
+                f"Probed {result['probed_count']} MCP server(s): "
+                f"{result['healthy_count']} healthy, {result['failed_count']} failed, "
+                f"{result['skipped_count']} skipped | Tools: {result['total_tools']} "
+                f"(~{result['total_estimated_tokens']} tokens)"
+            )
+            for sname, info in result["servers"].items():
+                if info["ok"]:
+                    print(
+                        f"  - {sname}: OK ({info['tool_count']} tools, "
+                        f"~{info['estimated_tokens']} tok, {info['latency_ms']}ms)"
+                    )
+                else:
+                    print(f"  - {sname}: {info['status'].upper()} ({info['latency_ms']}ms) — {info['error']}")
         else:
             print(json.dumps(result, indent=2, ensure_ascii=False))
 
@@ -953,6 +1490,7 @@ __all__ = [
     "apply_profile",
     "restore_golden_backup",
     "search_cached_tools",
+    "probe_mcp_fleet",
     "cross_client_mcp_audit",
     "main",
 ]

@@ -92,7 +92,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_token_optimizer",
-        "description": f"Unified 14-mode token optimizer & MCP profile controller ({', '.join(OPTIMIZER_MODES)}).",
+        "description": f"Unified 16-mode token optimizer & MCP profile controller ({', '.join(OPTIMIZER_MODES)}).",
         "inputSchema": {
             "type": "object",
             "properties": {

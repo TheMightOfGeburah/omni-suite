@@ -12,7 +12,7 @@ Once you have reviewed the repository and committed your release branch (`main`)
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create repo -> push main & v1.0.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create repo -> push main & v1.1.0 -> create GitHub Release
 .\publish.ps1 -RepoName omni-suite -Visibility public
 ```
 
@@ -22,7 +22,7 @@ gh auth login --web --git-protocol https
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create repo -> push main & v1.0.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create repo -> push main & v1.1.0 -> create GitHub Release
 chmod +x publish.sh
 ./publish.sh --repo-name omni-suite --visibility public
 ```

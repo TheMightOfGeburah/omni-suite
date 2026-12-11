@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -184,3 +186,185 @@ def test_mcp_profiles_cli_list_and_status(
     assert rc2 == 0
     status_payload = json.loads(capsys.readouterr().out)
     assert status_payload["total_count"] == 4
+
+
+def test_search_cached_tools_bm25_ranking_and_scores(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "bm25_cache"
+    schemas = {
+        ("playwright", "browser_navigate"): {
+            "name": "browser_navigate",
+            "description": "Open a web page and navigate the active browser tab.",
+        },
+        ("fetch", "http_get"): {
+            "name": "http_get",
+            "description": "Perform an HTTP GET request and navigate redirects.",
+        },
+        ("filesystem", "read_file"): {
+            "name": "read_file",
+            "description": "Read UTF-8 text content from a local file path.",
+        },
+        ("postgres", "run_sql_query"): {
+            "name": "run_sql_query",
+            "description": "Execute a read-only SQL query against a relational database.",
+        },
+    }
+    for (srv, tool), payload in schemas.items():
+        sdir = cache_dir / srv
+        sdir.mkdir(parents=True, exist_ok=True)
+        (sdir / f"{tool}.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    # Tool-name match (3x) must outrank description-only match (1x)
+    nav_res = mcp_profiles.search_cached_tools("navigate", limit=10, cache_dir=cache_dir)
+    assert nav_res["ranking"] == "bm25"
+    assert nav_res["total_matches"] == 2
+    assert nav_res["results"][0]["tool"] == "browser_navigate"
+    assert nav_res["results"][1]["tool"] == "http_get"
+    assert isinstance(nav_res["results"][0]["score"], float)
+    assert nav_res["results"][0]["score"] > nav_res["results"][1]["score"] > 0.0
+
+    # Server-name match (2x) finds exact server tools cleanly
+    srv_res = mcp_profiles.search_cached_tools("postgres", limit=10, cache_dir=cache_dir)
+    assert srv_res["total_matches"] == 1
+    assert srv_res["results"][0]["server"] == "postgres"
+    assert srv_res["results"][0]["score"] > 0.0
+
+    # Pack-id match (1.5x) matches servers belonging to the data-science pack
+    pack_res = mcp_profiles.search_cached_tools("data-science", limit=10, cache_dir=cache_dir)
+    assert pack_res["total_matches"] >= 1
+    assert pack_res["results"][0]["server"] == "postgres"
+    assert "data-science" in pack_res["results"][0]["packs"]
+
+    # Empty query returns all cached tools with float score 1.0
+    all_res = mcp_profiles.search_cached_tools("", limit=10, cache_dir=cache_dir)
+    assert all_res["total_matches"] == 4
+    assert all(isinstance(r["score"], float) and r["score"] == 1.0 for r in all_res["results"])
+
+
+_MOCK_HEALTHY_PROBER_SERVER = r"""
+import json, sys
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    mid = msg.get("id")
+    method = msg.get("method", "")
+    if method == "initialize":
+        resp = {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "mock-prober-srv", "version": "1.1.0"},
+            },
+        }
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/list":
+        resp = {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "tools": [
+                    {
+                        "name": "alpha_ping",
+                        "description": "Respond with pong",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    },
+                    {
+                        "name": "beta_echo",
+                        "description": "Echo payload",
+                        "inputSchema": {"type": "object", "properties": {"msg": {"type": "string"}}},
+                    },
+                ]
+            },
+        }
+    else:
+        resp = {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "not found"}}
+    sys.stdout.write(json.dumps(resp) + "\n")
+    sys.stdout.flush()
+"""
+
+_MOCK_HUNG_PROBER_SERVER = r"""
+import time
+time.sleep(30)
+"""
+
+
+def test_probe_mcp_fleet_live_mock_timeout_and_zero_secrets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    healthy_script = tmp_path / "mock_healthy_mcp.py"
+    healthy_script.write_text(_MOCK_HEALTHY_PROBER_SERVER, encoding="utf-8")
+    hung_script = tmp_path / "mock_hung_mcp.py"
+    hung_script.write_text(_MOCK_HUNG_PROBER_SERVER, encoding="utf-8")
+
+    cfg_path = tmp_path / "probe_mcp_config.json"
+    cfg = {
+        "mcpServers": {
+            "healthy-mock": {
+                "command": sys.executable,
+                "args": ["-u", str(healthy_script)],
+                "env": {"SECRET_API_KEY": "DUMMY_PLACEHOLDER_KEY"},
+                "disabled": False,
+            },
+            "disabled-mock": {
+                "command": sys.executable,
+                "args": ["-u", str(healthy_script)],
+                "env": {"OTHER_TOKEN": "DUMMY_PLACEHOLDER_TOKEN"},
+                "disabled": True,
+            },
+            "hung-mock": {
+                "command": sys.executable,
+                "args": ["-u", str(hung_script)],
+                "env": {},
+                "disabled": True,
+            },
+            "remote-sse": {
+                "url": "https://example.com/mcp?token=DUMMY_PLACEHOLDER_TOKEN",
+                "disabled": False,
+            },
+        }
+    }
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    # Default enabled-only probe skips disabled-mock and hung-mock, probes healthy-mock, skips remote-sse
+    report = mcp_profiles.probe_mcp_fleet(enabled_only=True, timeout_s=5.0, config_path=cfg_path)
+    assert report["ok"] is True
+    assert report["probed_count"] == 2
+    assert report["healthy_count"] == 1
+    assert report["failed_count"] == 0
+    assert report["skipped_count"] == 1
+    assert report["total_tools"] == 2
+    assert report["servers"]["healthy-mock"]["ok"] is True
+    assert report["servers"]["healthy-mock"]["tool_names"] == ["alpha_ping", "beta_echo"]
+    assert report["servers"]["healthy-mock"]["server_info"]["name"] == "mock-prober-srv"
+    assert report["servers"]["healthy-mock"]["estimated_tokens"] > 0
+    assert report["servers"]["remote-sse"]["status"] == "skipped_non_stdio"
+
+    # Zero secrets exposed in serialized output
+    serialized = json.dumps(report)
+    assert "DUMMY_PLACEHOLDER_KEY" not in serialized
+    assert "DUMMY_PLACEHOLDER_TOKEN" not in serialized
+
+    # Strict timeout + process-tree teardown on hung server
+    t0 = time.monotonic()
+    hung_res = mcp_profiles.probe_mcp_fleet(
+        servers=["hung-mock"], timeout_s=0.6, config_path=cfg_path
+    )
+    elapsed = time.monotonic() - t0
+    assert elapsed < 4.5
+    assert hung_res["ok"] is False
+    assert hung_res["failed_count"] == 1
+    assert hung_res["servers"]["hung-mock"]["status"] == "timeout"
+
+    # CLI omni-mcp-profile probe --server healthy-mock --json
+    rc = mcp_profiles.main(
+        ["--config", str(cfg_path), "probe", "--server", "healthy-mock", "--timeout", "5", "--json"]
+    )
+    assert rc == 0
+    cli_payload = json.loads(capsys.readouterr().out)
+    assert cli_payload["healthy_count"] == 1
+    assert cli_payload["servers"]["healthy-mock"]["tool_count"] == 2

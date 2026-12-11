@@ -14,7 +14,7 @@ param(
     [string]$RepoName = "omni-suite",
     [ValidateSet("public", "private")]
     [string]$Visibility = "public",
-    [string]$Version = "v1.0.0",
+    [string]$Version = "",
     [string]$Description = "Universal MCP Gateway, Token Optimizer, Harness & Multi-Agent Collaborator",
     [switch]$DryRun
 )
@@ -29,6 +29,19 @@ $RepoRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
 $AuditScript = Join-Path $RepoRoot "scripts\audit_public_release.py"
 $SrcDir = Join-Path $RepoRoot "src"
 $TestsDir = Join-Path $RepoRoot "tests"
+
+if (-not $Version) {
+    $PyprojectPath = Join-Path $RepoRoot "pyproject.toml"
+    if (Test-Path -LiteralPath $PyprojectPath) {
+        $verMatch = Select-String -Path $PyprojectPath -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if ($verMatch) {
+            $Version = "v$($verMatch.Matches[0].Groups[1].Value)"
+        }
+    }
+    if (-not $Version) {
+        $Version = "v1.1.0"
+    }
+}
 
 if (-not (Test-Path -LiteralPath $AuditScript)) {
     throw "Missing audit script: $AuditScript"

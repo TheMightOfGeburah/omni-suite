@@ -4,6 +4,15 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-11
+
+### Added
+- **BM25-Ranked Zero-Spawn Tool Search (`search_cached_tools`)**: Upgraded cached MCP tool search in `omni_suite.mcp_profiles` with pure-stdlib Okapi BM25 (`k1=1.5`, `b=0.75`) over field-weighted tokenized tool names (`3x`), server names (`2x`), domain pack IDs (`1.5x`), and descriptions (`1x`), returning rounded float `score` values while remaining 100% backwards-compatible.
+- **Built-in Live Stdio MCP Fleet Prober (`probe_mcp_fleet`)**: Added strict-timeout JSON-RPC 2.0 (`initialize` -> `notifications/initialized` -> `tools/list`) fleet health probing with guaranteed Windows/POSIX process-tree teardown and zero secret exposure. Exposed via `omni-mcp-profile probe [--all] [--server NAME] [--timeout N] [--json]` and `omni-doctor --probe-mcps [--timeout N] [--json]`.
+- **Delta/Diff-Aware CLI Compression (`compress_cli_delta`)**: Added diff-aware repeated-run CLI output compression in `omni_suite.token_reducer` that collapses identical runs to compact summaries and emits changed/added lines while guaranteeing error and traceback preservation with SQLite WAL telemetry tracking.
+- **16-Mode `omni_token_optimizer`**: Wired `compress_cli_delta` and `profile_probe` into `OPTIMIZER_MODES` (16 modes total) and `omni-harness` while preserving the 14-tool MCP surface unchanged.
+- **Dynamic Version Tag Detection**: `publish.ps1` and `publish.sh` now automatically read the default release tag from `pyproject.toml` (falling back to `v1.1.0`).
+
 ## [1.0.0] - 2026-12-11
 
 ### Added

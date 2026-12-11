@@ -117,7 +117,59 @@ def test_mcp_server_stdio_jsonrpc_and_http_openapi(
     )
     assert call_resp is not None
     status_payload = json.loads(call_resp["result"]["content"][0]["text"])
-    assert status_payload["version"] == "1.0.0"
+    assert status_payload["version"] == "1.1.0"
+
+    # Verify omni_token_optimizer exposes all 16 modes while keeping 14 tools unchanged
+    opt_def = next(t for t in TOOL_DEFINITIONS if t["name"] == "omni_token_optimizer")
+    opt_modes = opt_def["inputSchema"]["properties"]["mode"]["enum"]
+    assert len(opt_modes) == 16
+    assert "compress_cli_delta" in opt_modes
+    assert "profile_probe" in opt_modes
+
+    # Dispatch compress_cli_delta through MCP JSON-RPC
+    delta_resp = server.handle_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "omni_token_optimizer",
+                "arguments": {
+                    "mode": "compress_cli_delta",
+                    "arguments": {
+                        "current_text": "line a\nline b\nline c\n" * 10,
+                        "previous_text": "line a\nline b\nline c\n" * 10,
+                    },
+                },
+            },
+        }
+    )
+    assert delta_resp is not None
+    delta_payload = json.loads(delta_resp["result"]["content"][0]["text"])
+    assert delta_payload["ok"] is True
+    assert delta_payload["identical"] is True
+
+    # Dispatch profile_probe through MCP JSON-RPC against an isolated empty config
+    empty_cfg = tmp_path / "empty_mcp.json"
+    empty_cfg.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    probe_resp = server.handle_jsonrpc(
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "omni_token_optimizer",
+                "arguments": {
+                    "mode": "profile_probe",
+                    "arguments": {"config_path": str(empty_cfg), "timeout_s": 3.0},
+                },
+            },
+        }
+    )
+    assert probe_resp is not None
+    probe_payload = json.loads(probe_resp["result"]["content"][0]["text"])
+    assert probe_payload["ok"] is True
+    assert probe_payload["probed_count"] == 0
 
     # Spin up HTTP server on ephemeral port 0 and test /health, /openapi.json, and POST tool call
     httpd = server.create_http_server(host="127.0.0.1", port=0)

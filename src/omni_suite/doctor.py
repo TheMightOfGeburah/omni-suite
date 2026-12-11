@@ -39,7 +39,13 @@ OMNI_CLIS: Tuple[str, ...] = (
 )
 
 
-def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+def run_doctor(
+    home_dir: Optional[Union[str, Path]] = None,
+    *,
+    probe_mcps: bool = False,
+    probe_timeout: float = 10.0,
+    config_path: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
     """Collect cross-platform diagnostics without reading or returning any credentials."""
     omni_home = get_omni_home()
     runtimes = {
@@ -52,8 +58,16 @@ def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     }
     peer_clis = detect_peers()
     client_audit = mcp_profiles.cross_client_mcp_audit(home_dir=home_dir)
-    profile_status = mcp_profiles.get_profile_status()
+    profile_status = mcp_profiles.get_profile_status(config_path=config_path)
     telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
+
+    mcp_probe: Optional[Dict[str, Any]] = None
+    if probe_mcps:
+        mcp_probe = mcp_profiles.probe_mcp_fleet(
+            enabled_only=True,
+            timeout_s=float(probe_timeout),
+            config_path=config_path,
+        )
 
     tips: List[str] = []
     if not omni_home.exists():
@@ -65,6 +79,11 @@ def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
             "Consider switching to compact 5-tool gateway mode to cut MCP schema overhead: "
             "omni-mcp-profile apply core-coding --compact"
         )
+    if mcp_probe is not None and mcp_probe.get("failed_count", 0) > 0:
+        tips.append(
+            f"{mcp_probe['failed_count']} MCP server(s) failed live stdio probe; "
+            "run 'omni-mcp-profile probe --json' for per-server details."
+        )
     if not runtimes["uv"]["available"]:
         tips.append("Optional: install 'uv' for fast isolated Python virtual environments.")
     if not runtimes["rg"]["available"]:
@@ -72,7 +91,7 @@ def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
     if not tips:
         tips.append("Environment looks healthy! Run 'omni-tokens bench' to verify token compression performance.")
 
-    return {
+    report: Dict[str, Any] = {
         "ok": True,
         "version": __version__,
         "system": {
@@ -110,15 +129,35 @@ def run_doctor(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
         },
         "recommendations": tips,
     }
+    if mcp_probe is not None:
+        report["mcp_probe"] = mcp_probe
+    return report
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="omni-doctor", description="Omni Suite cross-platform environment diagnostics")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--home", default=None, help="Optional home directory override for client detection")
+    parser.add_argument("--config", default=None, help="Optional explicit MCP JSON config path")
+    parser.add_argument(
+        "--probe-mcps",
+        action="store_true",
+        help="Live-probe enabled stdio MCP servers via JSON-RPC initialize + tools/list",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="Per-server timeout in seconds when --probe-mcps is enabled (default: 10)",
+    )
     args = parser.parse_args(argv)
 
-    report = run_doctor(home_dir=args.home)
+    report = run_doctor(
+        home_dir=args.home,
+        probe_mcps=bool(args.probe_mcps),
+        probe_timeout=float(args.timeout),
+        config_path=args.config,
+    )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
@@ -134,6 +173,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"Servers: {prof['enabled_count']}/{prof['total_count']} | "
             f"Compact gateway: {prof['compact_gateway']} | Est. tokens: ~{prof['estimated_tokens']}"
         )
+        if "mcp_probe" in report:
+            pr = report["mcp_probe"]
+            print(
+                f"MCP Live Probe: {pr['healthy_count']}/{pr['probed_count']} healthy "
+                f"({pr['failed_count']} failed, {pr['skipped_count']} skipped) | "
+                f"Live tools: {pr['total_tools']} (~{pr['total_estimated_tokens']} tokens)"
+            )
         tel = report["telemetry"]
         print(
             f"Telemetry: {tel['total_events']} events | "

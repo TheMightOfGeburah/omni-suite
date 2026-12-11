@@ -9,7 +9,7 @@ set -euo pipefail
 
 REPO_NAME="omni-suite"
 VISIBILITY="public"
-VERSION="v1.0.0"
+VERSION=""
 DESCRIPTION="Universal MCP Gateway, Token Optimizer, Harness & Multi-Agent Collaborator"
 DRY_RUN=0
 
@@ -20,7 +20,7 @@ Usage: ./publish.sh [options]
 Options:
   --repo-name <name>           GitHub repository name (default: omni-suite)
   --visibility <public|private> Repository visibility (default: public)
-  --version <tag>              Release version tag (default: v1.0.0)
+  --version <tag>              Release version tag (default: from pyproject.toml, e.g. v1.1.0)
   --description <text>         GitHub repository description
   --dry-run                    Run audit + tests and print planned commands without gh auth
   -h, --help                   Show this help message
@@ -69,6 +69,18 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   PYTHON_BIN="python"
+fi
+
+if [[ -z "$VERSION" ]]; then
+  if [[ -f "$REPO_ROOT/pyproject.toml" ]]; then
+    PARSED_VER="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/pyproject.toml" | head -n 1)"
+    if [[ -n "$PARSED_VER" ]]; then
+      VERSION="v$PARSED_VER"
+    fi
+  fi
+  if [[ -z "$VERSION" ]]; then
+    VERSION="v1.1.0"
+  fi
 fi
 
 echo "[publish] Step 1/4: Running zero-tolerance privacy & secret audit..."

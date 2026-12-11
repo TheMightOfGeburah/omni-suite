@@ -114,12 +114,82 @@ def test_caveman_terse_ponytail_and_optimizer_modes(tmp_path: Path) -> None:
     assert audit["ok"] is True
     assert len(audit["findings"]) >= 1
 
-    assert len(token_reducer.OPTIMIZER_MODES) == 14
+    assert len(token_reducer.OPTIMIZER_MODES) == 16
+    assert "compress_cli_delta" in token_reducer.OPTIMIZER_MODES
+    assert "profile_probe" in token_reducer.OPTIMIZER_MODES
     engine = OmniHarnessEngine(workspace=tmp_path)
     out = token_reducer.run_token_optimizer(
         engine, "telemetry_summary", {"include_mcp_profile": False}
     )
     assert "total_events" in out
+
+
+def test_compress_cli_delta_identical_diff_and_error_preservation(
+    isolated_omni_env: Path,
+) -> None:
+    db_path = isolated_omni_env / "state" / "delta_telemetry.sqlite3"
+    base_lines = [f"INFO step {i:03d}: building target component_{i % 7}" for i in range(120)]
+    prev_run = "\n".join(base_lines) + "\n"
+
+    # 1. Identical run collapses to compact summary with high token savings + telemetry
+    ident = token_reducer.compress_cli_delta(
+        prev_run,
+        prev_run,
+        max_lines=40,
+        record=True,
+        label="ident_run",
+        db_path=db_path,
+    )
+    assert ident["ok"] is True
+    assert ident["identical"] is True
+    assert ident["saved_tokens"] > 0
+    assert ident["savings_pct"] > 80.0
+    assert "identical to previous run" in ident["output"]
+
+    # 2. Diff run emits changed/added lines while preserving errors and tracebacks
+    prev_with_err = "\n".join(
+        base_lines[:60]
+        + [
+            "Traceback (most recent call last):",
+            '  File "app.py", line 42, in run',
+            "    assert value == 1",
+            "AssertionError: persistent failure",
+        ]
+        + base_lines[60:]
+    ) + "\n"
+    cur_with_diff = "\n".join(
+        base_lines[:60]
+        + [
+            "Traceback (most recent call last):",
+            '  File "app.py", line 42, in run',
+            "    assert value == 1",
+            "AssertionError: persistent failure",
+        ]
+        + base_lines[60:]
+        + ["NEW_CHANGE: migrated schema v2", "ERROR: new validation mismatch"]
+    ) + "\n"
+
+    diff = token_reducer.compress_cli_delta(
+        cur_with_diff,
+        prev_with_err,
+        max_lines=40,
+        record=True,
+        label="diff_run",
+        db_path=db_path,
+    )
+    assert diff["ok"] is True
+    assert diff["identical"] is False
+    assert diff["added_lines"] >= 2
+    assert diff["saved_tokens"] > 0
+    assert "NEW_CHANGE: migrated schema v2" in diff["output"]
+    assert "ERROR: new validation mismatch" in diff["output"]
+    assert "Traceback (most recent call last):" in diff["output"]
+    assert "AssertionError: persistent failure" in diff["output"]
+
+    # Telemetry recorded both delta runs
+    summary = token_telemetry.get_summary(include_mcp_profile=False, db_path=db_path)
+    assert summary["total_events"] == 2
+    assert summary["total_saved_tokens"] > 0
 
 
 def test_context_guard_trim_tool_pairs_branches_and_dialect() -> None:

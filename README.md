@@ -13,7 +13,7 @@ Omni Suite solves both problems cleanly using only the Python standard library:
 | Workload | Baseline | With Omni Suite | Measured Reduction |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers + expanded tools -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
-| Verbose build / test / ANSI terminal logs (`omni-run`, `omni_token_optimizer`) | Raw stdout/stderr | Deduplicated summary + full raw log on disk | **Up to ~97% compression** |
+| Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |
 | Large source files (`compress_code_ast`) | Full source file dump | Structural signatures (Python AST + TS/JS/Rust/Go) | **~75–92% compression** |
 | Context overflow guard (`OmniContextGuard`) | Unbounded history truncation | EMA-calibrated estimator + tool-pair-safe trimming | Prevents broken tool call chains |
 
@@ -81,10 +81,10 @@ pytest -q
 | Command | Purpose |
 | --- | --- |
 | `omni-setup` | Auto-detect installed AI clients and idempotently configure profiles, `omni-gateway`, and `omni-harness` (with automatic backups and `--dry-run`). |
-| `omni-doctor` | Inspect OS/Python version, runtimes (`uv`, `node`, `bun`, `git`, `gh`, `rg`, `fd`, `jq`, `fzf`, `sqlite3`), detected AI clients, active MCP profile, and telemetry health. |
-| `omni-mcp-profile` | List, estimate, apply, search (zero-spawn), audit, and restore composable MCP server profiles (`meta-gateway`, `core-coding`, `full-omni` + domain packs). |
+| `omni-doctor` | Inspect OS/Python version, runtimes (`uv`, `node`, `bun`, `git`, `gh`, `rg`, `fd`, `jq`, `fzf`, `sqlite3`), detected AI clients, active MCP profile, live stdio MCP fleet health (`--probe-mcps`), and telemetry health. |
+| `omni-mcp-profile` | List, estimate, apply, BM25-ranked zero-spawn search, live-probe (`probe`), audit, and restore composable MCP server profiles (`meta-gateway`, `core-coding`, `full-omni` + domain packs). |
 | `omni-gateway` | Cross-platform stdio JSON-RPC 2.0 MCP multiplexer collapsing any number of downstream MCP servers behind 5 lazy meta-tools. |
-| `omni-harness` | Standalone local harness over stdio MCP or HTTP OpenAPI (`--transport stdio|http`) exposing 14 focused tools (CAS file editing, symbol search, token optimizer, memory, todos, skills). |
+| `omni-harness` | Standalone local harness over stdio MCP or HTTP OpenAPI (`--transport stdio|http`) exposing 14 focused tools (CAS file editing, symbol search, 16-mode token optimizer, memory, todos, skills). |
 | `omni-run` | Run any shell command while preserving its exit code, compressing verbose/ANSI output losslessly and saving the full raw log to disk. |
 | `omni-tokens` | Inspect token savings ledger (`status`, `history`, `audit`, `profiles`, `bench`, `reset`). |
 | `omni-collab` | SQLite WAL cross-agent job queue, OpenAI-compatible router health check, and recursion-guarded peer CLI review dispatcher. |
@@ -104,8 +104,11 @@ omni-tokens bench --json
 # 4. Run a noisy command with automatic compression and preserved exit code
 omni-run -- pytest -vv
 
-# 5. List composable MCP profiles and estimated token overhead
+# 5. List composable MCP profiles, run BM25 tool search, or live-probe stdio MCPs
 omni-mcp-profile list --json
+omni-mcp-profile search "browser navigate" --json
+omni-mcp-profile probe --timeout 10 --json
+omni-doctor --probe-mcps --timeout 10 --json
 ```
 
 ## Configuration & State Isolation

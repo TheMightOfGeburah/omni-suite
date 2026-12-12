@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v1.5.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v1.6.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -18,7 +18,7 @@ omni-doctor
 omni-doctor
 ```
 
-`omni-doctor` reports your Python version, detected developer CLIs, all **17 Omni CLIs**, all **81 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 35 bundled starter skills, 6 safety guard rules, 41 catalog entries, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
+`omni-doctor` reports your Python version, detected developer CLIs, all **18 Omni CLIs**, all **82 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 37 bundled starter skills, 6 safety guard rules, 6 lifecycle hook events, 41 catalog entries, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
 
 ## 2. Configure Your AI Clients with `omni-setup`
 
@@ -43,21 +43,21 @@ What `omni-setup` guarantees:
 
 Ready-to-copy templates for supported clients live in [examples/](examples/).
 
-## 3. Install, Verify & Create Starter Skills (`omni-skills`, 35 Bundled)
+## 3. Install, Verify & Create Starter Skills (`omni-skills`, 37 Bundled)
 
-Omni Suite ships **35 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 10 including `omni-expert-prompting`, `omni-recursive-harness`, `omni-quota-cache-discipline`, and `omni-session-handoff`, `engineering`: 10, `creative`: 5, `science`: 2 including `omni-google-research-patterns`):
+Omni Suite ships **37 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 11 including `omni-checkpoints-worktrees`, `omni-expert-prompting`, `omni-recursive-harness`, `omni-quota-cache-discipline`, and `omni-session-handoff`, `engineering`: 11 including `omni-lifecycle-hooks-review`, `creative`: 5, `science`: 2 including `omni-google-research-patterns`):
 
 ```bash
-# List all 35 skills or filter by category
+# List all 37 skills or filter by category
 omni-skills list --json
 omni-skills list --category core --json
 omni-skills verify --json
 
 # Search skills by topic and read one
-omni-skills search "recursive harness" --json
-omni-skills read omni-expert-prompting
+omni-skills search "checkpoints worktrees" --json
+omni-skills read omni-checkpoints-worktrees
 
-# Install all 35 (--pack full), original 8 (--pack core), or one category
+# Install all 37 (--pack full), original 8 (--pack core), or one category
 omni-skills install --pack core --dry-run --json
 omni-skills install --pack full --clients gemini-cli,claude-code,codex
 
@@ -65,13 +65,15 @@ omni-skills install --pack full --clients gemini-cli,claude-code,codex
 omni-skills create --name team-release-check --description "Run release checks" --body "# Release Check\nRun pytest and audit."
 ```
 
-## 4. Enable Portable Safety Hooks (`omni-guard`)
+## 4. Enable Portable Safety & 6-Event Lifecycle Hooks (`omni-guard`)
 
-`omni-guard` inspects shell commands against 6 built-in regex rules (`no-destructive-rm-root`, `no-force-push-main`, `no-hard-reset-blind`, `no-secret-echo`, `no-tls-disable-global`, `no-pipe-curl-sh`) plus optional user overrides in `$OMNI_HOME/guard_rules.json`:
+`omni-guard` inspects shell commands against 6 built-in regex rules (`no-destructive-rm-root`, `no-force-push-main`, `no-hard-reset-blind`, `no-secret-echo`, `no-tls-disable-global`, `no-pipe-curl-sh`) plus optional user overrides in `$OMNI_HOME/guard_rules.json`, and evaluates **6 lifecycle hook events** (`PreToolUse`/`BeforeTool`, `PostToolUse`/`AfterTool` syntax validation, `PreCompact` `<=500`-word handoff safeguard, `UserPromptSubmit` secret warning, `SessionStart`, `Stop`):
 
 ```bash
 omni-guard --list-rules --json
 omni-guard --test-command "git push --force origin main" --json
+echo '{}' | omni-guard --event SessionStart --json
+echo '{"prompt":"Review my patch"}' | omni-guard --event UserPromptSubmit --json
 omni-guard --init-rules --json
 omni-guard install-hooks --dry-run --json
 omni-guard install-hooks --clients auto
@@ -110,12 +112,12 @@ In your AI client config, register `omni-gateway` with compact mode enabled:
 
 In `gateway` mode, `omni-gateway` exposes exactly **5 lazy meta-tools** over stdio JSON-RPC 2.0 (`omni_status`, `omni_refresh`, `omni_search_tools`, `omni_describe_tool`, `omni_call_tool`).
 
-## 7. Run the 29-Tool Unified Harness (`omni-harness`)
+## 7. Run the 30-Tool Unified Harness (`omni-harness`)
 
 Start `omni-harness` over stdio MCP or HTTP OpenAPI:
 
 ```bash
-# Inspect all 29 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA, PEAP, bridge, skills, session handoff, recursive harness)
+# Inspect all 30 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA/streaming .asar, PEAP, bridge, skills, session handoff, recursive harness, parity workflow)
 omni-harness --list-tools --json
 
 # Stdio MCP transport
@@ -240,7 +242,32 @@ omni-prompt reflect --task "MCP hardening" --lesson "Enforce UTF-8 stdio pipes u
 omni-prompt library --query "UTF-8 stdio" --json
 ```
 
-## 14. Optional 6-Tab Desktop Control Center (`omni-gui`)
+## 14. Checkpoints, Git Worktrees, Diff Review, Durable Sessions & Parity Matrix (`omni-parity`)
+
+Use `omni-parity` (and the 30th `omni-harness` tool `omni_parity_workflow`) for clean-room rollback checkpoints, isolated `omni-wt/<slug>` worktrees, deterministic `P0`/`P1`/`P2` code review, secret-redacted session fork/export/import, and a live 12-capability parity matrix:
+
+```bash
+# Live honest 12-capability parity matrix (11 native_omni + 1 cloud_only)
+omni-parity matrix --json
+
+# Atomic workspace checkpoints, unified diff & 3-mode rewind (restore_code|restore_state|restore_both)
+omni-parity checkpoint create --workspace . --files README.md --session-id demo --label pre-edit --json
+omni-parity checkpoint list --session-id demo --json
+omni-parity checkpoint rewind --workspace . --checkpoint-id <id> --mode restore_both --dry-run --json
+
+# Isolated Git worktree lifecycle
+omni-parity worktree create --repo . --name feature-a --dry-run --json
+omni-parity worktree list --repo . --json
+
+# Independent non-interactive diff review (uncommitted | base | commit)
+omni-parity review --repo . --mode uncommitted --json
+
+# Durable cross-harness sessions with fork & secret-redacted export/import
+omni-parity session create --title "Refactor API" --json
+omni-parity session list --json
+```
+
+## 15. Optional 6-Tab Desktop Control Center (`omni-gui`)
 
 Install the optional PySide6 extra (or `[all]` for GUI + CUA + Audio extras) and launch the 6-tab dark-themed desktop GUI:
 
@@ -259,4 +286,4 @@ The 6 tabs provide interactive control over:
 3. **Token Telemetry & Compressor** — Review token savings ledger, run live CLI/AST compression, apply multi-harness Auto-Compact Presets (`AGY_CLI_AUTO_COMPACT_OVERRIDE`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE <= 83%`, Codex TOML, Gemini JSON), and run **`Omni-Adaptive Auto-Tune`**
 4. **Providers, Keys & Peer Bridge** — Manage 10-provider `.env` keys, inspect peer CLIs, run dry-run consults, and sync workspace instructions
 5. **Computer Use, LCU & Senses** — Inspect `omni-senses` capabilities, scale coordinates, test DOM distillation, and review native tool counts
-6. **Skills (35), Catalog, Prompts & Guard** — Browse/filter/verify/install the 35 skills, search/wire the 41 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`** & **`Recursive Harness² Dry-Run`**, and test/install safety guard hooks
+6. **Skills (37), Catalog, Parity & Guard** — Browse/filter/verify/install the 37 skills, search/wire the 41 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`**, **`Recursive Harness² Dry-Run`**, and **`Run Parity Matrix`**, and test/install 6-event safety guard hooks

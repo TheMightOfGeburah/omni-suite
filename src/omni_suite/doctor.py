@@ -46,6 +46,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-catalog",
     "omni-handoff",
     "omni-prompt",
+    "omni-parity",
     "omni-gui",
 )
 
@@ -84,6 +85,18 @@ def _count_guard_rules() -> int:
             return len(rules)
         if isinstance(rules, dict) and isinstance(rules.get("rules"), list):
             return len(rules["rules"])
+    except Exception:
+        return 0
+    return 0
+
+
+def _count_lifecycle_hook_events() -> int:
+    try:
+        from . import guard
+
+        events = getattr(guard, "LIFECYCLE_EVENTS", None)
+        if isinstance(events, (list, tuple, set)):
+            return len(events)
     except Exception:
         return 0
     return 0
@@ -253,6 +266,7 @@ def run_doctor(
     telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
     starter_skills_count = _count_starter_skills()
     guard_rules_count = _count_guard_rules()
+    lifecycle_hook_events_count = _count_lifecycle_hook_events()
     catalog_entries_count = _count_catalog_entries()
     prompt_patterns_count = _count_prompt_patterns()
     improvement_library_lessons = _count_improvement_library_lessons()
@@ -340,6 +354,7 @@ def run_doctor(
         },
         "starter_skills_count": starter_skills_count,
         "guard_rules_count": guard_rules_count,
+        "lifecycle_hook_events_count": lifecycle_hook_events_count,
         "catalog_entries_count": catalog_entries_count,
         "prompt_patterns_count": prompt_patterns_count,
         "improvement_library_lessons": improvement_library_lessons,
@@ -414,7 +429,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ps = report["providers_summary"]
         print(
             f"Ecosystem: {report['starter_skills_count']} starter skills | "
-            f"{report['guard_rules_count']} guard rules | "
+            f"{report['guard_rules_count']} guard rules ({report['lifecycle_hook_events_count']} hook events) | "
             f"{report['catalog_entries_count']} catalog entries | "
             f"{report['prompt_patterns_count']} prompt patterns | "
             f"{report['improvement_library_lessons']} library lessons | "

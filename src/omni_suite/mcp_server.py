@@ -1,5 +1,5 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 29 focused agent-engineering tools.
+(``omni-harness``) exposing 30 focused agent-engineering tools.
 """
 
 from __future__ import annotations
@@ -545,6 +545,73 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "omni_parity_workflow",
+        "description": (
+            "Cross-harness parity workflows: atomic workspace checkpoints & 3-mode rewind, "
+            "isolated git worktrees, independent non-interactive diff review, durable cross-harness "
+            "sessions (fork/export/import/archive), and live honest 12-capability parity matrix "
+            "(checkpoint_create | checkpoint_list | checkpoint_diff | checkpoint_rewind | "
+            "worktree_create | worktree_list | worktree_diff | worktree_remove | review_diff | "
+            "session_create | session_list | session_fork | session_export | session_import | "
+            "session_archive | parity_matrix)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "checkpoint_create",
+                        "checkpoint_list",
+                        "checkpoint_diff",
+                        "checkpoint_rewind",
+                        "worktree_create",
+                        "worktree_list",
+                        "worktree_diff",
+                        "worktree_remove",
+                        "review_diff",
+                        "session_create",
+                        "session_list",
+                        "session_fork",
+                        "session_export",
+                        "session_import",
+                        "session_archive",
+                        "parity_matrix",
+                    ],
+                    "default": "parity_matrix",
+                },
+                "params": {"type": "object", "default": {}},
+                "workspace": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}},
+                "session_id": {"type": "string"},
+                "label": {"type": "string"},
+                "state_snapshot": {"type": "object"},
+                "checkpoint_id": {"type": "string"},
+                "mode": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+                "repo_path": {"type": "string"},
+                "name": {"type": "string"},
+                "base_ref": {"type": "string"},
+                "worktrees_root": {"type": "string"},
+                "worktree_path": {"type": "string"},
+                "force": {"type": "boolean", "default": False},
+                "delete_branch": {"type": "boolean", "default": False},
+                "commit_ref": {"type": "string"},
+                "custom_focus": {"type": "string"},
+                "max_files_warn": {"type": "integer", "default": 5},
+                "title": {"type": "string"},
+                "harness": {"type": "string", "default": "omni"},
+                "metadata": {"type": "object"},
+                "include_archived": {"type": "boolean", "default": False},
+                "new_title": {"type": "string"},
+                "output_path": {"type": "string"},
+                "bundle_path": {"type": "string"},
+                "archived": {"type": "boolean", "default": True},
+                "omni_home": {"type": "string"},
+            },
+        },
+    },
 ]
 
 
@@ -1087,6 +1154,164 @@ class OmniHarnessServer:
 
         return {"ok": False, "error": f"Unknown omni_recursive_harness action '{action}'"}
 
+    def _handle_parity_workflow(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import parity
+
+        action = str(args.get("action", "parity_matrix")).strip().lower()
+        merged = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        for k, v in args.items():
+            if k not in ("action", "params") and k not in merged:
+                merged[k] = v
+
+        omni_home = merged.get("omni_home") or self.engine.omni_home
+        default_ws = str(self.engine.workspace)
+
+        try:
+            if action == "checkpoint_create":
+                return parity.checkpoint_create(
+                    merged.get("workspace") or default_ws,
+                    merged.get("files") or [],
+                    session_id=str(merged.get("session_id") or "default"),
+                    label=str(merged.get("label") or ""),
+                    state_snapshot=merged.get("state_snapshot"),
+                    omni_home=omni_home,
+                )
+
+            if action == "checkpoint_list":
+                return parity.checkpoint_list(
+                    session_id=str(merged.get("session_id") or "default"),
+                    omni_home=omni_home,
+                )
+
+            if action == "checkpoint_diff":
+                cp_id = str(merged.get("checkpoint_id") or "").strip()
+                if not cp_id:
+                    return {"ok": False, "error": "checkpoint_id is required for action='checkpoint_diff'"}
+                return parity.checkpoint_diff(
+                    merged.get("workspace") or default_ws,
+                    cp_id,
+                    session_id=str(merged.get("session_id") or "default"),
+                    omni_home=omni_home,
+                )
+
+            if action == "checkpoint_rewind":
+                cp_id = str(merged.get("checkpoint_id") or "").strip()
+                if not cp_id:
+                    return {"ok": False, "error": "checkpoint_id is required for action='checkpoint_rewind'"}
+                return parity.checkpoint_rewind(
+                    merged.get("workspace") or default_ws,
+                    cp_id,
+                    mode=str(merged.get("mode") or "restore_code"),
+                    session_id=str(merged.get("session_id") or "default"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "worktree_create":
+                wt_name = str(merged.get("name") or "").strip()
+                if not wt_name:
+                    return {"ok": False, "error": "name is required for action='worktree_create'"}
+                return parity.worktree_create(
+                    merged.get("repo_path") or merged.get("workspace") or default_ws,
+                    wt_name,
+                    base_ref=str(merged.get("base_ref") or "HEAD"),
+                    worktrees_root=merged.get("worktrees_root"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "worktree_list":
+                return parity.worktree_list(
+                    merged.get("repo_path") or merged.get("workspace") or default_ws,
+                )
+
+            if action == "worktree_diff":
+                wt_path = merged.get("worktree_path") or merged.get("workspace") or default_ws
+                return parity.worktree_diff(
+                    wt_path,
+                    base_ref=str(merged.get("base_ref") or "HEAD"),
+                )
+
+            if action == "worktree_remove":
+                wt_path = str(merged.get("worktree_path") or "").strip()
+                if not wt_path:
+                    return {"ok": False, "error": "worktree_path is required for action='worktree_remove'"}
+                return parity.worktree_remove(
+                    merged.get("repo_path") or merged.get("workspace") or default_ws,
+                    wt_path,
+                    force=bool(merged.get("force", False)),
+                    delete_branch=bool(merged.get("delete_branch", False)),
+                )
+
+            if action == "review_diff":
+                return parity.review_diff(
+                    merged.get("repo_path") or merged.get("workspace") or default_ws,
+                    mode=str(merged.get("mode") or "uncommitted"),
+                    base_ref=str(merged.get("base_ref") or "main"),
+                    commit_ref=str(merged.get("commit_ref") or "HEAD"),
+                    custom_focus=str(merged.get("custom_focus") or ""),
+                    max_files_warn=int(merged.get("max_files_warn", 5)),
+                )
+
+            if action == "session_create":
+                return parity.session_create(
+                    str(merged.get("title") or ""),
+                    harness=str(merged.get("harness") or "omni"),
+                    workspace=str(merged.get("workspace") or ""),
+                    metadata=merged.get("metadata"),
+                    omni_home=omni_home,
+                )
+
+            if action == "session_list":
+                return parity.session_list(
+                    include_archived=bool(merged.get("include_archived", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "session_fork":
+                sid = str(merged.get("session_id") or "").strip()
+                if not sid:
+                    return {"ok": False, "error": "session_id is required for action='session_fork'"}
+                return parity.session_fork(
+                    sid,
+                    new_title=str(merged.get("new_title") or merged.get("title") or ""),
+                    omni_home=omni_home,
+                )
+
+            if action == "session_export":
+                sid = str(merged.get("session_id") or "").strip()
+                if not sid:
+                    return {"ok": False, "error": "session_id is required for action='session_export'"}
+                return parity.session_export(
+                    sid,
+                    output_path=merged.get("output_path"),
+                    omni_home=omni_home,
+                )
+
+            if action == "session_import":
+                bpath = str(merged.get("bundle_path") or merged.get("path") or "").strip()
+                if not bpath:
+                    return {"ok": False, "error": "bundle_path is required for action='session_import'"}
+                return parity.session_import(bpath, omni_home=omni_home)
+
+            if action == "session_archive":
+                sid = str(merged.get("session_id") or "").strip()
+                if not sid:
+                    return {"ok": False, "error": "session_id is required for action='session_archive'"}
+                return parity.session_archive(
+                    sid,
+                    archived=bool(merged.get("archived", True)),
+                    omni_home=omni_home,
+                )
+
+            if action == "parity_matrix":
+                return parity.compute_parity_matrix(omni_home=omni_home)
+
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": f"Unknown omni_parity_workflow action '{action}'"}
+
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
 
@@ -1271,6 +1496,9 @@ class OmniHarnessServer:
         # --- v1.5.0 Recursive Harness^2 & Expert Prompt Synthesizer (Tool 29) ---
         if name == "omni_recursive_harness":
             return self._handle_recursive_harness(args)
+        # --- v1.6.0 Clean-Room Cross-Harness Parity Core (Tool 30) ---
+        if name == "omni_parity_workflow":
+            return self._handle_parity_workflow(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 

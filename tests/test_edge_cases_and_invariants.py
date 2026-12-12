@@ -1,4 +1,4 @@
-"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.5.0."""
+"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.6.0."""
 
 from __future__ import annotations
 
@@ -100,14 +100,15 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     skills_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.starter_skills", "list", "--json")
     assert skills_res["ok"] is True
-    assert skills_res["count"] == 35
+    assert skills_res["count"] == 37
 
     doctor_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.doctor", "--json")
     assert doctor_res["version"] == __version__
-    assert doctor_res["starter_skills_count"] == 35
+    assert doctor_res["starter_skills_count"] == 37
+    assert doctor_res["lifecycle_hook_events_count"] == 6
     assert doctor_res["catalog_entries_count"] == 41
     assert doctor_res["prompt_patterns_count"] == 12
-    assert doctor_res["total_native_mcp_tools"] == 81
+    assert doctor_res["total_native_mcp_tools"] == 82
 
     catalog_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.catalog", "list", "--json")
     assert catalog_res["ok"] is True
@@ -119,14 +120,14 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
 
 # ---------------------------------------------------------------------------
-# 2. 81-Tool MCP Schema & OpenAPI 3.1 Invariants
+# 2. 82-Tool MCP Schema & OpenAPI 3.1 Invariants
 # ---------------------------------------------------------------------------
 
 
-def test_all_81_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isolated_omni_env: Path) -> None:
+def test_all_82_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isolated_omni_env: Path) -> None:
     registries = [
         ("meta_gateway", meta_gateway.CORE_TOOLS, 5),
-        ("mcp_server", mcp_server.TOOL_DEFINITIONS, 29),
+        ("mcp_server", mcp_server.TOOL_DEFINITIONS, 30),
         ("senses_mcp", senses_mcp.TOOL_DEFINITIONS, 19),
         ("commander", commander.TOOL_DEFINITIONS, 24),
         ("peer_bridge", peer_bridge.TOOL_DEFINITIONS, 4),
@@ -150,8 +151,31 @@ def test_all_81_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isola
                 assert req_field in props, f"{mod_name}.{name}: required field {req_field!r} missing from properties"
             all_names.append(name)
 
-    assert len(all_names) == 81
-    assert len(set(all_names)) == 81, "Duplicate MCP tool names found across built-in servers"
+    assert len(all_names) == 82
+    assert len(set(all_names)) == 82, "Duplicate MCP tool names found across built-in servers"
+
+    # Verify omni_parity_workflow explicitly advertises all 16 actions in enum
+    pw_tool = next(t for t in mcp_server.TOOL_DEFINITIONS if t["name"] == "omni_parity_workflow")
+    pw_enum = pw_tool["inputSchema"]["properties"]["action"]["enum"]
+    for expected_act in (
+        "checkpoint_create",
+        "checkpoint_list",
+        "checkpoint_diff",
+        "checkpoint_rewind",
+        "worktree_create",
+        "worktree_list",
+        "worktree_diff",
+        "worktree_remove",
+        "review_diff",
+        "session_create",
+        "session_list",
+        "session_fork",
+        "session_export",
+        "session_import",
+        "session_archive",
+        "parity_matrix",
+    ):
+        assert expected_act in pw_enum
 
     # Verify omni_recursive_harness explicitly advertises all 8 actions in enum
     rh_tool = next(t for t in mcp_server.TOOL_DEFINITIONS if t["name"] == "omni_recursive_harness")
@@ -446,7 +470,7 @@ def test_path_traversal_rejections_and_corrupt_missing_files(tmp_path: Path) -> 
 
 def test_zero_syntax_warnings_across_package_source() -> None:
     py_files = sorted((SRC_DIR / "omni_suite").rglob("*.py"))
-    assert len(py_files) >= 23
+    assert len(py_files) >= 24
     for py_file in py_files:
         source = py_file.read_text(encoding="utf-8")
         with warnings.catch_warnings():

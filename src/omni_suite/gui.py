@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (35), Catalog, Prompts & Guard",
+    "6. Skills (37), Catalog, Parity & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -680,6 +680,61 @@ def _safe_harness2_recurse(
     return {"ok": False, "error": "prompts_and_recursion unavailable"}
 
 
+def _safe_lifecycle_hook_events_count() -> int:
+    try:
+        from . import guard
+
+        events = getattr(guard, "LIFECYCLE_EVENTS", None)
+        if isinstance(events, (list, tuple, set)):
+            return len(events)
+    except Exception:
+        return 0
+    return 0
+
+
+def _safe_parity_matrix() -> Dict[str, Any]:
+    try:
+        from . import parity
+
+        fn = getattr(parity, "compute_parity_matrix", None)
+        if not callable(fn):
+            return {"ok": False, "available": False, "error": "parity.compute_parity_matrix unavailable"}
+        res = fn()
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"parity module unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "parity unavailable"}
+
+
+def _summarize_parity_counts(res: Dict[str, Any]) -> Dict[str, int]:
+    counts: Dict[str, int] = {"native_omni": 0, "peer_delegated": 0, "cloud_only": 0}
+    for container_key in ("summary", "status_counts", "counts"):
+        sub = res.get(container_key)
+        if isinstance(sub, dict) and any(k in sub for k in counts):
+            for k in counts:
+                val = sub.get(k)
+                if isinstance(val, int):
+                    counts[k] = val
+            return counts
+    caps = res.get("capabilities")
+    if isinstance(caps, list):
+        for item in caps:
+            if isinstance(item, dict):
+                st = str(item.get("status") or item.get("coverage") or "").strip()
+                if st in counts:
+                    counts[st] += 1
+    elif isinstance(caps, dict):
+        for item in caps.values():
+            if isinstance(item, dict):
+                st = str(item.get("status") or item.get("coverage") or "").strip()
+                if st in counts:
+                    counts[st] += 1
+            elif isinstance(item, str) and item in counts:
+                counts[item] += 1
+    return counts
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -730,7 +785,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 35 Skills, Prompts & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 37 Skills, Parity & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1528,19 +1583,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (35), Catalog, Prompts & Guard
+        # Tab 6: Skills (37), Catalog, Parity & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (35 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (37 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 35 skills...")
+            self.skills_search_input.setPlaceholderText("Search 37 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1653,8 +1708,8 @@ def _build_control_center_class() -> type:
 
             layout.addWidget(splitter, 3)
 
-            # 4) Expert Prompt Rewriter & Recursive Harness2 pane
-            prompts_group = QGroupBox("Expert Prompt Rewriter & Recursive Harness2")
+            # 4) Expert Prompt Rewriter, Recursive Harness2 & Parity Matrix pane
+            prompts_group = QGroupBox("Expert Prompt Rewriter, Recursive Harness² & Parity Matrix")
             prompts_layout = QVBoxLayout(prompts_group)
 
             prompts_bar = QHBoxLayout()
@@ -1673,6 +1728,10 @@ def _build_control_center_class() -> type:
             self.harness2_recurse_btn = QPushButton("Recursive Harness² Dry-Run")
             self.harness2_recurse_btn.clicked.connect(self._on_harness2_recurse)
             prompts_bar.addWidget(self.harness2_recurse_btn)
+
+            self.parity_matrix_btn = QPushButton("Run Parity Matrix")
+            self.parity_matrix_btn.clicked.connect(self._on_run_parity_matrix)
+            prompts_bar.addWidget(self.parity_matrix_btn)
             prompts_layout.addLayout(prompts_bar)
 
             self.prompts_status_lbl = QLabel("Prompt patterns: 0  |  Improvement Library lessons: 0")
@@ -1683,7 +1742,7 @@ def _build_control_center_class() -> type:
             self.prompts_output.setReadOnly(True)
             self.prompts_output.setMaximumHeight(130)
             self.prompts_output.setPlaceholderText(
-                "Expert-gap rewritten prompt or Harness² Propose-Probe-Compose dry-run output..."
+                "Expert-gap rewritten prompt, Harness² Propose-Probe-Compose dry-run, or live Parity Matrix..."
             )
             prompts_layout.addWidget(self.prompts_output, 1)
             layout.addWidget(prompts_group, 2)
@@ -1785,12 +1844,29 @@ def _build_control_center_class() -> type:
             else:
                 self.prompts_status_lbl.setText(f"Harness² Dry-Run: {res.get('error', 'unavailable')}")
 
+        def _on_run_parity_matrix(self) -> None:
+            res = _safe_parity_matrix()
+            self.prompts_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                counts = _summarize_parity_counts(res)
+                self.prompts_status_lbl.setText(
+                    f"Parity Matrix ready | native_omni={counts['native_omni']} | "
+                    f"peer_delegated={counts['peer_delegated']} | "
+                    f"cloud_only={counts['cloud_only']}"
+                )
+            else:
+                self.prompts_status_lbl.setText(f"Parity Matrix: {res.get('error', 'unavailable')}")
+
         def refresh_tab_skills_catalog_guard(self) -> None:
             self._refresh_skills()
             self._refresh_catalog()
             rules = _safe_load_guard_rules()
+            lifecycle_events_count = _safe_lifecycle_hook_events_count()
             self._last_state["guard_rules_count"] = len(rules)
-            self.guard_lbl.setText(f"Active safety guard rules: {len(rules)}")
+            self._last_state["lifecycle_hook_events_count"] = lifecycle_events_count
+            self.guard_lbl.setText(
+                f"Active safety guard rules: {len(rules)} | Lifecycle events: {lifecycle_events_count}"
+            )
             patterns_count = _safe_prompt_patterns_count()
             lessons_count = _safe_improvement_library_lessons()
             self._last_state["prompt_patterns_count"] = patterns_count
@@ -1836,6 +1912,7 @@ def _build_control_center_class() -> type:
                 "active_provider": self._last_state.get("active_provider"),
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
+                "lifecycle_hook_events_count": self._last_state.get("lifecycle_hook_events_count", 0),
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),
                 "prompt_patterns_count": self._last_state.get("prompt_patterns_count", 0),
                 "improvement_library_lessons": self._last_state.get("improvement_library_lessons", 0),

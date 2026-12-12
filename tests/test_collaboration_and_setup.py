@@ -147,7 +147,7 @@ def test_doctor_diagnostics_and_cli(
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "1.5.0"
+    assert report["version"] == "1.6.0"
     assert "system" in report
     assert "runtimes" in report
     assert "detected_ai_clients" in report
@@ -155,7 +155,7 @@ def test_doctor_diagnostics_and_cli(
     rc = doctor.main(["--home", str(fake_home), "--json"])
     assert rc == 0
     cli_out = json.loads(capsys.readouterr().out)
-    assert cli_out["version"] == "1.5.0"
+    assert cli_out["version"] == "1.6.0"
 
 
 def test_doctor_probe_mcps_flag_isolated(
@@ -221,7 +221,7 @@ def test_doctor_probe_mcps_flag_isolated(
     raw_out = capsys.readouterr().out
     assert "DUMMY_PLACEHOLDER_KEY" not in raw_out
     payload = json.loads(raw_out)
-    assert payload["version"] == "1.5.0"
+    assert payload["version"] == "1.6.0"
     assert payload["mcp_probe"]["ok"] is True
     assert payload["mcp_probe"]["healthy_count"] == 1
     assert payload["mcp_probe"]["total_tools"] == 1

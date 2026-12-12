@@ -10,6 +10,7 @@ Pure Python >=3.10 standard library only.
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
 import datetime as _dt
 import json
@@ -20,6 +21,11 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - Python 3.10 fallback
+    tomllib = None  # type: ignore[assignment]
 
 from . import configure_utf8_stdio, get_omni_home
 
@@ -94,6 +100,34 @@ DEFAULT_RULES: List[Dict[str, Any]] = [
 ]
 
 SUPPORTED_HOOK_CLIENTS: Tuple[str, ...] = ("gemini-cli", "claude-code", "codex", "cursor")
+
+LIFECYCLE_EVENTS: Tuple[str, ...] = (
+    "PreToolUse",
+    "PostToolUse",
+    "PreCompact",
+    "UserPromptSubmit",
+    "SessionStart",
+    "Stop",
+)
+
+_LIFECYCLE_EVENT_ALIASES: Dict[str, str] = {
+    "pretooluse": "PreToolUse",
+    "pre_tool_use": "PreToolUse",
+    "beforetool": "PreToolUse",
+    "before_tool": "PreToolUse",
+    "beforeshellexecution": "PreToolUse",
+    "posttooluse": "PostToolUse",
+    "post_tool_use": "PostToolUse",
+    "aftertool": "PostToolUse",
+    "after_tool": "PostToolUse",
+    "precompact": "PreCompact",
+    "pre_compact": "PreCompact",
+    "userpromptsubmit": "UserPromptSubmit",
+    "user_prompt_submit": "UserPromptSubmit",
+    "sessionstart": "SessionStart",
+    "session_start": "SessionStart",
+    "stop": "Stop",
+}
 
 _CLIENT_ALIASES: Dict[str, str] = {
     "gemini": "gemini-cli",
@@ -395,6 +429,258 @@ def evaluate_hook_payload(
     return output
 
 
+def _extract_nested_containers(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    containers: List[Dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return containers
+    containers.append(payload)
+    raw_items: List[Any] = [
+        payload.get("tool_input"),
+        payload.get("toolInput"),
+        payload.get("input"),
+        payload.get("arguments"),
+        payload.get("args"),
+        payload.get("parameters"),
+        payload.get("params"),
+        payload.get("tool_response"),
+        payload.get("toolResponse"),
+        payload.get("result"),
+    ]
+    func_call = payload.get("functionCall") or payload.get("function_call")
+    if isinstance(func_call, dict):
+        raw_items.append(func_call.get("args"))
+        raw_items.append(func_call.get("arguments"))
+    tool_call = payload.get("tool_call") or payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        raw_items.append(tool_call.get("input"))
+        raw_items.append(tool_call.get("arguments"))
+        raw_items.append(tool_call.get("args"))
+
+    for item in raw_items:
+        if isinstance(item, str):
+            stripped = item.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        item = parsed
+                except json.JSONDecodeError:
+                    pass
+        if isinstance(item, dict):
+            containers.append(item)
+    return containers
+
+
+def _extract_file_path_from_payload(payload: Dict[str, Any]) -> str:
+    for container in _extract_nested_containers(payload):
+        for key in ("file_path", "path", "filePath", "target_path", "targetPath", "filename"):
+            val = container.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+def _extract_prompt_from_payload(payload: Dict[str, Any]) -> str:
+    for container in _extract_nested_containers(payload):
+        for key in ("prompt", "user_prompt", "userPrompt", "text", "message", "content"):
+            val = container.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+    return ""
+
+
+def _normalize_lifecycle_event(event: str) -> str:
+    key = re.sub(r"[\s-]+", "", str(event or "").strip().lower())
+    canonical = _LIFECYCLE_EVENT_ALIASES.get(key)
+    if canonical is None:
+        supported = ", ".join(LIFECYCLE_EVENTS)
+        raise ValueError(f"Unsupported lifecycle event {event!r}. Supported: {supported} (plus BeforeTool, AfterTool)")
+    return canonical
+
+
+def evaluate_lifecycle_event(
+    event: str,
+    payload: Dict[str, Any],
+    *,
+    harness: str = "generic",
+    rules: Optional[Sequence[Dict[str, Any]]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Evaluate a 6-event cross-harness lifecycle hook payload.
+
+    Supports ``PreToolUse`` (alias ``BeforeTool``), ``PostToolUse`` (alias ``AfterTool``),
+    ``PreCompact``, ``UserPromptSubmit``, ``SessionStart``, and ``Stop``.
+    """
+    canonical = _normalize_lifecycle_event(event)
+    data = payload if isinstance(payload, dict) else {}
+    harness_name = _CLIENT_ALIASES.get((harness or "generic").strip().lower(), (harness or "generic").strip().lower())
+
+    if canonical == "PreToolUse":
+        res = evaluate_hook_payload(data, harness=harness_name, rules=rules)
+        return {"ok": True, "event": canonical, **res}
+
+    if canonical == "PostToolUse":
+        raw_file = _extract_file_path_from_payload(data)
+        syntax_ok = True
+        checked = False
+        diagnostics: List[Dict[str, Any]] = []
+        if raw_file:
+            candidate = Path(raw_file).expanduser()
+            if candidate.is_file():
+                suffix = candidate.suffix.lower()
+                if suffix in (".py", ".json", ".toml"):
+                    checked = True
+                    content = candidate.read_text(encoding="utf-8", errors="replace")
+                    if suffix == ".py":
+                        try:
+                            ast.parse(content, filename=str(candidate))
+                        except SyntaxError as exc:
+                            syntax_ok = False
+                            diagnostics.append(
+                                {
+                                    "kind": "python_syntax_error",
+                                    "file": str(candidate),
+                                    "line": int(exc.lineno or 0),
+                                    "offset": int(exc.offset or 0),
+                                    "message": str(exc.msg),
+                                }
+                            )
+                    elif suffix == ".json":
+                        try:
+                            json.loads(content)
+                        except json.JSONDecodeError as exc:
+                            syntax_ok = False
+                            diagnostics.append(
+                                {
+                                    "kind": "json_syntax_error",
+                                    "file": str(candidate),
+                                    "line": int(exc.lineno or 0),
+                                    "column": int(exc.colno or 0),
+                                    "message": str(exc.msg),
+                                }
+                            )
+                    elif suffix == ".toml" and tomllib is not None:
+                        try:
+                            tomllib.loads(content)
+                        except Exception as exc:
+                            syntax_ok = False
+                            diagnostics.append(
+                                {
+                                    "kind": "toml_syntax_error",
+                                    "file": str(candidate),
+                                    "line": 0,
+                                    "message": str(exc),
+                                }
+                            )
+
+        action = "allow" if syntax_ok else "warn"
+        reason = (
+            ""
+            if syntax_ok
+            else f"PostToolUse syntax check found {len(diagnostics)} issue(s) in {raw_file}."
+        )
+        return {
+            "ok": True,
+            "event": canonical,
+            "harness": harness_name,
+            "allowed": True,
+            "action": action,
+            "decision": "allow",
+            "exit_code": 0,
+            "file_path": raw_file,
+            "checked": checked,
+            "syntax_ok": syntax_ok,
+            "diagnostics": diagnostics,
+            "reason": reason,
+        }
+
+    if canonical == "PreCompact":
+        from . import handoff
+
+        goal = str(data.get("goal") or data.get("objective") or "Pre-compaction context preservation").strip()
+        workspace = data.get("workspace") or data.get("cwd") or None
+        completed_phase = str(data.get("completed_phase") or "Active session slice prior to compaction.")
+        next_step = str(data.get("next_step") or "Resume active [next] targets after compaction.")
+        tokens_used = data.get("current_tokens", data.get("tokens_used"))
+        handoff_res = handoff.generate_phase_handoff(
+            goal=goal,
+            workspace=workspace,
+            completed_phase=completed_phase,
+            settled=data.get("settled") if isinstance(data.get("settled"), list) else None,
+            dead_ends=data.get("dead_ends") if isinstance(data.get("dead_ends"), list) else None,
+            file_map=data.get("file_map") if isinstance(data.get("file_map"), list) else None,
+            checks=data.get("checks") if isinstance(data.get("checks"), list) else None,
+            next_step=next_step,
+            tokens_used=tokens_used,
+            dry_run=True,
+            max_words=handoff.HARD_WORD_CAP,
+        )
+        guidance = [
+            "Preserve settled architectural decisions, rejected dead ends, active file map, and verified checks.",
+            "Keep the handoff <=500 words and strictly redacted of secrets and personal OS home paths.",
+            "Do not re-read [settled] files after compaction unless editing them.",
+        ]
+        return {
+            "ok": True,
+            "event": canonical,
+            "harness": harness_name,
+            "allowed": True,
+            "action": "allow",
+            "decision": "allow",
+            "exit_code": 0,
+            "guidance": guidance,
+            "handoff_summary": handoff_res["markdown"],
+            "word_count": handoff_res["word_count"],
+            "max_words": handoff_res["max_words"],
+            "handoff": handoff_res,
+            "reason": "Generated <=500-word dry-run pre-compaction preservation handoff.",
+        }
+
+    if canonical == "UserPromptSubmit":
+        from . import handoff
+
+        prompt_text = _extract_prompt_from_payload(data)
+        redacted = handoff.redact_sensitive_text(prompt_text) if prompt_text else ""
+        findings = handoff._detect_sensitive_findings(prompt_text) if prompt_text else []
+        secrets_detected = bool(prompt_text and (redacted != prompt_text or findings))
+        action = "warn" if secrets_detected else "allow"
+        reason = (
+            f"Warning: potential unredacted sensitive data detected in prompt ({', '.join(findings) or 'redacted_pattern'})."
+            if secrets_detected
+            else ""
+        )
+        return {
+            "ok": True,
+            "event": canonical,
+            "harness": harness_name,
+            "allowed": True,
+            "action": action,
+            "decision": "allow",
+            "exit_code": 0,
+            "secrets_detected": secrets_detected,
+            "findings": findings,
+            "redacted_prompt": redacted,
+            "reason": reason,
+        }
+
+    # SessionStart / Stop
+    now_iso = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    session_id = str(data.get("session_id") or data.get("sessionId") or "")
+    return {
+        "ok": True,
+        "event": canonical,
+        "harness": harness_name,
+        "allowed": True,
+        "action": "allow",
+        "decision": "allow",
+        "exit_code": 0,
+        "session_id": session_id,
+        "timestamp": now_iso,
+        "omni_home": str(Path(omni_home).expanduser().resolve()) if omni_home else str(get_omni_home()),
+        "reason": f"Recorded {canonical} lifecycle event.",
+    }
+
+
 def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
     raw_items: List[str] = []
     for item in clients:
@@ -596,6 +882,11 @@ def _build_main_parser() -> argparse.ArgumentParser:
         default=None,
         help="Read JSON hook payload from stdin for the specified harness (gemini-cli, claude-code, codex, cursor, generic). Exits 2 on block, 0 on allow/warn.",
     )
+    parser.add_argument(
+        "--event",
+        default=None,
+        help="Optional lifecycle hook event (PreToolUse, PostToolUse, PreCompact, UserPromptSubmit, SessionStart, Stop, BeforeTool, AfterTool). Defaults to PreToolUse behavior when omitted.",
+    )
     parser.add_argument("--list-rules", action="store_true", help="List active safety rules.")
     parser.add_argument("--init-rules", action="store_true", help="Initialize $OMNI_HOME/guard_rules.json with default rules.")
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing rules file when used with --init-rules.")
@@ -667,7 +958,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"  - [{m['action'].upper()}] {m['id']}: {m['message']}")
         return 0
 
-    if args.harness is not None:
+    if args.harness is not None or args.event is not None:
+        effective_harness = args.harness if args.harness is not None else "generic"
         raw_stdin = sys.stdin.read()
         try:
             payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
@@ -675,7 +967,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 payload = {}
         except json.JSONDecodeError:
             fallback = {
-                "harness": args.harness,
+                "harness": effective_harness,
                 "allowed": True,
                 "action": "allow",
                 "decision": "allow",
@@ -688,7 +980,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         rules = load_rules(args.rules_path)
-        res = evaluate_hook_payload(payload, harness=args.harness, rules=rules)
+        if args.event is not None:
+            try:
+                res = evaluate_lifecycle_event(
+                    args.event,
+                    payload,
+                    harness=effective_harness,
+                    rules=rules,
+                )
+            except ValueError as exc:
+                err_out = {"ok": False, "error": str(exc), "exit_code": 1}
+                print(json.dumps(err_out, indent=2 if args.as_json else None))
+                return 1
+        else:
+            res = evaluate_hook_payload(payload, harness=effective_harness, rules=rules)
         print(json.dumps(res, indent=2 if args.as_json else None))
         return int(res["exit_code"])
 
@@ -699,11 +1004,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 __all__ = [
     "DEFAULT_RULES",
     "SUPPORTED_HOOK_CLIENTS",
+    "LIFECYCLE_EVENTS",
     "default_rules_path",
     "load_rules",
     "init_rules_file",
     "evaluate_command",
     "evaluate_hook_payload",
+    "evaluate_lifecycle_event",
     "install_guard_hooks",
     "main",
 ]

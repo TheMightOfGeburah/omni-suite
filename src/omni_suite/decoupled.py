@@ -1182,13 +1182,47 @@ _REA_PLAYBOOKS: Dict[str, Dict[str, Any]] = {
 }
 
 
+_ASAR_SCAN_CHUNK_BYTES = 256 * 1024
+_ASAR_SCAN_OVERLAP_BYTES = 128
+_ASAR_SCANNABLE_EXTENSIONS = {
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".json",
+    ".py",
+    ".md",
+    ".html",
+    ".htm",
+}
+
+_ASAR_SIGNAL_PATTERNS: Dict[str, re.Pattern[bytes]] = {
+    "ipc_channels": re.compile(
+        rb"(?:ipcMain|ipcRenderer)\.(?:handle|on|once|invoke|send|sendSync)\s*\(|contextBridge\.exposeInMainWorld\s*\("
+    ),
+    "mcp_refs": re.compile(
+        rb"(?i)\b(?:mcp_server|mcpServer|mcpServers|modelcontextprotocol|tools/list|tools/call|jsonrpc)\b"
+    ),
+    "hook_refs": re.compile(
+        rb"\b(?:PreToolUse|PostToolUse|PreCompact|UserPromptSubmit|SessionStart|BeforeTool|AfterTool|beforeShellExecution)\b"
+    ),
+    "tool_refs": re.compile(
+        rb"(?i)\b(?:inputSchema|tool_input|tool_call|functionCall|registerTool|defineTool)\b"
+    ),
+}
+
+
 def inspect_asar(
     asar_path: Union[str, Path],
     list_only: bool = True,
     *,
-    max_entries: int = 200,
+    full_scan: bool = True,
+    max_scan_mb: int = 64,
+    max_entries: int = 500,
 ) -> Dict[str, Any]:
-    """Pure stdlib Electron ``.asar`` header parser reading the uint32 pickle header + UTF-8 JSON index."""
+    """Pure stdlib Electron ``.asar`` streaming TOC, metadata, and bounded capability scanner."""
     path = Path(asar_path).expanduser().resolve()
     if not path.is_file():
         raise FileNotFoundError(f"ASAR file not found: {asar_path}")
@@ -1211,50 +1245,152 @@ def inspect_asar(
             raise ValueError("ASAR JSON header exceeds 64 MiB inspection safety limit")
         raw_toc = stream.read(json_size)
 
-    try:
-        toc = json.loads(raw_toc.decode("utf-8"))
-    except Exception as exc:
-        raise ValueError(f"Invalid ASAR UTF-8 JSON index: {exc}") from exc
+        try:
+            toc = json.loads(raw_toc.decode("utf-8"))
+        except Exception as exc:
+            raise ValueError(f"Invalid ASAR UTF-8 JSON index: {exc}") from exc
 
-    if not isinstance(toc, dict) or not isinstance(toc.get("files"), dict):
-        raise ValueError("ASAR JSON index is missing root 'files' object")
+        if not isinstance(toc, dict) or not isinstance(toc.get("files"), dict):
+            raise ValueError("ASAR JSON index is missing root 'files' object")
 
-    cap = max(1, int(max_entries))
-    file_count = 0
-    dir_count = 0
-    total_indexed_bytes = 0
-    entries: List[Dict[str, Any]] = []
-    stack: List[Tuple[str, Dict[str, Any]]] = [("", toc["files"])]
+        cap = max(1, int(max_entries))
+        file_count = 0
+        dir_count = 0
+        total_indexed_bytes = 0
+        total_payload_bytes = 0
+        extension_counts_raw: Dict[str, int] = {}
+        all_files_meta: List[Tuple[int, str, bool]] = []
+        entries: List[Dict[str, Any]] = []
+        package_json_loc: Optional[Tuple[int, int]] = None
+        scannable_files: List[Tuple[int, int]] = []
+        data_offset_base = 8 + header_size
 
-    while stack:
-        prefix, mapping = stack.pop()
-        for name in sorted(mapping.keys(), reverse=True):
-            node = mapping[name]
-            if not isinstance(name, str) or not isinstance(node, dict):
-                raise ValueError(f"Malformed ASAR entry at {prefix}{name!r}")
-            rel = f"{prefix}{name}"
-            if "files" in node:
-                if not isinstance(node["files"], dict):
-                    raise ValueError(f"Malformed ASAR directory node: {rel}")
-                dir_count += 1
-                stack.append((f"{rel}/", node["files"]))
-            else:
-                size_val = int(node.get("size", 0))
-                if size_val < 0:
-                    raise ValueError(f"Negative ASAR entry size for {rel}")
-                unpacked = bool(node.get("unpacked", False))
-                offset_val: Optional[int] = None
-                if "offset" in node and not unpacked:
-                    offset_val = int(node["offset"])
-                    if offset_val < 0 or (8 + header_size + offset_val + size_val) > file_size:
-                        raise ValueError(f"ASAR entry escapes archive payload bounds: {rel}")
-                file_count += 1
-                total_indexed_bytes += size_val
-                if len(entries) < cap:
-                    item: Dict[str, Any] = {"path": rel, "size": size_val, "unpacked": unpacked}
-                    if not list_only and offset_val is not None:
-                        item["offset"] = offset_val
-                    entries.append(item)
+        stack: List[Tuple[str, Dict[str, Any]]] = [("", toc["files"])]
+        while stack:
+            prefix, mapping = stack.pop()
+            for name in sorted(mapping.keys(), reverse=True):
+                node = mapping[name]
+                if not isinstance(name, str) or not isinstance(node, dict):
+                    raise ValueError(f"Malformed ASAR entry at {prefix}{name!r}")
+                rel = f"{prefix}{name}"
+                if "files" in node:
+                    if not isinstance(node["files"], dict):
+                        raise ValueError(f"Malformed ASAR directory node: {rel}")
+                    dir_count += 1
+                    stack.append((f"{rel}/", node["files"]))
+                else:
+                    size_val = int(node.get("size", 0))
+                    if size_val < 0:
+                        raise ValueError(f"Negative ASAR entry size for {rel}")
+                    unpacked = bool(node.get("unpacked", False))
+                    offset_val: Optional[int] = None
+                    if "offset" in node and not unpacked:
+                        offset_val = int(node["offset"])
+                        if offset_val < 0 or (data_offset_base + offset_val + size_val) > file_size:
+                            raise ValueError(f"ASAR entry escapes archive payload bounds: {rel}")
+
+                    file_count += 1
+                    total_indexed_bytes += size_val
+                    if not unpacked:
+                        total_payload_bytes += size_val
+
+                    ext = Path(rel).suffix.lower() or "(no_ext)"
+                    extension_counts_raw[ext] = extension_counts_raw.get(ext, 0) + 1
+                    all_files_meta.append((size_val, rel, unpacked))
+
+                    if rel == "package.json" and not unpacked and offset_val is not None:
+                        package_json_loc = (offset_val, size_val)
+
+                    if (
+                        full_scan
+                        and not unpacked
+                        and offset_val is not None
+                        and size_val > 0
+                        and ext in _ASAR_SCANNABLE_EXTENSIONS
+                    ):
+                        scannable_files.append((offset_val, size_val))
+
+                    if len(entries) < cap:
+                        item: Dict[str, Any] = {"path": rel, "size": size_val, "unpacked": unpacked}
+                        if not list_only and offset_val is not None:
+                            item["offset"] = offset_val
+                        entries.append(item)
+
+        package_metadata: Optional[Dict[str, Any]] = None
+        if package_json_loc is not None:
+            pkg_offset, pkg_size = package_json_loc
+            if 0 < pkg_size <= 2 * 1024 * 1024:
+                stream.seek(data_offset_base + pkg_offset)
+                raw_pkg = stream.read(pkg_size)
+                try:
+                    pkg_doc = json.loads(raw_pkg.decode("utf-8", errors="replace"))
+                    if isinstance(pkg_doc, dict):
+                        deps = pkg_doc.get("dependencies")
+                        dev_deps = pkg_doc.get("devDependencies")
+                        scripts = pkg_doc.get("scripts")
+                        package_metadata = {
+                            "name": str(pkg_doc.get("name") or ""),
+                            "version": str(pkg_doc.get("version") or ""),
+                            "main": str(pkg_doc.get("main") or ""),
+                            "dependencies_count": len(deps) if isinstance(deps, dict) else 0,
+                            "dev_dependencies_count": len(dev_deps) if isinstance(dev_deps, dict) else 0,
+                            "scripts": sorted(str(k) for k in scripts.keys()) if isinstance(scripts, dict) else [],
+                        }
+                except Exception:
+                    package_metadata = None
+
+        signal_counts: Dict[str, int] = {
+            "ipc_channels": 0,
+            "mcp_refs": 0,
+            "hook_refs": 0,
+            "tool_refs": 0,
+        }
+        bytes_scanned = 0
+        hit_scan_cap = False
+        max_scan_bytes = max(0, int(max_scan_mb)) * 1024 * 1024
+
+        if full_scan and max_scan_bytes > 0:
+            for f_offset, f_size in scannable_files:
+                if bytes_scanned >= max_scan_bytes:
+                    hit_scan_cap = True
+                    break
+                stream.seek(data_offset_base + f_offset)
+                remaining = f_size
+                carry = b""
+                while remaining > 0:
+                    budget_left = max_scan_bytes - bytes_scanned
+                    if budget_left <= 0:
+                        hit_scan_cap = True
+                        break
+                    to_read = min(_ASAR_SCAN_CHUNK_BYTES, remaining, budget_left)
+                    chunk = stream.read(to_read)
+                    if not chunk:
+                        break
+                    bytes_scanned += len(chunk)
+                    remaining -= len(chunk)
+                    overlap_len = len(carry)
+                    window = carry + chunk
+                    for sig_key, pattern in _ASAR_SIGNAL_PATTERNS.items():
+                        for match in pattern.finditer(window):
+                            if match.end() > overlap_len:
+                                signal_counts[sig_key] += 1
+                    carry = window[-_ASAR_SCAN_OVERLAP_BYTES:] if len(window) > _ASAR_SCAN_OVERLAP_BYTES else window
+                if hit_scan_cap:
+                    break
+        elif full_scan and max_scan_bytes == 0 and scannable_files:
+            hit_scan_cap = True
+
+    extension_counts = dict(sorted(extension_counts_raw.items(), key=lambda kv: (-kv[1], kv[0])))
+    all_files_meta.sort(key=lambda item: (-item[0], item[1]))
+    largest_files = [
+        {"path": rel, "size": size_val, "unpacked": unpacked}
+        for size_val, rel, unpacked in all_files_meta[:15]
+    ]
+    capability_signals: Dict[str, Any] = {
+        **signal_counts,
+        "bytes_scanned": bytes_scanned,
+        "full_scan_complete": bool(full_scan and not hit_scan_cap),
+    }
 
     return {
         "ok": True,
@@ -1266,7 +1402,13 @@ def inspect_asar(
         "file_count": file_count,
         "directory_count": dir_count,
         "total_indexed_bytes": total_indexed_bytes,
+        "total_payload_bytes": total_payload_bytes,
+        "extension_counts": extension_counts,
+        "largest_files": largest_files,
+        "package_metadata": package_metadata,
+        "capability_signals": capability_signals,
         "entries": entries,
+        "files": [e["path"] for e in entries],
         "entries_omitted": max(0, file_count - len(entries)),
         "list_only": bool(list_only),
         "payload_executed": False,

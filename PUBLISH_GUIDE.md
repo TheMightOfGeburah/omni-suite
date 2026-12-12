@@ -12,7 +12,7 @@ Once you have reviewed the repository and committed your release branch (`main`)
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.5.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.6.0 -> create GitHub Release
 .\publish.ps1 -RepoName omni-suite -Visibility public
 ```
 
@@ -22,12 +22,12 @@ gh auth login --web --git-protocol https
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.5.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.6.0 -> create GitHub Release
 chmod +x publish.sh
 ./publish.sh --repo-name omni-suite --visibility public
 ```
 
-The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.5.0`), or you can override it with `-Version` / `--version`.
+The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.6.0`), or you can override it with `-Version` / `--version`.
 
 ## Dry-Run Verification (No GitHub Auth Required)
 
@@ -50,8 +50,8 @@ Dry-run mode executes every local gate and prints the exact `gh` and `git` comma
 ## Pre-Release Checklist
 
 - `python scripts/audit_public_release.py --json` reports `"finding_count": 0`.
-- `pytest -q` passes 100% across all test suites (including `omni-prompt` 12 prompt patterns / top-expert gap rewrite / IFEval deterministic verifier / Harness² recursion, decoupled harnesses, `omni-handoff` Omni-Adaptive Policy Engine / quota governor / immutable phase handoffs, `omni-senses`, `omni-commander`, `omni-bridge`, 29-tool `omni-harness`, 35 starter skills, safety guard hooks, 41-entry catalog, 10-provider `.env` routing, and optional 6-tab GUI / CUA / audio tests when extras are installed) with zero leaked host paths or raw keys.
-- All 17 CLIs (`omni-setup`, `omni-doctor`, `omni-mcp-profile`, `omni-gateway`, `omni-run`, `omni-tokens`, `omni-harness`, `omni-senses`, `omni-commander`, `omni-bridge`, `omni-collab`, `omni-skills`, `omni-guard`, `omni-catalog`, `omni-handoff`, `omni-prompt`, `omni-gui`) are registered in `pyproject.toml` and pass CI smoke checks on Ubuntu, macOS, and Windows.
+- `pytest -q` passes 100% across all test suites (including `omni-parity` checkpoints/rewind / Git worktrees / independent diff review / durable sessions / live parity matrix, 6-event `omni-guard` lifecycle hooks, full streaming `.asar` inspector, `omni-prompt` 12 prompt patterns / top-expert gap rewrite / IFEval deterministic verifier / Harness² recursion, decoupled harnesses, `omni-handoff` Omni-Adaptive Policy Engine / quota governor / immutable phase handoffs, `omni-senses`, `omni-commander`, `omni-bridge`, 30-tool `omni-harness`, 37 starter skills, 41-entry catalog, 10-provider `.env` routing, and optional 6-tab GUI / CUA / audio tests when extras are installed) with zero leaked host paths or raw keys.
+- All 18 CLIs (`omni-setup`, `omni-doctor`, `omni-mcp-profile`, `omni-gateway`, `omni-run`, `omni-tokens`, `omni-harness`, `omni-senses`, `omni-commander`, `omni-bridge`, `omni-collab`, `omni-skills`, `omni-guard`, `omni-catalog`, `omni-handoff`, `omni-prompt`, `omni-parity`, `omni-gui`) are registered in `pyproject.toml` and pass CI smoke checks on Ubuntu, macOS, and Windows.
 - `git status --short` is clean on branch `main`.
 - Git commit author uses a public or noreply identity (for example `Omni Suite Maintainers <maintainers@example.com>` or your GitHub `users.noreply.github.com` address).
 - Optional flags for private dry launch first:

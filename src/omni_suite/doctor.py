@@ -44,6 +44,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-skills",
     "omni-guard",
     "omni-catalog",
+    "omni-handoff",
     "omni-gui",
 )
 
@@ -126,6 +127,48 @@ def _detect_optional_extras() -> Dict[str, bool]:
     return extras
 
 
+def _build_auto_compact_summary() -> Dict[str, Any]:
+    """Return non-secret auto-compact override summary via lazy handoff import."""
+    env_var = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+    try:
+        from . import handoff
+
+        res = handoff.configure_auto_compact()
+        if isinstance(res, dict):
+            parsed = res.get("parsed")
+            safe_parsed: Optional[Dict[str, Any]] = None
+            if isinstance(parsed, dict):
+                safe_parsed = {
+                    "normalized": parsed.get("normalized"),
+                    "tokens": parsed.get("tokens"),
+                    "percent_of_window": parsed.get("percent_of_window"),
+                    "context_window": parsed.get("context_window"),
+                }
+            summary: Dict[str, Any] = {
+                "ok": bool(res.get("ok", True)),
+                "env_var": str(res.get("env_var") or env_var),
+                "active_value": res.get("active_value"),
+                "source": str(res.get("source") or "unset"),
+                "parsed": safe_parsed,
+            }
+            if res.get("preset") is not None:
+                summary["preset"] = str(res["preset"])
+            if res.get("claude_pct") is not None:
+                summary["claude_pct"] = res["claude_pct"]
+            if isinstance(res.get("presets_available"), (list, tuple)):
+                summary["presets_available"] = list(res["presets_available"])
+            return summary
+    except Exception:
+        pass
+    return {
+        "ok": False,
+        "env_var": env_var,
+        "active_value": None,
+        "source": "unavailable",
+        "parsed": None,
+    }
+
+
 def _build_providers_summary() -> Dict[str, Any]:
     """Return strictly boolean/count provider readiness summary (never raw secrets)."""
     prov = list_providers()
@@ -185,6 +228,7 @@ def run_doctor(
     )
     optional_extras = _detect_optional_extras()
     providers_summary = _build_providers_summary()
+    auto_compact_override = _build_auto_compact_summary()
 
     mcp_probe: Optional[Dict[str, Any]] = None
     if probe_mcps:
@@ -263,6 +307,7 @@ def run_doctor(
         "total_native_mcp_tools": total_native_mcp_tools,
         "optional_extras": optional_extras,
         "providers_summary": providers_summary,
+        "auto_compact_override": auto_compact_override,
         "recommendations": tips,
     }
     if mcp_probe is not None:
@@ -334,6 +379,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"(gateway={report['gateway_tools_count']}, harness={report['harness_tools_count']}, "
             f"commander={report['commander_tools_count']}, senses={report['senses_tools_count']}, "
             f"bridge={report['bridge_tools_count']})"
+        )
+        ac = report.get("auto_compact_override", {})
+        ac_val = ac.get("active_value") or "unset"
+        print(
+            f"Auto-Compact Override ({ac.get('env_var', 'AGY_CLI_AUTO_COMPACT_OVERRIDE')}): "
+            f"{ac_val} (source={ac.get('source', 'unset')})"
         )
         extras_avail = [k for k, v in report["optional_extras"].items() if v]
         print(f"Optional extras installed: {', '.join(extras_avail) or 'none (pure stdlib mode)'}")

@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v1.3.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v1.4.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -18,7 +18,7 @@ omni-doctor
 omni-doctor
 ```
 
-`omni-doctor` reports your Python version, detected developer CLIs, all **15 Omni CLIs**, all **79 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 30 bundled starter skills, 6 safety guard rules, 35 catalog entries, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
+`omni-doctor` reports your Python version, detected developer CLIs, all **16 Omni CLIs**, all **80 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 32 bundled starter skills, 6 safety guard rules, 35 catalog entries, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
 
 ## 2. Configure Your AI Clients with `omni-setup`
 
@@ -43,21 +43,21 @@ What `omni-setup` guarantees:
 
 Ready-to-copy templates for supported clients live in [examples/](examples/).
 
-## 3. Install, Verify & Create Starter Skills (`omni-skills`, 30 Bundled)
+## 3. Install, Verify & Create Starter Skills (`omni-skills`, 32 Bundled)
 
-Omni Suite ships **30 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 6, `engineering`: 10, `creative`: 5, `science`: 1):
+Omni Suite ships **32 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 8 including `omni-quota-cache-discipline` and `omni-session-handoff`, `engineering`: 10, `creative`: 5, `science`: 1):
 
 ```bash
-# List all 30 skills or filter by category
+# List all 32 skills or filter by category
 omni-skills list --json
 omni-skills list --category core --json
 omni-skills verify --json
 
 # Search skills by topic and read one
-omni-skills search "computer use" --json
-omni-skills read omni-gateway-workflow
+omni-skills search "quota cache" --json
+omni-skills read omni-quota-cache-discipline
 
-# Install all 30 (--pack full), original 8 (--pack core), or one category
+# Install all 32 (--pack full), original 8 (--pack core), or one category
 omni-skills install --pack core --dry-run --json
 omni-skills install --pack full --clients gemini-cli,claude-code,codex
 
@@ -110,12 +110,12 @@ In your AI client config, register `omni-gateway` with compact mode enabled:
 
 In `gateway` mode, `omni-gateway` exposes exactly **5 lazy meta-tools** over stdio JSON-RPC 2.0 (`omni_status`, `omni_refresh`, `omni_search_tools`, `omni_describe_tool`, `omni_call_tool`).
 
-## 7. Run the 27-Tool Unified Harness (`omni-harness`)
+## 7. Run the 28-Tool Unified Harness (`omni-harness`)
 
 Start `omni-harness` over stdio MCP or HTTP OpenAPI:
 
 ```bash
-# Inspect all 27 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA, PEAP, bridge, skills)
+# Inspect all 28 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA, PEAP, bridge, skills, session handoff)
 omni-harness --list-tools --json
 
 # Stdio MCP transport
@@ -191,7 +191,29 @@ omni-tokens status
 omni-tokens bench --json
 ```
 
-## 12. Optional 6-Tab Desktop Control Center (`omni-gui`)
+## 12. Omni-Adaptive Quota Policy, Auto-Compact Presets & Phase Handoffs (`omni-handoff`)
+
+Keep sessions inside warm prompt caches (`1h` on Claude subscription main sessions, `5m` on Claude subagents / Gemini / Codex / API), avoid the `200K` 2x pricing cliff, obey Gemini 4 `4,096`/`2,050` caching rules, and hand off cleanly with immutable `<=500`-word Markdown files:
+
+```bash
+# Compute adaptive limits across any window (8K-2M+), tier, task mode, and quota %
+omni-handoff adaptive --model gemini --tier pro --tokens 140000 --json
+omni-handoff adaptive --model claude-sonnet --tier pro --tokens 142000 --avg-turn 60000 --json
+
+# Evaluate cache-TTL & retry quota governor
+omni-handoff governor --current-tokens 120000 --seconds-since-last-turn 180 --json
+
+# Inspect or apply the 4 multi-harness presets (omni-optimal, quota-saver, balanced-300k, deep-research)
+omni-handoff compact-threshold presets --json
+omni-handoff compact-threshold preset omni-optimal --json
+omni-handoff compact-threshold get --json
+
+# Generate & validate an immutable <=500-word 6-section phase handoff + Curator Digest
+omni-handoff create --goal "Complete phase 2 verification" --next-step "Run pytest -q" --json
+omni-handoff validate /path/to/handoff.md --json
+```
+
+## 13. Optional 6-Tab Desktop Control Center (`omni-gui`)
 
 Install the optional PySide6 extra (or `[all]` for GUI + CUA + Audio extras) and launch the 6-tab dark-themed desktop GUI:
 
@@ -207,7 +229,7 @@ The 6 tabs provide interactive control over:
 
 1. **MCP Profiles & Gateway** — Inspect and switch composable MCP profiles (`meta-gateway`, `core-coding`, `desktop-cua`, `full-parity`, `full-omni`)
 2. **BM25 Tool Finder & Live Prober** — Search cached tool schemas and run live stdio fleet probes
-3. **Token Telemetry & Compressor** — Review token savings ledger and run live CLI/AST compression
+3. **Token Telemetry & Compressor** — Review token savings ledger, run live CLI/AST compression, apply multi-harness Auto-Compact Presets (`AGY_CLI_AUTO_COMPACT_OVERRIDE`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE <= 83%`, Codex TOML, Gemini JSON), and run **`Omni-Adaptive Auto-Tune`**
 4. **Providers, Keys & Peer Bridge** — Manage 10-provider `.env` keys, inspect peer CLIs, run dry-run consults, and sync workspace instructions
 5. **Computer Use, LCU & Senses** — Inspect `omni-senses` capabilities, scale coordinates, test DOM distillation, and review native tool counts
-6. **Skills (30), Catalog & Guard** — Browse/filter/verify/install the 30 skills, search/wire the 35 catalog entries, and test/install safety guard hooks
+6. **Skills (32), Catalog & Guard** — Browse/filter/verify/install the 32 skills, search/wire the 35 catalog entries, and test/install safety guard hooks

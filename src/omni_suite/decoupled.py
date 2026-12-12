@@ -843,6 +843,164 @@ def long_horizon_loop(
             "estimated_tokens": token_reducer.estimate_tokens(json.dumps(ledger, ensure_ascii=False)),
         }
 
+    if act == "governor":
+        from . import handoff
+
+        est_tokens: Optional[int] = None
+        rid_out: Optional[str] = None
+        if raw_run_id:
+            rid_out = _validate_run_id(raw_run_id)
+            fpath_gov = state_dir / f"{rid_out}.json"
+            if not fpath_gov.is_file():
+                raise FileNotFoundError(f"LongHorizon run not found: {rid_out}")
+            gov_ledger = json.loads(fpath_gov.read_text(encoding="utf-8", errors="replace"))
+            est_tokens = token_reducer.estimate_tokens(json.dumps(gov_ledger, ensure_ascii=False))
+
+        cur_tok = int(p["current_tokens"]) if p.get("current_tokens") is not None else int(est_tokens or 0)
+        gov_res = handoff.evaluate_quota_governor(
+            current_tokens=cur_tok,
+            seconds_since_last_turn=int(p.get("seconds_since_last_turn", 0)),
+            files_in_task=int(p.get("files_in_task", 0)),
+            consecutive_retries=int(p.get("consecutive_retries", 0)),
+            compact_threshold=p.get("compact_threshold"),
+            target_convo_cap=p.get("target_convo_cap"),
+            cache_ttl_seconds=int(p["cache_ttl_seconds"]) if p.get("cache_ttl_seconds") is not None else None,
+            context_window=int(p.get("context_window", 1_000_000)),
+            per_prompt_compact=bool(p.get("per_prompt_compact", False)),
+            preset=p.get("preset"),
+            max_files_per_task=int(p["max_files_per_task"]) if p.get("max_files_per_task") is not None else None,
+            max_retries=int(p["max_retries"]) if p.get("max_retries") is not None else None,
+        )
+        if rid_out is not None:
+            gov_res["run_id"] = rid_out
+        return gov_res
+
+    if act == "adaptive":
+        from . import handoff
+
+        est_tokens_adp: Optional[int] = None
+        rid_adp: Optional[str] = None
+        if raw_run_id:
+            rid_adp = _validate_run_id(raw_run_id)
+            fpath_adp = state_dir / f"{rid_adp}.json"
+            if not fpath_adp.is_file():
+                raise FileNotFoundError(f"LongHorizon run not found: {rid_adp}")
+            adp_ledger = json.loads(fpath_adp.read_text(encoding="utf-8", errors="replace"))
+            est_tokens_adp = token_reducer.estimate_tokens(json.dumps(adp_ledger, ensure_ascii=False))
+
+        cur_tok_adp = int(p["current_tokens"]) if p.get("current_tokens") is not None else int(est_tokens_adp or 0)
+        adp_res = handoff.compute_adaptive_policy(
+            model=str(p.get("model") or "auto"),
+            context_window=int(p["context_window"]) if p.get("context_window") is not None else None,
+            plan_tier=str(p.get("plan_tier") or "pro"),
+            remaining_quota_pct=float(p.get("remaining_quota_pct", 100.0)),
+            task_mode=str(p.get("task_mode") or "coding"),
+            current_tokens=cur_tok_adp,
+            avg_turn_tokens=int(p.get("avg_turn_tokens", 8_000)),
+            seconds_since_last_turn=int(p.get("seconds_since_last_turn", 0)),
+            files_in_task=int(p.get("files_in_task", 0)),
+            consecutive_retries=int(p.get("consecutive_retries", 0)),
+            cache_ttl_seconds=int(p["cache_ttl_seconds"]) if p.get("cache_ttl_seconds") is not None else None,
+            is_subagent=bool(p.get("is_subagent", False)),
+            per_prompt_compact=bool(p.get("per_prompt_compact", False)),
+        )
+        if rid_adp is not None:
+            adp_res["run_id"] = rid_adp
+        return adp_res
+
+    if act == "handoff":
+        from . import handoff
+
+        ledger_obj: Optional[Dict[str, Any]] = None
+        fpath_ho: Optional[Path] = None
+        rid_ho: Optional[str] = None
+        if raw_run_id:
+            rid_ho = _validate_run_id(raw_run_id)
+            fpath_ho = state_dir / f"{rid_ho}.json"
+            if not fpath_ho.is_file():
+                raise FileNotFoundError(f"LongHorizon run not found: {rid_ho}")
+            ledger_obj = json.loads(fpath_ho.read_text(encoding="utf-8", errors="replace"))
+
+        default_goal = (
+            str(ledger_obj.get("objective") or f"Long-horizon run {rid_ho}")
+            if ledger_obj is not None
+            else "Workspace phase handoff"
+        )
+        goal = str(p.get("goal") or p.get("objective") or default_goal)
+
+        completed_phase = str(p.get("completed_phase") or "")
+        if not completed_phase and ledger_obj is not None:
+            done_steps = [
+                str(st.get("description") or "")
+                for st in ledger_obj.get("steps", [])
+                if st.get("status") == "completed" and st.get("description")
+            ]
+            if done_steps:
+                completed_phase = "; ".join(done_steps)
+
+        checks_val = p.get("checks")
+        if checks_val is None and ledger_obj is not None:
+            checks_val = [
+                f"`{v.get('criterion', 'check')}` -> {'PASS' if v.get('passed') else 'FAIL'}"
+                for v in ledger_obj.get("verifications", [])
+            ]
+
+        next_step = str(p.get("next_step") or "")
+        if not next_step and ledger_obj is not None:
+            for st in ledger_obj.get("steps", []):
+                if st.get("status") != "completed" and st.get("description"):
+                    next_step = str(st["description"])
+                    break
+
+        done_criterion = str(p.get("done_criterion") or "")
+        if not done_criterion and ledger_obj is not None and ledger_obj.get("verify_criteria"):
+            done_criterion = "; ".join(str(c) for c in ledger_obj["verify_criteria"])
+
+        tokens_used = p.get("tokens_used")
+        if tokens_used is None and ledger_obj is not None:
+            tokens_used = token_reducer.estimate_tokens(json.dumps(ledger_obj, ensure_ascii=False))
+
+        dry_run = bool(p.get("dry_run", False))
+        handoff_res = handoff.generate_phase_handoff(
+            goal=goal,
+            workspace=p.get("workspace") or work_root,
+            extra_repos=p.get("extra_repos"),
+            completed_phase=completed_phase,
+            approved_scope=str(p.get("approved_scope") or ""),
+            needs_approval=str(
+                p.get("needs_approval") or "commits, pushes, destructive ops, deploys, paid calls"
+            ),
+            settled=p.get("settled"),
+            dead_ends=p.get("dead_ends"),
+            lesson_candidates=p.get("lesson_candidates"),
+            file_map=p.get("file_map"),
+            checks=checks_val,
+            unverified=p.get("unverified"),
+            next_step=next_step,
+            done_criterion=done_criterion,
+            execution_mode=str(p.get("execution_mode") or "execute immediately"),
+            tokens_used=tokens_used,
+            quota_note=str(p.get("quota_note") or ""),
+            output_dir=p.get("output_dir"),
+            output_path=p.get("output_path"),
+            dry_run=dry_run,
+            max_words=int(p.get("max_words", handoff.HARD_WORD_CAP)),
+        )
+        if ledger_obj is not None and fpath_ho is not None and rid_ho is not None:
+            if not dry_run:
+                ledger_obj["phase"] = "handoff"
+                ledger_obj.setdefault("handoffs", []).append(
+                    {
+                        "ts": _utc_now_iso(),
+                        "path": handoff_res["handoff_path"],
+                        "word_count": handoff_res["word_count"],
+                    }
+                )
+                ledger_obj["updated_at"] = _utc_now_iso()
+                _atomic_write_text(fpath_ho, json.dumps(ledger_obj, indent=2, ensure_ascii=False) + "\n")
+            handoff_res["run_id"] = rid_ho
+        return handoff_res
+
     if not raw_run_id:
         if act == "status":
             runs = sorted(fp.stem for fp in state_dir.glob("*.json"))

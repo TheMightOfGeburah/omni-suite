@@ -61,5 +61,9 @@ jobs:
           omni-commander --openapi --json
           omni-bridge --list-tools --json
           omni-bridge audit --json
+          omni-handoff adaptive --model gemini --tier pro --tokens 140000 --json
+          omni-handoff governor --current-tokens 120000 --seconds-since-last-turn 180 --json
+          omni-handoff compact-threshold presets --json
+          omni-handoff compact-threshold get --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

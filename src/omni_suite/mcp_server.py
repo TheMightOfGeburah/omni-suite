@@ -1,5 +1,5 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 27 focused agent-engineering tools.
+(``omni-harness``) exposing 28 focused agent-engineering tools.
 """
 
 from __future__ import annotations
@@ -289,7 +289,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_long_horizon_loop",
-        "description": "Manage persistent plan-act-verify-compact long-horizon execution ledgers under $OMNI_HOME/state/long_horizon/.",
+        "description": "Manage persistent plan-act-verify-compact-handoff-governor long-horizon execution ledgers under $OMNI_HOME/state/long_horizon/.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -403,6 +403,75 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "dry_run": {"type": "boolean", "default": False},
                 "config_path": {"type": "string"},
                 "env_path": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_session_handoff",
+        "description": "Generate or validate immutable <=500-word 6-section phase handoffs, evaluate the cache-TTL quota governor, compute Omni-Adaptive multi-harness policies, or configure AGY/Claude auto-compact presets (create, governor, adaptive, compact_threshold, validate).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["create", "governor", "adaptive", "compact_threshold", "validate"],
+                    "default": "governor",
+                },
+                "params": {"type": "object", "default": {}},
+                "goal": {"type": "string"},
+                "workspace": {"type": "string"},
+                "extra_repos": {"type": "array", "items": {"type": "string"}},
+                "completed_phase": {"type": "string"},
+                "approved_scope": {"type": "string"},
+                "needs_approval": {"type": "string"},
+                "settled": {"type": "array", "items": {"type": "string"}},
+                "dead_ends": {"type": "array", "items": {"type": "string"}},
+                "lesson_candidates": {"type": "array", "items": {"type": "string"}},
+                "file_map": {"type": "array"},
+                "checks": {"type": "array"},
+                "unverified": {"type": "array", "items": {"type": "string"}},
+                "next_step": {"type": "string"},
+                "done_criterion": {"type": "string"},
+                "execution_mode": {"type": "string"},
+                "tokens_used": {"type": ["integer", "string"]},
+                "quota_note": {"type": "string"},
+                "output_dir": {"type": "string"},
+                "output_path": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+                "max_words": {"type": "integer", "default": 500},
+                "current_tokens": {"type": "integer", "default": 0},
+                "seconds_since_last_turn": {"type": "integer", "default": 0},
+                "files_in_task": {"type": "integer", "default": 0},
+                "consecutive_retries": {"type": "integer", "default": 0},
+                "compact_threshold": {"type": ["integer", "string"], "default": "180K"},
+                "target_convo_cap": {"type": ["integer", "string"], "default": "150K"},
+                "cache_ttl_seconds": {"type": "integer", "default": 300},
+                "context_window": {"type": "integer", "default": 1000000},
+                "per_prompt_compact": {"type": "boolean", "default": False},
+                "preset": {
+                    "type": "string",
+                    "enum": ["omni-optimal", "quota-saver", "balanced-300k", "deep-research"],
+                },
+                "model": {"type": "string", "default": "auto"},
+                "plan_tier": {
+                    "type": "string",
+                    "enum": ["pro", "ultra", "max", "api", "free", "local"],
+                    "default": "pro",
+                },
+                "remaining_quota_pct": {"type": "number", "default": 100.0},
+                "task_mode": {
+                    "type": "string",
+                    "enum": ["sprint", "coding", "refactor", "research"],
+                    "default": "coding",
+                },
+                "avg_turn_tokens": {"type": "integer", "default": 8000},
+                "is_subagent": {"type": "boolean", "default": False},
+                "claude_pct": {"type": ["integer", "string"]},
+                "mode": {"type": "string", "enum": ["get", "set", "unset", "preset", "presets"]},
+                "spec": {"type": ["integer", "string"]},
+                "unset": {"type": "boolean", "default": False},
+                "env_path": {"type": "string"},
+                "path": {"type": "string"},
             },
         },
     },
@@ -734,6 +803,125 @@ class OmniHarnessServer:
             )
         return {"ok": False, "error": f"Unknown omni_mode_model_control action '{action}'"}
 
+    def _handle_session_handoff(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import handoff
+
+        action = str(args.get("action", "governor")).strip().lower()
+        merged = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        for k, v in args.items():
+            if k not in ("action", "params") and k not in merged:
+                merged[k] = v
+
+        try:
+            if action == "create":
+                goal = str(merged.get("goal") or "").strip()
+                if not goal:
+                    return {"ok": False, "error": "goal is required for omni_session_handoff action='create'"}
+                return handoff.generate_phase_handoff(
+                    goal=goal,
+                    workspace=merged.get("workspace") or str(self.engine.workspace),
+                    extra_repos=merged.get("extra_repos"),
+                    completed_phase=str(merged.get("completed_phase") or ""),
+                    approved_scope=str(merged.get("approved_scope") or ""),
+                    needs_approval=str(
+                        merged.get("needs_approval")
+                        or "commits, pushes, destructive ops, deploys, paid calls"
+                    ),
+                    settled=merged.get("settled"),
+                    dead_ends=merged.get("dead_ends"),
+                    lesson_candidates=merged.get("lesson_candidates"),
+                    file_map=merged.get("file_map"),
+                    checks=merged.get("checks"),
+                    unverified=merged.get("unverified"),
+                    next_step=str(merged.get("next_step") or ""),
+                    done_criterion=str(merged.get("done_criterion") or ""),
+                    execution_mode=str(merged.get("execution_mode") or "execute immediately"),
+                    tokens_used=merged.get("tokens_used"),
+                    quota_note=str(merged.get("quota_note") or ""),
+                    output_dir=merged.get("output_dir"),
+                    output_path=merged.get("output_path"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    max_words=int(merged.get("max_words", handoff.HARD_WORD_CAP)),
+                )
+
+            if action == "governor":
+                return handoff.evaluate_quota_governor(
+                    current_tokens=int(merged.get("current_tokens", 0)),
+                    seconds_since_last_turn=int(merged.get("seconds_since_last_turn", 0)),
+                    files_in_task=int(merged.get("files_in_task", 0)),
+                    consecutive_retries=int(merged.get("consecutive_retries", 0)),
+                    compact_threshold=merged.get("compact_threshold"),
+                    target_convo_cap=merged.get("target_convo_cap"),
+                    cache_ttl_seconds=int(merged["cache_ttl_seconds"])
+                    if merged.get("cache_ttl_seconds") is not None
+                    else None,
+                    context_window=int(merged.get("context_window", 1_000_000)),
+                    per_prompt_compact=bool(merged.get("per_prompt_compact", False)),
+                    preset=merged.get("preset"),
+                    max_files_per_task=int(merged["max_files_per_task"])
+                    if merged.get("max_files_per_task") is not None
+                    else None,
+                    max_retries=int(merged["max_retries"]) if merged.get("max_retries") is not None else None,
+                )
+
+            if action == "adaptive":
+                return handoff.compute_adaptive_policy(
+                    model=str(merged.get("model") or "auto"),
+                    context_window=int(merged["context_window"]) if merged.get("context_window") is not None else None,
+                    plan_tier=str(merged.get("plan_tier") or "pro"),
+                    remaining_quota_pct=float(merged.get("remaining_quota_pct", 100.0)),
+                    task_mode=str(merged.get("task_mode") or "coding"),
+                    current_tokens=int(merged.get("current_tokens", 0)),
+                    avg_turn_tokens=int(merged.get("avg_turn_tokens", 8_000)),
+                    seconds_since_last_turn=int(merged.get("seconds_since_last_turn", 0)),
+                    files_in_task=int(merged.get("files_in_task", 0)),
+                    consecutive_retries=int(merged.get("consecutive_retries", 0)),
+                    cache_ttl_seconds=int(merged["cache_ttl_seconds"])
+                    if merged.get("cache_ttl_seconds") is not None
+                    else None,
+                    is_subagent=bool(merged.get("is_subagent", False)),
+                    per_prompt_compact=bool(merged.get("per_prompt_compact", False)),
+                )
+
+            if action == "compact_threshold":
+                mode = str(merged.get("mode") or "").strip().lower()
+                if mode == "presets":
+                    return {
+                        "ok": True,
+                        "default_preset": handoff.DEFAULT_COMPACT_PRESET,
+                        "presets_available": list(handoff.COMPACT_PRESETS.keys()),
+                        "presets": {k: dict(v) for k, v in handoff.COMPACT_PRESETS.items()},
+                    }
+                unset_flag = bool(merged.get("unset", False)) or mode == "unset"
+                preset_val = None if unset_flag else merged.get("preset")
+                if mode == "preset" and not preset_val:
+                    preset_val = merged.get("spec", merged.get("value"))
+                    if not preset_val:
+                        return {"ok": False, "error": "preset is required when mode='preset'"}
+                spec_val = None if (unset_flag or mode == "preset") else merged.get("spec", merged.get("value"))
+                if mode == "set" and (spec_val is None or str(spec_val).strip() == ""):
+                    return {"ok": False, "error": "spec is required when mode='set'"}
+                claude_pct_val = None if unset_flag else merged.get("claude_pct")
+                return handoff.configure_auto_compact(
+                    spec=spec_val,
+                    preset=preset_val,
+                    claude_pct=claude_pct_val,
+                    context_window=int(merged.get("context_window", 1_000_000)),
+                    env_path=merged.get("env_path"),
+                    unset=unset_flag,
+                )
+
+            if action == "validate":
+                target_path = str(merged.get("path") or merged.get("handoff_path") or "").strip()
+                if not target_path:
+                    return {"ok": False, "error": "path is required for omni_session_handoff action='validate'"}
+                return handoff.validate_handoff_file(target_path)
+
+        except (ValueError, FileExistsError, FileNotFoundError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": f"Unknown omni_session_handoff action '{action}'"}
+
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
 
@@ -903,6 +1091,9 @@ class OmniHarnessServer:
             return peer_bridge.audit_harnesses(omni_home=self.engine.omni_home, env_path=args.get("env_path"))
         if name == "omni_mode_model_control":
             return self._handle_mode_model_control(args)
+        # --- v1.4.0 Session Handoff & Cache-TTL Quota Governor (Tool 28) ---
+        if name == "omni_session_handoff":
+            return self._handle_session_handoff(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 

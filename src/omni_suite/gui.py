@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (30), Catalog & Guard",
+    "6. Skills (32), Catalog & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -419,6 +419,185 @@ def _safe_rea_inspect(target_path: str = "", *, action: str = "deconstruct") -> 
     return {"ok": False, "available": False, "error": "decoupled unavailable"}
 
 
+def _safe_configure_auto_compact(
+    spec: Optional[str] = None,
+    *,
+    preset: Optional[str] = None,
+    fallback_spec: Optional[str] = None,
+    env_path: Optional[str] = None,
+    unset: bool = False,
+) -> Dict[str, Any]:
+    env_var = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+    try:
+        from . import handoff
+
+        fn = getattr(handoff, "configure_auto_compact", None)
+        if fn is None:
+            return {
+                "ok": False,
+                "env_var": env_var,
+                "active_value": None,
+                "source": "unavailable",
+                "parsed": None,
+                "error": "handoff.configure_auto_compact unavailable",
+            }
+        sig = inspect.signature(fn)
+        kwargs: Dict[str, Any] = {"env_path": env_path, "unset": unset}
+        if preset is not None and "preset" in sig.parameters:
+            kwargs["preset"] = preset
+            res = fn(**kwargs)
+        elif spec is not None:
+            res = fn(spec, **kwargs)
+        elif fallback_spec is not None:
+            res = fn(fallback_spec, **kwargs)
+        else:
+            res = fn(**kwargs)
+        if isinstance(res, dict):
+            parsed = res.get("parsed")
+            safe_parsed: Optional[Dict[str, Any]] = None
+            if isinstance(parsed, dict):
+                safe_parsed = {
+                    "normalized": parsed.get("normalized"),
+                    "tokens": parsed.get("tokens"),
+                    "percent_of_window": parsed.get("percent_of_window"),
+                    "context_window": parsed.get("context_window"),
+                }
+            out: Dict[str, Any] = {
+                "ok": bool(res.get("ok", True)),
+                "env_var": str(res.get("env_var") or env_var),
+                "active_value": res.get("active_value"),
+                "source": str(res.get("source") or "unset"),
+                "parsed": safe_parsed,
+                "shell_snippets": res.get("shell_snippets") if isinstance(res.get("shell_snippets"), dict) else {},
+            }
+            for extra_key in (
+                "preset",
+                "agy",
+                "claude_pct",
+                "codex_toml_snippet",
+                "gemini_json_snippet",
+                "omni_env",
+                "presets_available",
+            ):
+                if extra_key in res:
+                    out[extra_key] = res[extra_key]
+            return out
+    except Exception as exc:
+        return {
+            "ok": False,
+            "env_var": env_var,
+            "active_value": None,
+            "source": "unavailable",
+            "parsed": None,
+            "error": str(exc),
+        }
+    return {
+        "ok": False,
+        "env_var": env_var,
+        "active_value": None,
+        "source": "unavailable",
+        "parsed": None,
+        "error": "handoff unavailable",
+    }
+
+
+def _safe_evaluate_quota_governor(
+    *,
+    current_tokens: int = 85_000,
+    seconds_since_last_turn: int = 90,
+    files_in_task: int = 3,
+    consecutive_retries: int = 0,
+    compact_threshold: str = "180K",
+    target_convo_cap: str = "150K",
+    preset: Optional[str] = None,
+    per_prompt_compact: bool = False,
+) -> Dict[str, Any]:
+    try:
+        from . import handoff
+
+        fn = getattr(handoff, "evaluate_quota_governor", None)
+        if fn is None:
+            return {"ok": False, "error": "handoff.evaluate_quota_governor unavailable"}
+        sig = inspect.signature(fn)
+        kwargs: Dict[str, Any] = {
+            "current_tokens": current_tokens,
+            "seconds_since_last_turn": seconds_since_last_turn,
+            "files_in_task": files_in_task,
+            "consecutive_retries": consecutive_retries,
+            "compact_threshold": compact_threshold,
+            "target_convo_cap": target_convo_cap,
+            "per_prompt_compact": per_prompt_compact,
+        }
+        if preset is not None and "preset" in sig.parameters:
+            kwargs["preset"] = preset
+        res = fn(**kwargs)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": f"quota governor unavailable: {exc}"}
+    return {"ok": False, "error": "handoff unavailable"}
+
+
+def _safe_compute_adaptive_policy(
+    *,
+    model: str = "auto",
+    plan_tier: str = "pro",
+    remaining_quota_pct: float = 100.0,
+    task_mode: str = "coding",
+    current_tokens: int = 85_000,
+    avg_turn_tokens: int = 8_000,
+    seconds_since_last_turn: int = 90,
+    files_in_task: int = 3,
+    consecutive_retries: int = 0,
+) -> Dict[str, Any]:
+    try:
+        from . import handoff
+
+        fn = getattr(handoff, "compute_adaptive_policy", None)
+        if fn is None:
+            return {"ok": False, "error": "handoff.compute_adaptive_policy unavailable"}
+        res = fn(
+            model=model,
+            plan_tier=plan_tier,
+            remaining_quota_pct=remaining_quota_pct,
+            task_mode=task_mode,
+            current_tokens=current_tokens,
+            avg_turn_tokens=avg_turn_tokens,
+            seconds_since_last_turn=seconds_since_last_turn,
+            files_in_task=files_in_task,
+            consecutive_retries=consecutive_retries,
+        )
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": f"adaptive policy engine unavailable: {exc}"}
+    return {"ok": False, "error": "handoff unavailable"}
+
+
+def _safe_generate_phase_handoff_preview(
+    *,
+    goal: str = "Complete active <5-file implementation slice and verify checks",
+    next_step: str = "Inspect [next] files, run targeted tests, and finalize slice",
+) -> Dict[str, Any]:
+    try:
+        from . import handoff
+
+        fn = getattr(handoff, "generate_phase_handoff", None)
+        if fn is None:
+            return {"ok": False, "error": "handoff.generate_phase_handoff unavailable"}
+        res = fn(
+            goal=goal,
+            completed_phase="GUI dry-run preview",
+            next_step=next_step,
+            dry_run=True,
+        )
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": f"phase handoff preview unavailable: {exc}"}
+    return {"ok": False, "error": "handoff unavailable"}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -469,7 +648,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, 10-Provider Bridge, LCU/Senses, 30 Skills & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 32 Skills & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -736,7 +915,172 @@ def _build_control_center_class() -> type:
             splitter.addWidget(self.comp_output)
             comp_layout.addWidget(splitter, 1)
             layout.addWidget(comp_group, 3)
+
+            handoff_group = QGroupBox("Session Handoff, Cache-TTL Governor & Auto-Compact")
+            handoff_layout = QVBoxLayout(handoff_group)
+
+            preset_row = QHBoxLayout()
+            preset_row.addWidget(QLabel("Omni Presets:"))
+            self._compact_preset_buttons: Dict[str, QPushButton] = {}
+            for label, preset_name, fallback_val in (
+                ("Omni Optimal 180K", "omni-optimal", "180K"),
+                ("Quota Saver 120K", "quota-saver", "120K"),
+                ("Balanced 300K", "balanced-300k", "300K"),
+                ("Deep 500K", "deep-research", "500K"),
+            ):
+                pbtn = QPushButton(label)
+                pbtn.clicked.connect(
+                    lambda _=False, pname=preset_name, fval=fallback_val: self._on_apply_compact_preset(
+                        pname, fallback_spec=fval
+                    )
+                )
+                self._compact_preset_buttons[preset_name] = pbtn
+                preset_row.addWidget(pbtn)
+
+            self.adaptive_tune_btn = QPushButton("Omni-Adaptive Auto-Tune")
+            self.adaptive_tune_btn.clicked.connect(self._on_run_adaptive_autotune)
+            preset_row.addWidget(self.adaptive_tune_btn)
+
+            gov_btn = QPushButton("Cache-TTL Governor Check")
+            gov_btn.clicked.connect(self._on_check_quota_governor)
+            preset_row.addWidget(gov_btn)
+
+            handoff_preview_btn = QPushButton("Dry-Run Phase Handoff Preview")
+            handoff_preview_btn.clicked.connect(self._on_preview_phase_handoff)
+            preset_row.addWidget(handoff_preview_btn)
+            preset_row.addStretch(1)
+            handoff_layout.addLayout(preset_row)
+
+            ac_row = QHBoxLayout()
+            ac_row.addWidget(QLabel("Custom AGY_CLI_AUTO_COMPACT_OVERRIDE:"))
+            self.compact_threshold_input = QLineEdit()
+            self.compact_threshold_input.setPlaceholderText("Custom threshold (e.g. 180K, 300K, 0.5M, 80%)")
+            self.compact_threshold_input.returnPressed.connect(self._on_set_auto_compact)
+            ac_row.addWidget(self.compact_threshold_input, 1)
+
+            ac_set_btn = QPushButton("Set")
+            ac_set_btn.clicked.connect(self._on_set_auto_compact)
+            ac_row.addWidget(ac_set_btn)
+
+            ac_chk_btn = QPushButton("Check")
+            ac_chk_btn.clicked.connect(self._on_check_auto_compact)
+            ac_row.addWidget(ac_chk_btn)
+            handoff_layout.addLayout(ac_row)
+
+            self.handoff_status_lbl = QLabel("Auto-Compact Override: loading...")
+            self.handoff_status_lbl.setWordWrap(True)
+            handoff_layout.addWidget(self.handoff_status_lbl)
+
+            self.handoff_output = QPlainTextEdit()
+            self.handoff_output.setReadOnly(True)
+            self.handoff_output.setMaximumHeight(130)
+            self.handoff_output.setPlaceholderText(
+                "Omni preset status, Cache-TTL governor decision, or <=500-word dry-run handoff preview..."
+            )
+            handoff_layout.addWidget(self.handoff_output)
+            layout.addWidget(handoff_group, 2)
             return widget
+
+        def _on_apply_compact_preset(self, preset_name: str, *, fallback_spec: Optional[str] = None) -> None:
+            res = _safe_configure_auto_compact(
+                preset=preset_name,
+                fallback_spec=fallback_spec,
+                env_path=self.env_path,
+            )
+            active_val = res.get("active_value") or fallback_spec
+            if active_val:
+                self.compact_threshold_input.setText(str(active_val))
+            self._update_auto_compact_display(res)
+            self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_set_auto_compact(self) -> None:
+            spec = self.compact_threshold_input.text().strip()
+            if not spec:
+                self._on_check_auto_compact()
+                return
+            res = _safe_configure_auto_compact(spec, env_path=self.env_path)
+            self._update_auto_compact_display(res)
+            self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_check_auto_compact(self) -> None:
+            res = _safe_configure_auto_compact(env_path=self.env_path)
+            self._update_auto_compact_display(res)
+            self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _update_auto_compact_display(self, res: Dict[str, Any]) -> None:
+            active_val = res.get("active_value")
+            source = str(res.get("source") or "unset")
+            env_var = str(res.get("env_var") or "AGY_CLI_AUTO_COMPACT_OVERRIDE")
+            preset_val = res.get("preset")
+            ac_state: Dict[str, Any] = {
+                "ok": bool(res.get("ok", False)),
+                "env_var": env_var,
+                "active_value": active_val,
+                "source": source,
+            }
+            if preset_val:
+                ac_state["preset"] = str(preset_val)
+            if res.get("claude_pct") is not None:
+                ac_state["claude_pct"] = res["claude_pct"]
+            self._last_state["auto_compact_override"] = ac_state
+            if active_val and not self.compact_threshold_input.text().strip():
+                self.compact_threshold_input.setText(str(active_val))
+            parsed = res.get("parsed")
+            tok_note = ""
+            if isinstance(parsed, dict) and parsed.get("tokens"):
+                tok_note = f" (~{parsed['tokens']} tok / {parsed.get('percent_of_window', 0)}%)"
+            preset_note = f" | preset={preset_val}" if preset_val else ""
+            claude_note = f" | claude={res['claude_pct']}%" if res.get("claude_pct") is not None else ""
+            err_note = f" | error={res['error']}" if res.get("error") else ""
+            self.handoff_status_lbl.setText(
+                f"{env_var}: {active_val or 'unset'}{tok_note}{preset_note}{claude_note}  |  source={source}{err_note}"
+            )
+
+        def _on_run_adaptive_autotune(self) -> None:
+            res = _safe_compute_adaptive_policy()
+            self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                limits = res.get("computed_limits") if isinstance(res.get("computed_limits"), dict) else {}
+                agy_ov = limits.get("agy_override")
+                if agy_ov:
+                    self.compact_threshold_input.setText(str(agy_ov))
+                self.handoff_status_lbl.setText(
+                    f"Omni-Adaptive: action={res.get('action')}  |  "
+                    f"AGY={agy_ov or 'n/a'}  |  Claude={limits.get('claude_pct', 'n/a')}%  |  "
+                    f"Codex={limits.get('codex_tokens', 'n/a')}  |  Gemini={limits.get('gemini_ratio', 'n/a')}  |  "
+                    f"Handoff={limits.get('handoff_target_tokens', 'n/a')}  |  TTL={limits.get('cache_ttl_seconds', 'n/a')}s"
+                )
+            else:
+                self.handoff_status_lbl.setText(f"Omni-Adaptive error: {res.get('error', 'unavailable')}")
+
+        def _on_check_quota_governor(self) -> None:
+            threshold = self.compact_threshold_input.text().strip() or "180K"
+            res = _safe_evaluate_quota_governor(compact_threshold=threshold)
+            self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.handoff_status_lbl.setText(
+                    f"Governor Action: {res.get('action')}  |  "
+                    f"Cache Warm: {res.get('cache_warm')}  |  "
+                    f"TTL Left: {res.get('seconds_until_ttl_expiry', 0)}s"
+                )
+            else:
+                self.handoff_status_lbl.setText(f"Governor error: {res.get('error', 'unavailable')}")
+
+        def _on_preview_phase_handoff(self) -> None:
+            res = _safe_generate_phase_handoff_preview()
+            if res.get("ok") and res.get("markdown"):
+                preview = (
+                    f"[DRY-RUN | words={res.get('word_count', 0)}/{res.get('max_words', 500)}]\n\n"
+                    f"{res['markdown']}\n\n"
+                    f"--- Closing Paste-Block ---\n{res.get('closing_paste_block', '')}"
+                )
+                self.handoff_output.setPlainText(preview)
+                self.handoff_status_lbl.setText(
+                    f"Dry-Run Handoff Ready: {res.get('word_count', 0)}/{res.get('max_words', 500)} words (no file written)"
+                )
+            else:
+                self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+                self.handoff_status_lbl.setText(f"Handoff preview error: {res.get('error', 'unavailable')}")
 
         def refresh_tab_telemetry(self) -> None:
             summary = token_telemetry.get_summary(recent_limit=10, include_mcp_profile=False)
@@ -755,6 +1099,8 @@ def _build_control_center_class() -> type:
                 self.mode_table.setItem(row, 2, QTableWidgetItem(str(stats.get("raw_tokens", 0))))
                 self.mode_table.setItem(row, 3, QTableWidgetItem(str(stats.get("saved_tokens", 0))))
                 self.mode_table.setItem(row, 4, QTableWidgetItem(f"{stats.get('savings_pct', 0.0)}%"))
+            ac = _safe_configure_auto_compact(env_path=self.env_path)
+            self._update_auto_compact_display(ac)
 
         def _on_compress_preview(self) -> None:
             text = self.comp_input.toPlainText()
@@ -1100,19 +1446,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (30), Catalog & Guard
+        # Tab 6: Skills (32), Catalog & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (30 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (32 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 30 skills...")
+            self.skills_search_input.setPlaceholderText("Search 32 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1345,6 +1691,7 @@ def _build_control_center_class() -> type:
                 "commander_tools_count": self._last_state.get("commander_tools_count", 0),
                 "bridge_tools_count": self._last_state.get("bridge_tools_count", 0),
                 "telemetry_events": self._last_state.get("telemetry_events", 0),
+                "auto_compact_override": self._last_state.get("auto_compact_override"),
                 "errors": err_list,
             }
 

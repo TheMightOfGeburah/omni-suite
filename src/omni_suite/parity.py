@@ -1,4 +1,4 @@
-"""Clean-room cross-harness parity core for Omni Suite v1.6.0 (``omni-parity``).
+"""Clean-room cross-harness parity core for Omni Suite v1.7.0 (``omni-parity``).
 
 Pure Python >=3.10 standard library only (zero third-party runtime dependencies):
 1. Checkpoints & Rewind (``checkpoint_create``, ``checkpoint_list``, ``checkpoint_diff``,
@@ -11,8 +11,8 @@ Pure Python >=3.10 standard library only (zero third-party runtime dependencies)
 4. Durable Cross-Harness Sessions (``session_create``, ``session_list``, ``session_fork``,
    ``session_export``, ``session_import``, ``session_archive``) with secret-redacted bundles.
 5. Live Honest Capability Parity Matrix (``compute_parity_matrix``) reporting installed
-   harnesses and 12 capability tiers honestly labeled ``native_omni``, ``peer_delegated``,
-   or ``cloud_only``.
+   harnesses (including OpenHands / Agent Canvas) and 15 capability tiers honestly labeled
+   ``native_omni``, ``peer_delegated``, or ``cloud_only``.
 """
 
 from __future__ import annotations
@@ -110,8 +110,13 @@ _DETECTED_HARNESS_CLIS: Tuple[str, ...] = (
     "gemini",
     "agy",
     "opencode",
+    "openhands",
     "hermes",
 )
+
+_HARNESS_CLI_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "openhands": ("openhands", "agent-canvas"),
+}
 
 
 def _utc_now_iso() -> str:
@@ -1402,14 +1407,21 @@ def session_archive(
 
 
 def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
-    """Detect installed peer CLIs and report Omni Suite's 12 capabilities honestly."""
+    """Detect installed peer CLIs and report Omni Suite's 15 capabilities honestly."""
     resolved_home = _resolve_omni_home(omni_home)
-    installed_clis: Dict[str, Optional[str]] = {
-        cli: shutil.which(cli) for cli in _DETECTED_HARNESS_CLIS
-    }
+    installed_clis: Dict[str, Optional[str]] = {}
+    for cli in _DETECTED_HARNESS_CLIS:
+        probes = _HARNESS_CLI_ALIASES.get(cli, (cli,))
+        resolved_bin: Optional[str] = None
+        for probe in probes:
+            found = shutil.which(probe)
+            if found:
+                resolved_bin = found
+                break
+        installed_clis[cli] = resolved_bin
     available_clis = [cli for cli, path in installed_clis.items() if path]
     git_available = bool(shutil.which("git"))
-    peer_review_clis = [cli for cli in ("codex", "claude", "gemini", "agy") if installed_clis.get(cli)]
+    peer_review_clis = [cli for cli in ("codex", "claude", "gemini", "agy", "openhands") if installed_clis.get(cli)]
 
     capabilities: List[Dict[str, Any]] = [
         {
@@ -1491,6 +1503,27 @@ def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Di
             "summary": "Stdlib HTML DOM distiller, local CDP port/target probing, and optional Playwright support.",
         },
         {
+            "id": "stuck_detection_and_atomic_condenser",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.automation",
+            "summary": "5-pattern stuck-loop detector and atomic event-view condenser preserving tool_call_matching, batch_atomicity, and observation_uniqueness.",
+        },
+        {
+            "id": "automation_cron_kv_phase_and_critic",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.automation",
+            "summary": "Pure-stdlib 5-field cron & event-filter scheduler, scoped SQLite KV store with TTL/FIFO queues, 409-guarded phase reporting, and deterministic critic gate.",
+        },
+        {
+            "id": "acp_protocol_and_risk_rails",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.automation + omni_suite.guard",
+            "summary": "ACP JSON-RPC 2.0 agent discovery/envelopes, 4-tier shell risk confirmation rails, trigger-based skill matching, and extension manifest validation.",
+        },
+        {
             "id": "cloud_hosted_voice_and_vm",
             "status": "cloud_only",
             "available": False,
@@ -1530,7 +1563,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omni-parity",
         parents=[json_parent],
-        description="Omni Suite v1.6.0 clean-room cross-harness parity CLI.",
+        description="Omni Suite v1.7.0 clean-room cross-harness parity CLI.",
     )
     sub = parser.add_subparsers(dest="command")
 

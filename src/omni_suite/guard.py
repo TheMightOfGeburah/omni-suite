@@ -101,6 +101,106 @@ DEFAULT_RULES: List[Dict[str, Any]] = [
 
 SUPPORTED_HOOK_CLIENTS: Tuple[str, ...] = ("gemini-cli", "claude-code", "codex", "cursor")
 
+SECURITY_RISK_LEVELS: Tuple[str, ...] = ("LOW", "MEDIUM", "HIGH", "UNKNOWN")
+CONFIRMATION_POLICIES: Tuple[str, ...] = ("never_confirm", "always_confirm", "confirm_risky")
+
+_RISK_RANK: Dict[str, int] = {
+    "LOW": 1,
+    "MEDIUM": 2,
+    "HIGH": 3,
+}
+
+_RISK_RAIL_SPECS: Tuple[Tuple[str, str, re.Pattern[str], str], ...] = (
+    (
+        "pipe_to_shell",
+        "HIGH",
+        re.compile(
+            r"(?i)(?:\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k|a)?sh|python[0-9.]*|perl|ruby|node)\b"
+            r"|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|]*\|\s*(?:iex|invoke-expression)\b)"
+        ),
+        "Piping remote content directly into an interpreter or shell.",
+    ),
+    (
+        "destructive_fs",
+        "HIGH",
+        re.compile(
+            r"(?i)(?:\brm\s+(?:(?:-[a-z]*[rf][a-z]*|--recursive|--force|--no-preserve-root)\s+){1,4}\S+"
+            r"|\b(?:rd|rmdir)\s+(?:/s\b|/q\b)[^\n;|&]*/s\b"
+            r"|\b(?:rd|rmdir)\s+/s\b"
+            r"|\bremove-item\b[^\n;|&]*-recurse\b"
+            r"|\b(?:mkfs(?:\.[a-z0-9]+)?|shred|diskpart)\b"
+            r"|\bdd\s+if="
+            r"|\bgit\s+push\b[^\n;|&]*(?:\s(?:--force(?!-with-lease)|-f)\b|\s\+(?:main|master)\b)"
+            r"|\bgit\s+(?:reset\s+[^\n;|&]*--hard\b|clean\s+[^\n;|&]*-(?:[a-z]*f[a-z]*d|[a-z]*d[a-z]*f)))"
+        ),
+        "Destructive filesystem deletion, formatting, or irreversible git history rewrite.",
+    ),
+    (
+        "credential_exfil",
+        "HIGH",
+        re.compile(
+            r"(?i)(?:\b(?:echo|printf|write-output|write-host|curl|wget|nc|ncat)\b[^\n;|&]*"
+            r"(?:\$(?:env:)?|%)?[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET|PASSWORD|PASSWD)\b"
+            r"|\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
+            r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
+            r"|\b(?:cat|type|head|tail|more|less|get-content|gc|scp|curl)\b[^\n;|&]*"
+            r"(?:(?:^|[\s/\\])\.env(?!\.example\b)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
+        ),
+        "Potential access to or exfiltration of secrets, credentials, or private key files.",
+    ),
+    (
+        "privilege_escalation",
+        "HIGH",
+        re.compile(
+            r"(?i)(?:\bsudo\b"
+            r"|\bsu\s+-"
+            r"|\bdoas\b"
+            r"|\bchmod\s+(?:777|[ugoa]*\+s|4[0-7]{3})\b"
+            r"|\bchown\s+root\b"
+            r"|\brunas\b"
+            r"|\bicacls\b[^\n;|&]*(?:everyone:f|administrators:f)"
+            r"|\bnet\s+(?:user|localgroup)\b)"
+        ),
+        "Elevated privilege execution or permissive permission escalation.",
+    ),
+    (
+        "obfuscated_exec",
+        "HIGH",
+        re.compile(
+            r"(?i)(?:\bbase64\b[^\n|]*(?:-d|--decode)[^\n|]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k|a)?sh|python[0-9.]*|iex)\b"
+            r"|\b(?:powershell|pwsh)(?:\.exe)?\b[^\n;|&]*\s-(?:e|ec|enc|encodedcommand)\b"
+            r"|\beval\s+[\"']?\$\("
+            r"|\bpython[0-9.]*\s+-c\s+[^\n;|&]*(?:exec\s*\(|eval\s*\(|b64decode|__import__)"
+            r"|\bxxd\s+-r[^\n|]*\|\s*(?:ba|z|da)?sh\b)"
+        ),
+        "Encoded, dynamically evaluated, or obfuscated command execution.",
+    ),
+    (
+        "network_egress",
+        "MEDIUM",
+        re.compile(
+            r"(?i)(?:\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|nc|ncat|netcat|ssh|scp|sftp|rsync|ftp|telnet)\b"
+            r"|\bgit\s+(?:push|fetch|pull|clone)\b"
+            r"|\b(?:npm\s+(?:publish|install)|pip\s+install|twine\s+upload|docker\s+push)\b)"
+        ),
+        "Outbound network access, package download, or remote publication.",
+    ),
+)
+
+_SAFE_READONLY_RE = re.compile(
+    r"(?i)^\s*(?:"
+    r"(?:ls|dir|pwd|echo|printf|cat|type|head|tail|wc|sort|uniq|rg|grep|findstr|select-string|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
+    r"|git\s+(?:status|log|diff|show|branch|tag|rev-parse|ls-files|remote\s+-v)\b"
+    r"|python[0-9.]*\s+(?:--version|-V|-m\s+(?:py_compile|pytest|unittest))\b"
+    r"|pytest\b"
+    r"|(?:node|npm|cargo|go|rustc)\s+--version\b"
+    r")"
+)
+_SHELL_MUTATION_RE = re.compile(
+    r"(?:>>?|\b(?:mv|cp|mkdir|touch|tee|sed\s+-i|git\s+(?:commit|checkout|merge|rebase|stash|add)|set-content|out-file|new-item)\b)",
+    re.IGNORECASE,
+)
+
 LIFECYCLE_EVENTS: Tuple[str, ...] = (
     "PreToolUse",
     "PostToolUse",
@@ -339,6 +439,94 @@ def evaluate_command(
         "action": overall,
         "command": cmd_text,
         "matches": matches,
+    }
+
+
+def analyze_command_risk(
+    command: str,
+    policy: str = "confirm_risky",
+    threshold: str = "HIGH",
+    confirm_unknown: bool = True,
+) -> Dict[str, Any]:
+    """Analyze a shell command against 4-tier defense-in-depth security risk rails.
+
+    Returns ``{"ok": True, "command", "risk", "rail_hits", "policy", "threshold",
+    "requires_confirmation", "decision", "rationale"}``.
+    """
+    cmd_text = str(command or "")
+    clean_policy = str(policy or "confirm_risky").strip().lower()
+    if clean_policy not in CONFIRMATION_POLICIES:
+        raise ValueError(
+            f"Invalid confirmation policy {policy!r}. Allowed: {', '.join(CONFIRMATION_POLICIES)}"
+        )
+
+    clean_threshold = str(threshold or "HIGH").strip().upper()
+    if clean_threshold not in _RISK_RANK:
+        raise ValueError(f"Invalid risk threshold {threshold!r}. Allowed: LOW, MEDIUM, HIGH")
+
+    rail_hits: List[str] = []
+    reasons: List[str] = []
+    highest_rank = 0
+
+    if not cmd_text.strip():
+        risk = "LOW"
+        reasons.append("Empty command has no side effects.")
+    else:
+        for rail_name, rail_level, pattern, description in _RISK_RAIL_SPECS:
+            if pattern.search(cmd_text):
+                rail_hits.append(rail_name)
+                reasons.append(f"{rail_name}: {description}")
+                highest_rank = max(highest_rank, _RISK_RANK[rail_level])
+
+        if highest_rank >= _RISK_RANK["HIGH"]:
+            risk = "HIGH"
+        elif highest_rank >= _RISK_RANK["MEDIUM"]:
+            risk = "MEDIUM"
+        elif _SHELL_MUTATION_RE.search(cmd_text):
+            risk = "MEDIUM"
+            reasons.append("Command performs local state mutation or file output redirection.")
+        elif _SAFE_READONLY_RE.search(cmd_text):
+            risk = "LOW"
+            rail_hits.append("safe_readonly")
+            reasons.append("safe_readonly: Matches known read-only inspection command.")
+        else:
+            risk = "UNKNOWN"
+            reasons.append("Command is not classified by known read-only or risk rails.")
+
+    guard_eval = evaluate_command(cmd_text) if cmd_text.strip() else {"action": "allow", "matches": []}
+    guard_blocked = guard_eval.get("action") == "block"
+
+    if clean_policy == "never_confirm":
+        requires_confirmation = False
+        decision = "allow"
+    elif clean_policy == "always_confirm":
+        requires_confirmation = True
+        decision = "block" if guard_blocked else "confirm"
+    else:
+        # confirm_risky
+        if risk == "UNKNOWN":
+            requires_confirmation = bool(confirm_unknown)
+        else:
+            requires_confirmation = _RISK_RANK[risk] >= _RISK_RANK[clean_threshold]
+
+        if guard_blocked and requires_confirmation:
+            decision = "block"
+        elif requires_confirmation:
+            decision = "confirm"
+        else:
+            decision = "allow"
+
+    rationale = "; ".join(reasons) if reasons else f"Classified as {risk} under policy {clean_policy}."
+    return {
+        "ok": True,
+        "command": cmd_text,
+        "risk": risk,
+        "rail_hits": rail_hits,
+        "policy": clean_policy,
+        "threshold": clean_threshold,
+        "requires_confirmation": bool(requires_confirmation),
+        "decision": decision,
+        "rationale": rationale,
     }
 
 
@@ -892,6 +1080,24 @@ def _build_main_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing rules file when used with --init-rules.")
     parser.add_argument("--rules-path", type=Path, default=None, help="Explicit path to custom guard_rules.json.")
     parser.add_argument("--test-command", default=None, help="Evaluate a single command string against active rules.")
+    parser.add_argument(
+        "--analyze-risk",
+        default=None,
+        dest="analyze_risk",
+        help="Analyze a shell command string against 4-tier defense-in-depth risk rails.",
+    )
+    parser.add_argument(
+        "--policy",
+        choices=list(CONFIRMATION_POLICIES),
+        default="confirm_risky",
+        help="Confirmation policy for --analyze-risk (never_confirm, always_confirm, confirm_risky).",
+    )
+    parser.add_argument(
+        "--threshold",
+        choices=["LOW", "MEDIUM", "HIGH"],
+        default="HIGH",
+        help="Minimum risk tier requiring confirmation under confirm_risky (LOW, MEDIUM, HIGH).",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     return parser
 
@@ -958,6 +1164,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"  - [{m['action'].upper()}] {m['id']}: {m['message']}")
         return 0
 
+    if args.analyze_risk is not None:
+        res = analyze_command_risk(
+            args.analyze_risk,
+            policy=args.policy,
+            threshold=args.threshold,
+        )
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            rails = ", ".join(res["rail_hits"]) if res["rail_hits"] else "none"
+            print(
+                f"[omni-guard risk] {res['risk']} -> {res['decision'].upper()} "
+                f"(confirm={res['requires_confirmation']}, rails={rails}): {res['command']}"
+            )
+            print(f"  rationale: {res['rationale']}")
+        return 0
+
     if args.harness is not None or args.event is not None:
         effective_harness = args.harness if args.harness is not None else "generic"
         raw_stdin = sys.stdin.read()
@@ -1004,11 +1227,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 __all__ = [
     "DEFAULT_RULES",
     "SUPPORTED_HOOK_CLIENTS",
+    "SECURITY_RISK_LEVELS",
+    "CONFIRMATION_POLICIES",
     "LIFECYCLE_EVENTS",
     "default_rules_path",
     "load_rules",
     "init_rules_file",
     "evaluate_command",
+    "analyze_command_risk",
     "evaluate_hook_payload",
     "evaluate_lifecycle_event",
     "install_guard_hooks",

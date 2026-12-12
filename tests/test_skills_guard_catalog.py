@@ -37,16 +37,20 @@ def test_starter_skills_bundled_frontmatter_read_and_search(
 ) -> None:
     listed = starter_skills.list_starter_skills()
     names = {item["name"] for item in listed}
-    assert len(listed) == 37
+    assert len(listed) == 39
+    assert len(starter_skills.CLIENT_SKILL_RELPATHS) == 7
+    assert "openhands" in starter_skills.CLIENT_SKILL_RELPATHS
     assert EXPECTED_SKILLS.issubset(names)
-    for v15_skill in (
+    for v17_skill in (
         "omni-expert-prompting",
         "omni-recursive-harness",
         "omni-google-research-patterns",
         "omni-checkpoints-worktrees",
         "omni-lifecycle-hooks-review",
+        "omni-openhands-sdk-automation",
+        "omni-acp-extensions-registry",
     ):
-        assert v15_skill in names
+        assert v17_skill in names
     for item in listed:
         assert item["description"].strip()
         assert item["category"].strip()
@@ -58,11 +62,11 @@ def test_starter_skills_bundled_frontmatter_read_and_search(
     assert len(core_only) == 8
     assert {item["name"] for item in core_only} == EXPECTED_SKILLS
 
-    # Verify YAML frontmatter on all 37 bundled skills
+    # Verify YAML frontmatter on all 39 bundled skills
     verified = starter_skills.verify_skills_dir()
     assert verified["ok"] is True
-    assert verified["checked"] == 37
-    assert verified["valid"] == 37
+    assert verified["checked"] == 39
+    assert verified["valid"] == 39
     assert verified["invalid"] == []
 
     # Read a bundled skill and validate parsed frontmatter
@@ -86,12 +90,12 @@ def test_starter_skills_bundled_frontmatter_read_and_search(
     # CLI list & verify
     assert starter_skills.main(["list", "--json"]) == 0
     cli_list = json.loads(capsys.readouterr().out)
-    assert cli_list["count"] == 37
+    assert cli_list["count"] == 39
 
     assert starter_skills.main(["verify", "--json"]) == 0
     cli_verify = json.loads(capsys.readouterr().out)
     assert cli_verify["ok"] is True
-    assert cli_verify["checked"] == 37
+    assert cli_verify["checked"] == 39
 
 
 def test_starter_skills_install_isolation_and_verify_invalid(
@@ -101,7 +105,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     fake_home = tmp_path / "fake_home"
     fake_home.mkdir()
 
-    # Dry-run writes nothing (full pack = 37 skills across 4 destinations)
+    # Dry-run writes nothing (full pack = 39 skills across 4 destinations)
     dry = starter_skills.install_starter_skills(
         target_dir=target_dir,
         clients=("gemini-cli", "claude-code", "codex"),
@@ -110,7 +114,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     )
     assert dry["ok"] is True
     assert dry["dry_run"] is True
-    assert dry["installed_count"] == 37 * 4
+    assert dry["installed_count"] == 39 * 4
     assert not target_dir.exists()
 
     # Live install into target_dir + 3 isolated client directories
@@ -121,7 +125,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
         dry_run=False,
     )
     assert applied["ok"] is True
-    assert applied["installed_count"] == 37 * 4
+    assert applied["installed_count"] == 39 * 4
     assert starter_skills.verify_skills_dir(target_dir)["ok"] is True
     assert (fake_home / ".gemini" / "skills" / "omni-safety-guard" / "SKILL.md").is_file()
     assert (fake_home / ".claude" / "skills" / "omni-safety-guard" / "SKILL.md").is_file()
@@ -131,12 +135,12 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     edited = target_dir / "omni-gateway-workflow" / "SKILL.md"
     edited.write_text(edited.read_text(encoding="utf-8") + "\n# custom-note\n", encoding="utf-8")
     skipped = starter_skills.install_starter_skills(target_dir=target_dir, overwrite=False)
-    assert skipped["skipped_count"] == 37
+    assert skipped["skipped_count"] == 39
     assert "# custom-note" in edited.read_text(encoding="utf-8")
 
     # Overwrite restores bundled copy
     overwritten = starter_skills.install_starter_skills(target_dir=target_dir, overwrite=True)
-    assert overwritten["overwritten_count"] == 37
+    assert overwritten["overwritten_count"] == 39
     assert "# custom-note" not in edited.read_text(encoding="utf-8")
 
     # Verify catches invalid frontmatter cleanly
@@ -348,7 +352,7 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
 ) -> None:
     listed = catalog.list_catalog()
     assert listed["ok"] is True
-    assert listed["count"] == 41
+    assert listed["count"] == 45
     ids = {e["id"] for e in listed["entries"]}
     for required_id in (
         "filesystem",
@@ -371,6 +375,10 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
         "google-tuning-playbook",
         "timesfm",
         "tabfm",
+        "openhands-agent-canvas",
+        "openhands-software-agent-sdk",
+        "openhands-automation",
+        "openhands-extensions",
     ):
         assert required_id in ids
 

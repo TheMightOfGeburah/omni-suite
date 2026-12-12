@@ -53,7 +53,9 @@ jobs:
           omni-collab providers --json
           omni-skills list --json
           omni-skills verify --json
+          omni-skills match "stuck loop" --json
           omni-guard --list-rules --json
+          omni-guard --analyze-risk "git status" --json
           echo '{}' | omni-guard --event SessionStart --json
           omni-catalog list --json
           omni-senses --list-tools --json
@@ -71,5 +73,6 @@ jobs:
           omni-prompt verify-constraints --text '{"ok": true}' --must-be-json --json
           omni-prompt recurse --task "Improve MCP latency" --mode parallel --k 2 --dry-run --json
           omni-parity matrix --json
+          omni-auto acp --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

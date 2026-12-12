@@ -1,4 +1,4 @@
-"""Tests for omni_suite.commander, omni_suite.peer_bridge, and omni_suite.mcp_server v1.6.0."""
+"""Tests for omni_suite.commander, omni_suite.peer_bridge, and omni_suite.mcp_server v1.7.0."""
 
 from __future__ import annotations
 
@@ -374,9 +374,9 @@ def test_peer_bridge_detect_consult_sync_audit_and_stdio_4_tools(
     # audit_harnesses
     audit = peer_bridge.audit_harnesses(omni_home=isolated_omni_env, env_path=isolated_omni_env / ".env")
     assert audit["ok"] is True
-    assert audit["version"] == "1.6.0"
-    assert audit["bundled_skills_count"] == 37
-    assert audit["catalog_entries_count"] == 41
+    assert audit["version"] == "1.7.0"
+    assert audit["bundled_skills_count"] == 39
+    assert audit["catalog_entries_count"] == 45
     assert len(audit["native_mcp_servers"]) == 5
     assert dummy_key not in json.dumps(audit)
 
@@ -413,14 +413,14 @@ def test_peer_bridge_detect_consult_sync_audit_and_stdio_4_tools(
     assert cli_tools["count"] == 4
 
 
-def test_omni_harness_v16_stdio_30_tools_and_expanded_calls(
+def test_omni_harness_v17_stdio_31_tools_and_expanded_calls(
     tmp_path: Path, isolated_omni_env: Path
 ) -> None:
-    ws = tmp_path / "harness_v16_ws"
+    ws = tmp_path / "harness_v17_ws"
     ws.mkdir()
     server = mcp_server.OmniHarnessServer(workspace=str(ws), omni_home=str(isolated_omni_env))
     try:
-        assert len(mcp_server.TOOL_DEFINITIONS) == 30
+        assert len(mcp_server.TOOL_DEFINITIONS) == 31
 
         # Stdio handshake check
         init_req = "\n".join(
@@ -433,7 +433,7 @@ def test_omni_harness_v16_stdio_30_tools_and_expanded_calls(
         assert server.serve_stdio(in_stream=io.BytesIO(init_req.encode("utf-8")), out_stream=out_buf) == 0
         out_lines = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
         assert len(out_lines) == 2
-        assert len(out_lines[1]["result"]["tools"]) == 30
+        assert len(out_lines[1]["result"]["tools"]) == 31
 
         def _call(name: str, arguments: dict) -> dict:
             resp = server.handle_jsonrpc(
@@ -516,7 +516,7 @@ def test_omni_harness_v16_stdio_30_tools_and_expanded_calls(
         # 9. omni_skill_manage (list / create / verify)
         sk_list = _call("omni_skill_manage", {"action": "list"})
         assert sk_list["ok"] is True
-        assert sk_list["count"] == 37
+        assert sk_list["count"] == 39
 
         custom_skills_dir = tmp_path / "custom_skills_dir"
         sk_create = _call(
@@ -540,8 +540,8 @@ def test_omni_harness_v16_stdio_30_tools_and_expanded_calls(
         # 10. omni_harness_audit
         aud_res = _call("omni_harness_audit", {})
         assert aud_res["ok"] is True
-        assert aud_res["bundled_skills_count"] == 37
-        assert aud_res["catalog_entries_count"] == 41
+        assert aud_res["bundled_skills_count"] == 39
+        assert aud_res["catalog_entries_count"] == 45
 
         # 11. omni_mode_model_control
         mmc_status = _call("omni_mode_model_control", {"action": "status"})

@@ -1,4 +1,4 @@
-"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.6.0."""
+"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.7.0."""
 
 from __future__ import annotations
 
@@ -100,19 +100,20 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     skills_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.starter_skills", "list", "--json")
     assert skills_res["ok"] is True
-    assert skills_res["count"] == 37
+    assert skills_res["count"] == 39
 
     doctor_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.doctor", "--json")
     assert doctor_res["version"] == __version__
-    assert doctor_res["starter_skills_count"] == 37
+    assert doctor_res["starter_skills_count"] == 39
     assert doctor_res["lifecycle_hook_events_count"] == 6
-    assert doctor_res["catalog_entries_count"] == 41
+    assert doctor_res["risk_tiers_count"] == 4
+    assert doctor_res["catalog_entries_count"] == 45
     assert doctor_res["prompt_patterns_count"] == 12
-    assert doctor_res["total_native_mcp_tools"] == 82
+    assert doctor_res["total_native_mcp_tools"] == 83
 
     catalog_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.catalog", "list", "--json")
     assert catalog_res["ok"] is True
-    assert catalog_res["count"] == 41
+    assert catalog_res["count"] == 45
 
     guard_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.guard", "--list-rules", "--json")
     assert guard_res["ok"] is True
@@ -120,14 +121,14 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
 
 # ---------------------------------------------------------------------------
-# 2. 82-Tool MCP Schema & OpenAPI 3.1 Invariants
+# 2. 83-Tool MCP Schema & OpenAPI 3.1 Invariants
 # ---------------------------------------------------------------------------
 
 
-def test_all_82_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isolated_omni_env: Path) -> None:
+def test_all_83_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isolated_omni_env: Path) -> None:
     registries = [
         ("meta_gateway", meta_gateway.CORE_TOOLS, 5),
-        ("mcp_server", mcp_server.TOOL_DEFINITIONS, 30),
+        ("mcp_server", mcp_server.TOOL_DEFINITIONS, 31),
         ("senses_mcp", senses_mcp.TOOL_DEFINITIONS, 19),
         ("commander", commander.TOOL_DEFINITIONS, 24),
         ("peer_bridge", peer_bridge.TOOL_DEFINITIONS, 4),
@@ -151,8 +152,32 @@ def test_all_82_mcp_tools_schema_uniqueness_and_openapi_31(tmp_path: Path, isola
                 assert req_field in props, f"{mod_name}.{name}: required field {req_field!r} missing from properties"
             all_names.append(name)
 
-    assert len(all_names) == 82
-    assert len(set(all_names)) == 82, "Duplicate MCP tool names found across built-in servers"
+    assert len(all_names) == 83
+    assert len(set(all_names)) == 83, "Duplicate MCP tool names found across built-in servers"
+
+    # Verify omni_automation_workflow explicitly advertises all 17 actions in enum
+    aw_tool = next(t for t in mcp_server.TOOL_DEFINITIONS if t["name"] == "omni_automation_workflow")
+    aw_enum = aw_tool["inputSchema"]["properties"]["action"]["enum"]
+    for expected_act in (
+        "stuck_check",
+        "condense",
+        "automation_create",
+        "automation_list",
+        "automation_trigger",
+        "run_phase",
+        "run_finish",
+        "run_list",
+        "kv_get",
+        "kv_set",
+        "kv_list",
+        "kv_increment",
+        "critic_eval",
+        "acp_discover",
+        "risk_analyze",
+        "match_skills",
+        "validate_extension",
+    ):
+        assert expected_act in aw_enum
 
     # Verify omni_parity_workflow explicitly advertises all 16 actions in enum
     pw_tool = next(t for t in mcp_server.TOOL_DEFINITIONS if t["name"] == "omni_parity_workflow")
@@ -470,7 +495,7 @@ def test_path_traversal_rejections_and_corrupt_missing_files(tmp_path: Path) -> 
 
 def test_zero_syntax_warnings_across_package_source() -> None:
     py_files = sorted((SRC_DIR / "omni_suite").rglob("*.py"))
-    assert len(py_files) >= 24
+    assert len(py_files) >= 25
     for py_file in py_files:
         source = py_file.read_text(encoding="utf-8")
         with warnings.catch_warnings():

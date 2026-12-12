@@ -568,18 +568,18 @@ def test_long_horizon_loop_governor_adaptive_and_handoff(
     assert ho["word_count"] <= 500
 
 
-def test_mcp_harness_stdio_30_tools_and_session_handoff_all_actions(
+def test_mcp_harness_stdio_31_tools_and_session_handoff_all_actions(
     tmp_path: Path, isolated_omni_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _clear_compact_env(monkeypatch)
-    ws = tmp_path / "mcp_v16_ws"
+    ws = tmp_path / "mcp_v17_ws"
     ws.mkdir()
     env_file = isolated_omni_env / ".env"
 
-    assert len(mcp_server.TOOL_DEFINITIONS) == 30
+    assert len(mcp_server.TOOL_DEFINITIONS) == 31
     server = mcp_server.OmniHarnessServer(workspace=str(ws), omni_home=str(isolated_omni_env))
     try:
-        # Stdio JSON-RPC tools/list reports 30 tools including omni_session_handoff
+        # Stdio JSON-RPC tools/list reports 31 tools including omni_session_handoff
         req_lines = "\n".join(
             [
                 json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
@@ -590,7 +590,7 @@ def test_mcp_harness_stdio_30_tools_and_session_handoff_all_actions(
         assert server.serve_stdio(in_stream=io.BytesIO(req_lines.encode("utf-8")), out_stream=out_buf) == 0
         responses = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
         tools = responses[1]["result"]["tools"]
-        assert len(tools) == 30
+        assert len(tools) == 31
         assert any(t["name"] == "omni_session_handoff" for t in tools)
 
         def _call(arguments: dict) -> dict:

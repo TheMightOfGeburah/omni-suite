@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (37), Catalog, Parity & Guard",
+    "6. Skills (39), Catalog, Parity, Auto & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -692,6 +692,99 @@ def _safe_lifecycle_hook_events_count() -> int:
     return 0
 
 
+def _safe_risk_tiers_count() -> int:
+    try:
+        from . import guard
+
+        for attr in ("RISK_TIERS", "SECURITY_RISK_TIERS", "SHELL_RISK_TIERS"):
+            tiers = getattr(guard, attr, None)
+            if isinstance(tiers, (list, tuple, set, dict)) and len(tiers) > 0:
+                return len(tiers)
+    except Exception:
+        pass
+    return 4
+
+
+def _safe_inspect_acp_automation() -> Dict[str, Any]:
+    try:
+        from . import automation
+    except ImportError as exc:
+        return {
+            "ok": False,
+            "available": False,
+            "acp_agents_count": 0,
+            "automations_count": 0,
+            "automation_engine_ready": False,
+            "error": f"automation module unavailable: {exc}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "available": False,
+            "acp_agents_count": 0,
+            "automations_count": 0,
+            "automation_engine_ready": False,
+            "error": f"automation module error: {exc}",
+        }
+
+    acp_res: Any = {}
+    auto_res: Any = {}
+    errors: List[str] = []
+
+    discover_fn = getattr(automation, "discover_acp_agents", None)
+    if callable(discover_fn):
+        try:
+            acp_res = discover_fn()
+        except Exception as exc:
+            errors.append(f"discover_acp_agents: {exc}")
+    else:
+        errors.append("automation.discover_acp_agents unavailable")
+
+    list_fn = getattr(automation, "automation_list", None)
+    if callable(list_fn):
+        try:
+            auto_res = list_fn()
+        except Exception as exc:
+            errors.append(f"automation_list: {exc}")
+    else:
+        errors.append("automation.automation_list unavailable")
+
+    acp_count = 0
+    if isinstance(acp_res, dict):
+        if isinstance(acp_res.get("agents"), (list, dict)):
+            acp_count = len(acp_res["agents"])
+        elif isinstance(acp_res.get("count"), int):
+            acp_count = int(acp_res["count"])
+        elif isinstance(acp_res.get("available_count"), int):
+            acp_count = int(acp_res["available_count"])
+    elif isinstance(acp_res, list):
+        acp_count = len(acp_res)
+
+    automations_count = 0
+    if isinstance(auto_res, dict):
+        if isinstance(auto_res.get("automations"), (list, dict)):
+            automations_count = len(auto_res["automations"])
+        elif isinstance(auto_res.get("count"), int):
+            automations_count = int(auto_res["count"])
+    elif isinstance(auto_res, list):
+        automations_count = len(auto_res)
+
+    engine_ready = bool(
+        not errors
+        and ((isinstance(auto_res, dict) and auto_res.get("ok", True)) or isinstance(auto_res, list))
+    )
+    return {
+        "ok": len(errors) == 0,
+        "available": True,
+        "acp_agents_count": acp_count,
+        "automations_count": automations_count,
+        "automation_engine_ready": engine_ready,
+        "acp": acp_res,
+        "automations": auto_res,
+        "errors": errors,
+    }
+
+
 def _safe_parity_matrix() -> Dict[str, Any]:
     try:
         from . import parity
@@ -785,7 +878,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 37 Skills, Parity & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 39 Skills, Parity, Auto & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1583,19 +1676,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (37), Catalog, Parity & Guard
+        # Tab 6: Skills (39), Catalog, Parity, Auto & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (37 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (39 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 37 skills...")
+            self.skills_search_input.setPlaceholderText("Search 39 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1634,12 +1727,12 @@ def _build_control_center_class() -> type:
             skills_layout.addLayout(sk_actions)
             splitter.addWidget(skills_group)
 
-            # 2) Upstream Catalog pane (41 entries)
+            # 2) Upstream Catalog pane (45 entries)
             cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
             cat_layout = QVBoxLayout(cat_group)
             cat_bar = QHBoxLayout()
             self.catalog_search_input = QLineEdit()
-            self.catalog_search_input.setPlaceholderText("Filter 41 entries...")
+            self.catalog_search_input.setPlaceholderText("Filter 45 entries...")
             self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
             cat_bar.addWidget(self.catalog_search_input, 1)
 
@@ -1708,8 +1801,8 @@ def _build_control_center_class() -> type:
 
             layout.addWidget(splitter, 3)
 
-            # 4) Expert Prompt Rewriter, Recursive Harness2 & Parity Matrix pane
-            prompts_group = QGroupBox("Expert Prompt Rewriter, Recursive Harness² & Parity Matrix")
+            # 4) Expert Prompt Rewriter, Recursive Harness2, Parity Matrix & ACP/Automation pane
+            prompts_group = QGroupBox("Expert Prompt Rewriter, Recursive Harness², Parity Matrix & ACP/Automation")
             prompts_layout = QVBoxLayout(prompts_group)
 
             prompts_bar = QHBoxLayout()
@@ -1732,6 +1825,10 @@ def _build_control_center_class() -> type:
             self.parity_matrix_btn = QPushButton("Run Parity Matrix")
             self.parity_matrix_btn.clicked.connect(self._on_run_parity_matrix)
             prompts_bar.addWidget(self.parity_matrix_btn)
+
+            self.auto_acp_btn = QPushButton("Inspect ACP & Automation Engine")
+            self.auto_acp_btn.clicked.connect(self._on_inspect_acp_automation)
+            prompts_bar.addWidget(self.auto_acp_btn)
             prompts_layout.addLayout(prompts_bar)
 
             self.prompts_status_lbl = QLabel("Prompt patterns: 0  |  Improvement Library lessons: 0")
@@ -1857,15 +1954,31 @@ def _build_control_center_class() -> type:
             else:
                 self.prompts_status_lbl.setText(f"Parity Matrix: {res.get('error', 'unavailable')}")
 
+        def _on_inspect_acp_automation(self) -> None:
+            res = _safe_inspect_acp_automation()
+            self.prompts_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.prompts_status_lbl.setText(
+                    f"ACP & Automation Engine ready | acp_agents={res.get('acp_agents_count', 0)} | "
+                    f"automations={res.get('automations_count', 0)} | "
+                    f"engine_ready={res.get('automation_engine_ready', False)}"
+                )
+            else:
+                err = res.get("error") or "; ".join(res.get("errors") or []) or "unavailable"
+                self.prompts_status_lbl.setText(f"ACP & Automation Engine: {err}")
+
         def refresh_tab_skills_catalog_guard(self) -> None:
             self._refresh_skills()
             self._refresh_catalog()
             rules = _safe_load_guard_rules()
             lifecycle_events_count = _safe_lifecycle_hook_events_count()
+            risk_tiers_count = _safe_risk_tiers_count()
             self._last_state["guard_rules_count"] = len(rules)
             self._last_state["lifecycle_hook_events_count"] = lifecycle_events_count
+            self._last_state["risk_tiers_count"] = risk_tiers_count
             self.guard_lbl.setText(
-                f"Active safety guard rules: {len(rules)} | Lifecycle events: {lifecycle_events_count}"
+                f"Active safety guard rules: {len(rules)} | "
+                f"Lifecycle events: {lifecycle_events_count} | Risk tiers: {risk_tiers_count}"
             )
             patterns_count = _safe_prompt_patterns_count()
             lessons_count = _safe_improvement_library_lessons()
@@ -1913,6 +2026,7 @@ def _build_control_center_class() -> type:
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
                 "lifecycle_hook_events_count": self._last_state.get("lifecycle_hook_events_count", 0),
+                "risk_tiers_count": self._last_state.get("risk_tiers_count", 4),
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),
                 "prompt_patterns_count": self._last_state.get("prompt_patterns_count", 0),
                 "improvement_library_lessons": self._last_state.get("improvement_library_lessons", 0),

@@ -425,12 +425,12 @@ def test_propose_probe_compose_parallel_sequential_dry_run_and_lesson_inheritanc
 # =============================================================================
 
 
-def test_mcp_harness_30_tools_omni_recursive_harness_all_8_actions(
+def test_mcp_harness_31_tools_omni_recursive_harness_all_8_actions(
     tmp_path: Path, isolated_omni_env: Path
 ) -> None:
-    ws = tmp_path / "mcp_v16_ws"
+    ws = tmp_path / "mcp_v17_ws"
     ws.mkdir()
-    assert len(mcp_server.TOOL_DEFINITIONS) == 30
+    assert len(mcp_server.TOOL_DEFINITIONS) == 31
 
     server = mcp_server.OmniHarnessServer(workspace=str(ws), omni_home=str(isolated_omni_env))
     try:
@@ -444,7 +444,7 @@ def test_mcp_harness_30_tools_omni_recursive_harness_all_8_actions(
         assert server.serve_stdio(in_stream=io.BytesIO(req_lines.encode("utf-8")), out_stream=out_buf) == 0
         responses = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
         tools = responses[1]["result"]["tools"]
-        assert len(tools) == 30
+        assert len(tools) == 31
         assert any(t["name"] == "omni_recursive_harness" for t in tools)
 
         def _call(arguments: Dict[str, Any]) -> Dict[str, Any]:

@@ -47,6 +47,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-handoff",
     "omni-prompt",
     "omni-parity",
+    "omni-auto",
     "omni-gui",
 )
 
@@ -100,6 +101,61 @@ def _count_lifecycle_hook_events() -> int:
     except Exception:
         return 0
     return 0
+
+
+def _count_risk_tiers() -> int:
+    try:
+        from . import guard
+
+        for attr in ("RISK_TIERS", "SECURITY_RISK_TIERS", "SHELL_RISK_TIERS"):
+            tiers = getattr(guard, attr, None)
+            if isinstance(tiers, (list, tuple, set, dict)) and len(tiers) > 0:
+                return len(tiers)
+    except Exception:
+        pass
+    return 4
+
+
+def _inspect_automation_and_acp() -> Tuple[int, bool]:
+    try:
+        from . import automation
+    except ImportError:
+        return 0, False
+    except Exception:
+        return 0, False
+
+    acp_count = 0
+    engine_ready = False
+    try:
+        discover_fn = getattr(automation, "discover_acp_agents", None)
+        if callable(discover_fn):
+            res = discover_fn()
+            if isinstance(res, dict):
+                if isinstance(res.get("agents"), (list, dict)):
+                    acp_count = len(res["agents"])
+                elif isinstance(res.get("count"), int):
+                    acp_count = int(res["count"])
+                elif isinstance(res.get("available_count"), int):
+                    acp_count = int(res["available_count"])
+            elif isinstance(res, list):
+                acp_count = len(res)
+    except Exception:
+        acp_count = 0
+
+    try:
+        list_fn = getattr(automation, "automation_list", None)
+        if callable(list_fn):
+            auto_res = list_fn()
+            if isinstance(auto_res, dict):
+                engine_ready = bool(auto_res.get("ok", True))
+            else:
+                engine_ready = True
+        else:
+            engine_ready = True
+    except Exception:
+        engine_ready = False
+
+    return acp_count, engine_ready
 
 
 def _count_catalog_entries() -> int:
@@ -267,7 +323,9 @@ def run_doctor(
     starter_skills_count = _count_starter_skills()
     guard_rules_count = _count_guard_rules()
     lifecycle_hook_events_count = _count_lifecycle_hook_events()
+    risk_tiers_count = _count_risk_tiers()
     catalog_entries_count = _count_catalog_entries()
+    acp_agents_count, automation_engine_ready = _inspect_automation_and_acp()
     prompt_patterns_count = _count_prompt_patterns()
     improvement_library_lessons = _count_improvement_library_lessons()
     harness_tools_count = _count_module_tools("mcp_server")
@@ -355,7 +413,10 @@ def run_doctor(
         "starter_skills_count": starter_skills_count,
         "guard_rules_count": guard_rules_count,
         "lifecycle_hook_events_count": lifecycle_hook_events_count,
+        "risk_tiers_count": risk_tiers_count,
         "catalog_entries_count": catalog_entries_count,
+        "acp_agents_count": acp_agents_count,
+        "automation_engine_ready": automation_engine_ready,
         "prompt_patterns_count": prompt_patterns_count,
         "improvement_library_lessons": improvement_library_lessons,
         "harness_tools_count": harness_tools_count,
@@ -429,8 +490,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ps = report["providers_summary"]
         print(
             f"Ecosystem: {report['starter_skills_count']} starter skills | "
-            f"{report['guard_rules_count']} guard rules ({report['lifecycle_hook_events_count']} hook events) | "
+            f"{report['guard_rules_count']} guard rules ({report['lifecycle_hook_events_count']} hook events, "
+            f"{report['risk_tiers_count']} risk tiers) | "
             f"{report['catalog_entries_count']} catalog entries | "
+            f"ACP agents: {report['acp_agents_count']} (auto_ready={report['automation_engine_ready']}) | "
             f"{report['prompt_patterns_count']} prompt patterns | "
             f"{report['improvement_library_lessons']} library lessons | "
             f"Providers: {ps['configured_count']}/{ps['total_providers']} configured "

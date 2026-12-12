@@ -1,5 +1,5 @@
 {
-  "version": "1.5.0",
+  "version": "1.7.0",
   "updated_at": "2026-12-12",
   "description": "Curated manifest of official upstream MCP servers, agent harnesses, gateways, and open agent standards. Zero vendored third-party code.",
   "entries": [
@@ -463,6 +463,44 @@
       "security_notes": "Verify every generated citation and numerical claim against primary source artifacts before publishing."
     },
     {
+      "id": "openhands-agent-canvas",
+      "name": "OpenHands Agent Canvas",
+      "category": "harness",
+      "description": "Official MIT-licensed OpenHands multi-agent workspace canvas coordinating local and ACP-connected coding agents, shared diffs, and tool sessions.",
+      "homepage": "https://github.com/OpenHands/OpenHands",
+      "repo": "https://github.com/OpenHands/OpenHands",
+      "license": "MIT",
+      "package": "@openhands/agent-canvas",
+      "min_version": "",
+      "install_hint": "npm install -g @openhands/agent-canvas",
+      "tags": ["harness", "openhands", "agent-canvas", "acp", "multi-agent", "mit"],
+      "install": {
+        "command": "npm",
+        "args": ["install", "-g", "@openhands/agent-canvas"],
+        "env": {}
+      },
+      "security_notes": "Official MIT OpenHands Agent Canvas; verify ACP agent endpoints and keep provider credentials in environment variables."
+    },
+    {
+      "id": "openhands-software-agent-sdk",
+      "name": "OpenHands Software Agent SDK",
+      "category": "harness",
+      "description": "Official MIT-licensed OpenHands Python SDK providing composable software-agent loops, stuck detection, event-view condensing, critic refinement, and risk-tiered tool rails.",
+      "homepage": "https://github.com/OpenHands/software-agent-sdk",
+      "repo": "https://github.com/OpenHands/software-agent-sdk",
+      "license": "MIT",
+      "package": "openhands-sdk",
+      "min_version": "",
+      "install_hint": "pip install openhands-sdk",
+      "tags": ["harness", "openhands", "sdk", "python", "condenser", "stuck-detector", "critic", "mit"],
+      "install": {
+        "command": "pip",
+        "args": ["install", "openhands-sdk"],
+        "env": {}
+      },
+      "security_notes": "Official MIT OpenHands Software Agent SDK; execute agent shell actions inside isolated workspaces with risk-tier confirmation rails."
+    },
+    {
       "id": "cliproxyapi",
       "name": "CLIProxyAPI",
       "category": "gateway",
@@ -653,6 +691,36 @@
       "tags": ["standard", "google-research", "tabfm", "tabular", "foundation-model", "ml", "science"],
       "install": null,
       "security_notes": "Verify dataset privacy and remove PII before running tabular foundation models on sensitive records."
+    },
+    {
+      "id": "openhands-automation",
+      "name": "OpenHands Automation",
+      "category": "standard",
+      "description": "Official MIT-licensed OpenHands automation reference patterns for cron/webhook-triggered agent runs, scoped key-value state, and best-effort phase reporting.",
+      "homepage": "https://github.com/OpenHands/automation",
+      "repo": "https://github.com/OpenHands/automation",
+      "license": "MIT",
+      "package": "openhands-automation",
+      "min_version": "",
+      "install_hint": "git clone https://github.com/OpenHands/automation",
+      "tags": ["standard", "openhands", "automation", "cron", "webhook", "kv", "workflows", "mit"],
+      "install": null,
+      "security_notes": "Authenticate incoming webhook triggers, isolate KV namespaces per automation, and keep secrets out of phase reports."
+    },
+    {
+      "id": "openhands-extensions",
+      "name": "OpenHands Extensions",
+      "category": "standard",
+      "description": "Official MIT-licensed OpenHands extensions specification and registry format for portable agent plugins, trigger-based skills, hooks, and manifest validation.",
+      "homepage": "https://github.com/OpenHands/extensions",
+      "repo": "https://github.com/OpenHands/extensions",
+      "license": "MIT",
+      "package": "@openhands/extensions",
+      "min_version": "",
+      "install_hint": "npm install @openhands/extensions",
+      "tags": ["standard", "openhands", "extensions", "plugins", "skills", "manifest", "mit"],
+      "install": null,
+      "security_notes": "Validate third-party extension manifests and SKILL.md frontmatter with omni-skills verify before enabling hooks or tools."
     }
   ]
 }

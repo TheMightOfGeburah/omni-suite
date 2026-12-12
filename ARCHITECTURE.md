@@ -1,6 +1,6 @@
 # Architecture
 
-Omni Suite v1.6.0 is a pure-Python (`>=3.10`, zero third-party runtime dependencies in core) package structured around **24 focused modules** under `src/omni_suite/`, bundled package data under `src/omni_suite/data/` (`37` MIT `SKILL.md` skills and `41` catalog entries), **5 native MCP servers (`82` native tools)**, **18 console CLIs**, and strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`). Every module resolves state dynamically from `OMNI_HOME` (default: `~/.omni-suite`) and runs cleanly on Windows, macOS, and Linux.
+Omni Suite v1.7.0 is a pure-Python (`>=3.10`, zero third-party runtime dependencies in core) package structured around **25 focused modules** under `src/omni_suite/`, bundled package data under `src/omni_suite/data/` (`39` MIT `SKILL.md` skills and `45` catalog entries), **5 native MCP servers (`83` native tools)**, **19 console CLIs**, and strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`). Every module resolves state dynamically from `OMNI_HOME` (default: `~/.omni-suite`) and runs cleanly on Windows, macOS, and Linux.
 
 ## System Topology
 
@@ -8,7 +8,7 @@ Omni Suite v1.6.0 is a pure-Python (`>=3.10`, zero third-party runtime dependenc
 flowchart TD
     subgraph ClientLayer["Client Layer"]
         C1["Antigravity / Cursor / Claude Desktop"]
-        C2["Claude Code / Codex / Gemini CLI / OpenCode / Hermes"]
+        C2["Claude Code / Codex / Gemini CLI / OpenCode / OpenHands / Hermes"]
         C3["ChatGPT Actions, Terminal Shell, CI & Optional 6-Tab GUI"]
     end
 
@@ -19,26 +19,27 @@ flowchart TD
         Gui["gui.py (omni-gui: optional PySide6 6-tab UI)"]
     end
 
-    subgraph EcosystemPlane["Skills (37), Safety Guard (6 Rules / 6 Lifecycle Events) & Catalog (41)"]
-        Skills["starter_skills.py (omni-skills + 37 bundled SKILL.md)"]
-        Guard["guard.py (omni-guard: 6 rules + 6 lifecycle events + 4 client hooks)"]
-        Catalog["catalog.py (omni-catalog + 41-entry catalog.json)"]
+    subgraph EcosystemPlane["Skills (39), Safety Guard (6 Rules / 4 Risk Tiers / 6 Events) & Catalog (45)"]
+        Skills["starter_skills.py (omni-skills + 39 bundled SKILL.md + triggers)"]
+        Guard["guard.py (omni-guard: 6 rules + 4 risk tiers + 6 lifecycle events)"]
+        Catalog["catalog.py (omni-catalog + 45-entry catalog.json)"]
     end
 
-    subgraph NativeMcpPlane["5 Native MCP Servers (82 Native Tools)"]
+    subgraph NativeMcpPlane["5 Native MCP Servers (83 Native Tools)"]
         Gateway["meta_gateway.py (omni-gateway: 5 meta-tools)"]
-        Harness["mcp_server.py (omni-harness: 30 tools stdio + HTTP)"]
+        Harness["mcp_server.py (omni-harness: 31 tools stdio + HTTP)"]
         Commander["commander.py (omni-commander: 24 tools stdio + OpenAPI 3.1)"]
         Senses["senses_mcp.py (omni-senses: 19 tools stdio)"]
         Bridge["peer_bridge.py (omni-bridge: 4 tools stdio + CLI)"]
     end
 
-    subgraph CoreEngines["Core Stdlib Engines, Optimization, Handoff, Harness2 & Parity Core"]
+    subgraph CoreEngines["Core Stdlib Engines, Optimization, Handoff, Harness2, Parity & Automation Core"]
         Engine["harness_engine.py (CAS files, exec, memory, skills)"]
         Decoupled["decoupled.py (V4A patch, LCU, DOM, LongHorizon, Streaming ASAR/REA, PEAP)"]
         Handoff["handoff.py (omni-handoff: Adaptive Engine, Presets, <=500w Handoffs)"]
         Prompts["prompts_and_recursion.py (omni-prompt: 12 Patterns, Harness2, IFEval)"]
-        Parity["parity.py (omni-parity: Checkpoints, Worktrees, Diff Review, Sessions, Matrix)"]
+        Parity["parity.py (omni-parity: Checkpoints, Worktrees, Diff Review, Sessions, 15-Cap Matrix)"]
+        Auto["automation.py (omni-auto: Stuck Detector, Condenser, Cron/KV, Critic, ACP, Ext Validator)"]
         Sensory["sensory.py (SensoryEngine + UniversalAdapter)"]
         Reducer["token_reducer.py (CLI, Delta, AST, 16 optimizer modes)"]
         GuardCtx["context_guard.py (EMA estimator, tool-pair trim)"]
@@ -70,12 +71,14 @@ flowchart TD
     Doctor --> Guard
     Doctor --> Catalog
     Doctor --> Prompts
+    Doctor --> Auto
     Doctor --> Collab
     Gui --> Profiles
     Gui --> Telemetry
     Gui --> Handoff
     Gui --> Prompts
     Gui --> Parity
+    Gui --> Auto
     Gui --> Collab
     Gui --> Senses
     Gui --> Bridge
@@ -88,6 +91,7 @@ flowchart TD
     Harness --> Handoff
     Harness --> Prompts
     Harness --> Parity
+    Harness --> Auto
     Harness --> Sensory
     Harness --> Bridge
     Harness --> Reducer
@@ -112,11 +116,11 @@ flowchart TD
     Runner --> Telemetry
 ```
 
-## Module Breakdown (24 Modules)
+## Module Breakdown (25 Modules)
 
 | Module | Entrypoint | Core Responsibilities |
 | --- | --- | --- |
-| `omni_suite/__init__.py` | — | Package `__version__` (`1.6.0`), `configure_utf8_stdio()`, `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
+| `omni_suite/__init__.py` | — | Package `__version__` (`1.7.0`), `configure_utf8_stdio()`, `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
 | `omni_suite/token_telemetry.py` | — | Thread-safe SQLite WAL ledger (`OMNI_TOKEN_TELEMETRY_DB`), atomic JSON summary mirror, rotating raw command log archive (`OMNI_CMD_LOG_DIR`, default `max_keep=200`), `record_savings`, `get_summary`, `reset_telemetry`. |
 | `omni_suite/token_reducer.py` | — | `estimate_tokens`, `compress_cli_output`, `compress_cli_delta`, `compress_code_ast` (Python AST + TS/JS/Rust/Go), `caveman_terse`, `ponytail_audit`, and 16-mode `run_token_optimizer`. |
 | `omni_suite/context_guard.py` | — | `OmniContextGuard` (EMA-calibrated pessimistic token estimator, tool-pair-safe context trimming, LRU branch memory), `OmniDialectTranslator` (OpenAI <-> Anthropic message translation), and `msg_tokens`. |
@@ -126,20 +130,28 @@ flowchart TD
 | `omni_suite/decoupled.py` | — | Pure-stdlib decoupled agent harnesses: `codex_apply_patch` (Codex V4A parser with workspace containment & SHA-256 receipts), `scale_coordinates` & `lcu_computer_use` (Set-of-Marks + LCU dispatcher), `distill_dom_html` & `browser_harness_action` (scheme-validated DOM distillation + CDP/Playwright status), `long_horizon_loop` (Plan-Act-Verify-Compact ledger with integrated `governor`, `adaptive`, and `handoff` actions), `inspect_asar` & `rea_deconstruct` (pure-stdlib streaming Electron `.asar` TOC/metadata/capability scanner with no 2 MB truncation, magic-byte triage, validated REA bundles, playbooks, wall classifier), and `pixelworld_peap` (PEAP convergence ledger). |
 | `omni_suite/handoff.py` | `omni-handoff` | **Omni-Adaptive Policy Engine** (`compute_adaptive_policy`: zero-overflow clamping across `8K`–`2M+` windows, provider-aware `1h`/`5m` TTLs, `200K` pricing-cliff protection & `PROACTIVE_PRE_CLIFF_HANDOFF`, Gemini 4 `4,096`/`2,050` cache rules, Claude `<=83%` lower-only bounds, quota-pressure auto-tightening), 4 multi-harness presets (`COMPACT_PRESETS`: `omni-optimal`, `quota-saver`, `balanced-300k`, `deep-research`), `$OMNI_HOME/.env` threshold manager (`parse_compact_threshold`, `configure_auto_compact`), cache-TTL quota governor (`evaluate_quota_governor`), secret/path redactor (`redact_sensitive_text`), git/non-git repo state snapshotter (`capture_repo_state`), immutable `<=500`-word 6-section Phase Handoff generator + Curator Digest (`generate_phase_handoff`), and validator (`validate_handoff_file`). |
 | `omni_suite/prompts_and_recursion.py` | `omni-prompt` | **Omni Recursive Harness² & Expert Prompt Synthesizer** (clean-room MIT implementation inspired by [Google Research](https://github.com/google-research), [google-research/google-research](https://github.com/google-research/google-research), and [google-research/harness2](https://github.com/google-research/harness2) arXiv:2610.14224 Apache-2.0): **12** `OMNI_PROMPT_PATTERNS`, top-professional gap audit & request rewriter (`rewrite_as_top_expert`) with anti-Goodhart proxy warnings, deterministic IFEval constraint verifier (`verify_instruction_constraints`, reusing `handoff.redact_sensitive_text`), 6-channel model ID validator (`validate_channel_model`), 8-component SHA-256 harness snapshot manager (`init_harness_snapshot`), parallel/sequential Propose-Probe-Compose refinement (`propose_probe_compose`), and BM25-ranked deduplicated Improvement Library (`reflect_and_update_library`, `query_improvement_library`) under `$OMNI_HOME/state/harness2/`. |
-| `omni_suite/parity.py` | `omni-parity` | **Clean-Room Cross-Harness Parity Core**: atomic workspace checkpoints & 3-mode rewind (`checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind` with `MAX_CHECKPOINTS=100` & strict workspace containment), isolated Git worktrees (`worktree_create`, `worktree_list`, `worktree_diff`, `worktree_remove` on `omni-wt/<slug>`), deterministic non-interactive diff review (`review_diff` across `uncommitted`/`base`/`commit` with `P0` secret/syntax, `P1` risky patterns, `P2` scope/tests & redacted `peer_review_prompt`), durable cross-harness sessions (`session_create`, `session_list`, `session_fork`, secret-redacted `session_export`, sanitized `session_import`, `session_archive`), and live honest 12-capability parity matrix (`compute_parity_matrix`: `11` `native_omni`, `1` `cloud_only`). |
+| `omni_suite/parity.py` | `omni-parity` | **Clean-Room Cross-Harness Parity Core**: atomic workspace checkpoints & 3-mode rewind (`checkpoint_create`, `checkpoint_list`, `checkpoint_diff`, `checkpoint_rewind` with `MAX_CHECKPOINTS=100` & strict workspace containment), isolated Git worktrees (`worktree_create`, `worktree_list`, `worktree_diff`, `worktree_remove` on `omni-wt/<slug>`), deterministic non-interactive diff review (`review_diff` across `uncommitted`/`base`/`commit` with `P0` secret/syntax, `P1` risky patterns, `P2` scope/tests & redacted `peer_review_prompt`), durable cross-harness sessions (`session_create`, `session_list`, `session_fork`, secret-redacted `session_export`, sanitized `session_import`, `session_archive`), and live honest 15-capability parity matrix (`compute_parity_matrix`: `14` `native_omni`, `1` `cloud_only`, probing `openhands`/`agent-canvas` alongside 6 peer CLIs). |
+| `omni_suite/automation.py` | `omni-auto` | **Clean-Room Automation, SDK Resilience & ACP Protocol Core**: 5-pattern stuck-loop detector (`detect_stuck_loop`: `repeating_action_observation`, `repeating_action_error`, `agent_monologue`, `alternating_cycle`, `context_window_loop`), Union-Find atomic event-view condenser (`condense_event_view` preserving `tool_call_matching`, `batch_atomicity`, `observation_uniqueness`), pure-stdlib 5-field cron validator/scheduler (`validate_cron_expression`, `next_cron_run`), event filter evaluator (`evaluate_event_filter`), SQLite WAL automation store (`$OMNI_HOME/automation/automation.sqlite3` with explicit `try/finally` `conn.close()`), best-effort run phase reporting returning `status_code=409` (`terminal_run`) on terminal runs, scoped `(automation_id, key)` KV store with TTL expiry, atomic `kv_increment`, and FIFO `kv_queue_push`/`kv_queue_pop`, deterministic critic refinement gate (`evaluate_critic`), 8-agent ACP registry + JSON-RPC 2.0 envelopes (`ACP_AGENT_REGISTRY`, `discover_acp_agents`, `build_acp_initialize_request`, `build_acp_prompt_request`), and universal extension manifest validator (`validate_extension_manifest` for `skill`, `plugin`, `canvas_app`, `automation`). |
 | `omni_suite/sensory.py` | — | `SensoryEngine` (vision capture/OCR/UI tree/diff/webcam, audio devices/listen, mouse/keyboard/window/clipboard motor with `dry_run`, headless stdlib/psutil proprioception telemetry, magnetoreception TCP probes, stateful FS watch snapshots) and `UniversalAdapter` (env discovery, masked auth status, multi-provider completion, 5-server portable registry generator). |
 | `omni_suite/senses_mcp.py` | `omni-senses` | 19-tool stdio JSON-RPC 2.0 MCP server (`PROTOCOL_VERSION = "2024-11-05"`) exposing `SensoryEngine`, `UniversalAdapter`, and `lcu_computer_use` with `--stdio`, `--list-tools`, and `--doctor`. |
 | `omni_suite/commander.py` | `omni-commander` | 24-tool cross-platform developer commander (`PtyManager` stateful shells, `JobManager` async jobs with atomic JSON receipts, `CodeIntel` AST/regex symbol/def/ref/search, `ArtifactTools` ZIP/TAR/ASAR/CSV inspection, CAS filesystem & sync exec) over stdio MCP and OpenAPI 3.1.0 HTTP (`ThreadingHTTPServer` with optional Bearer token auth for ChatGPT Custom GPT Actions). |
 | `omni_suite/peer_bridge.py` | `omni-bridge` | Cross-agent peer bridge: `detect_peer_agents` (7 peer CLIs + 10 masked API providers), `consult_peer` (API or CLI with `OMNI_REVIEW_CHILD=1`, `dry_run`, and redacted JSON receipts under `$OMNI_HOME/state/peer_consults`), `sync_agent_instructions` (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` with workspace containment), `audit_harnesses`, and 4-tool stdio JSON-RPC 2.0 MCP server. |
-| `omni_suite/mcp_server.py` | `omni-harness` | Dual-transport server (`--transport stdio` JSON-RPC 2.0 MCP or `--transport http` stdlib `http.server` OpenAPI 3.1.0) exposing **30 tools** (14 core + 13 lazy-imported v1.3.0 PTY, V4A patch, LCU, senses, browser, long-horizon, REA, PEAP, universal bridge, skill manager, harness audit, and mode/model control tools + v1.4.0 `omni_session_handoff` + v1.5.0 `omni_recursive_harness` + v1.6.0 `omni_parity_workflow`). |
+| `omni_suite/mcp_server.py` | `omni-harness` | Dual-transport server (`--transport stdio` JSON-RPC 2.0 MCP or `--transport http` stdlib `http.server` OpenAPI 3.1.0) exposing **31 tools** (14 core + 13 lazy-imported v1.3.0 tools + v1.4.0 `omni_session_handoff` + v1.5.0 `omni_recursive_harness` + v1.6.0 `omni_parity_workflow` + v1.7.0 `omni_automation_workflow` with 17 actions). |
 | `omni_suite/run_compressed.py` | `omni-run`, `omni-tokens` | CLI wrapper preserving exact exit codes with lossless compression footer on stderr, plus telemetry dashboard/history/audit/profile/benchmark/reset subcommands (`bench` isolated to temp DB/log dirs). |
 | `omni_suite/collaboration.py` | `omni-collab` | 10-provider API key auto-router (`router`, `openai`, `gemini`, `anthropic`, `openrouter`, `opencode`, `deepseek`, `groq`, `xai`, `ollama`), safe `$OMNI_HOME/.env` key manager (strict masking, POSIX `0600`), OpenAI & Anthropic chat dialects, SQLite WAL job queue with fail-closed `reconcile_unknown`, and recursion-guarded peer CLI runner. |
-| `omni_suite/starter_skills.py` | `omni-skills` | Lists, category-filters, reads, BM25-searches, verifies YAML frontmatter, creates custom skills (`create_custom_skill` with strict slug & path containment), and installs **37 original MIT skills** (`--pack full\|core\|<category>`) non-destructively into `$OMNI_HOME/skills` or client skill directories. |
-| `omni_suite/guard.py` | `omni-guard` | Portable lifecycle safety guard with 6 default regex rules (`DEFAULT_RULES`), optional `$OMNI_HOME/guard_rules.json` merging, **6 lifecycle hook events** (`LIFECYCLE_EVENTS` / `evaluate_lifecycle_event`: `PreToolUse`, `PostToolUse`, `PreCompact`, `UserPromptSubmit`, `SessionStart`, `Stop` + `BeforeTool`/`AfterTool` aliases) across 4 clients (`gemini-cli`, `codex`, `claude-code`, `cursor`), and idempotent backup-first `install-hooks`. |
-| `omni_suite/catalog.py` | `omni-catalog` | Curated directory (`data/catalog.json`, **41 entries**: 35 official upstream & Google Research standards + 6 native/reference wireable MCPs) with Okapi BM25 search and atomic `wire` support into `$OMNI_HOME/registry.json` or `mcp_config.json`. |
-| `omni_suite/gui.py` | `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`OmniSuiteControlCenter`) with **6 tabs** (`MCP Profiles & Gateway`, `BM25 Tool Finder & Live Prober`, `Token Telemetry & Compressor` with Auto-Compact Preset / `Omni-Adaptive Auto-Tune` controls, `Providers, Keys & Peer Bridge`, `Computer Use, LCU & Senses`, `Skills (37), Catalog, Parity & Guard` with interactive `Ask What I'm Missing (Expert Rewrite)`, `Recursive Harness² Dry-Run`, and `Run Parity Matrix` actions), graceful exit when PySide6 is absent, and headless `--smoke-test`. |
+| `omni_suite/starter_skills.py` | `omni-skills` | Lists, category-filters, reads, BM25-searches, **trigger-matches for progressive disclosure** (`match_skill_triggers` / `omni-skills match`), verifies YAML frontmatter, creates custom skills (`create_custom_skill` with strict slug & path containment), and installs **39 original MIT skills** (`--pack full\|core\|<category>`) non-destructively into `$OMNI_HOME/skills` or **7 client skill directories** (`CLIENT_SKILL_RELPATHS`, including `openhands` -> `.openhands/skills`). |
+| `omni_suite/guard.py` | `omni-guard` | Portable lifecycle safety guard with 6 default regex rules (`DEFAULT_RULES`), **4-tier shell risk analyzer & 3 confirmation policies** (`SECURITY_RISK_LEVELS`, `CONFIRMATION_POLICIES`, 7-rail `analyze_command_risk`, `--analyze-risk`/`--policy`/`--threshold`), optional `$OMNI_HOME/guard_rules.json` merging, **6 lifecycle hook events** (`LIFECYCLE_EVENTS` / `evaluate_lifecycle_event`) across 4 clients, and idempotent backup-first `install-hooks`. |
+| `omni_suite/catalog.py` | `omni-catalog` | Curated directory (`data/catalog.json`, **45 entries**: 39 official upstream, Google Research & MIT OpenHands entries + 6 native/reference wireable MCPs) with Okapi BM25 search and atomic `wire` support into `$OMNI_HOME/registry.json` or `mcp_config.json`. |
+| `omni_suite/gui.py` | `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`OmniSuiteControlCenter`) with **6 tabs** (`MCP Profiles & Gateway`, `BM25 Tool Finder & Live Prober`, `Token Telemetry & Compressor`, `Providers, Keys & Peer Bridge`, `Computer Use, LCU & Senses`, `Skills (39), Catalog, Parity, Auto & Guard` with interactive `Ask What I'm Missing (Expert Rewrite)`, `Recursive Harness² Dry-Run`, `Run Parity Matrix`, and `Inspect ACP & Automation Engine` actions), graceful exit when PySide6 is absent, and headless `--smoke-test`. |
 | `omni_suite/setup_wizard.py` | `omni-setup` | Cross-platform idempotent configurator across 8 AI clients with golden backups, pre-wired 5-server `registry.json`, `--dry-run`, `--config-root`, `--install-skills` (`--skills-pack`), `--install-hooks`, and `--sync-instructions`. |
-| `omni_suite/doctor.py` | `omni-doctor` | Environment, runtime, 18 CLIs, client, MCP profile, live `--probe-mcps`, 82 native MCP tool counts, optional extras matrix, 37 skills / 6 guard rules / 6 lifecycle hook events / 41 catalog / 12 prompt pattern / Improvement Library lesson counts, masked 10-provider summary, and telemetry health diagnostics. |
+| `omni_suite/doctor.py` | `omni-doctor` | Environment, runtime, 19 CLIs, client, MCP profile, live `--probe-mcps`, 83 native MCP tool counts, optional extras matrix, 39 skills / 6 guard rules / 4 risk tiers / 6 lifecycle hook events / 45 catalog / 8 ACP agents / 12 prompt pattern / Improvement Library lesson counts, masked 10-provider summary, and telemetry health diagnostics. |
+
+## Open-Source Provenance & Licensing Boundaries
+
+Omni Suite is a clean-room MIT-licensed implementation with zero third-party source code vendored in `src/omni_suite/`. When integrating with or cataloging upstream ecosystems:
+
+- **OpenHands MIT Repositories (4 Cataloged Entries):** `OpenHands/OpenHands` (`openhands-agent-canvas`), `OpenHands/software-agent-sdk` (`openhands-software-agent-sdk`), `OpenHands/automation` (`openhands-automation`), and `OpenHands/extensions` (`openhands-extensions`) are MIT-licensed and indexed in `data/catalog.json` as official upstream references only.
+- **`OpenHands-Cloud` Explicitly Excluded:** `OpenHands-Cloud` uses the **PolyForm Free Trial License 1.0.0** (non-redistributable) and is intentionally NOT vendored, copied, or cataloged as MIT in Omni Suite. All automation, KV, stuck-detection, condenser, critic, risk-rail, and ACP capabilities in `omni_suite.automation` and `omni_suite.guard` are original clean-room MIT Python implementations.
 
 ## Core Engineering Invariants
 

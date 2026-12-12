@@ -29,6 +29,7 @@ CLIENT_SKILL_RELPATHS: Dict[str, Tuple[str, ...]] = {
     "antigravity": (".gemini", "antigravity", "skills"),
     "cursor": (".cursor", "skills"),
     "opencode": (".config", "opencode", "skills"),
+    "openhands": (".openhands", "skills"),
 }
 
 _CLIENT_ALIASES: Dict[str, str] = {
@@ -42,6 +43,7 @@ _CLIENT_ALIASES: Dict[str, str] = {
     "antigravity": "antigravity",
     "cursor": "cursor",
     "opencode": "opencode",
+    "openhands": "openhands",
 }
 
 CORE_SKILL_NAMES: Tuple[str, ...] = (
@@ -140,6 +142,24 @@ def parse_skill_frontmatter(text: str) -> Tuple[Dict[str, str], str, List[str]]:
             joiner = "\n" if val.startswith("|") else " "
             meta[key] = joiner.join(part for part in block_lines if part).strip()
             continue
+        if val == "":
+            list_items: List[str] = []
+            lookahead = idx + 1
+            while lookahead < len(fm_lines):
+                next_line = fm_lines[lookahead]
+                next_stripped = next_line.strip()
+                if not next_stripped:
+                    lookahead += 1
+                    continue
+                if next_stripped.startswith("- "):
+                    list_items.append(_strip_yaml_quotes(next_stripped[2:].strip()))
+                    lookahead += 1
+                else:
+                    break
+            if list_items:
+                meta[key] = ", ".join(item for item in list_items if item)
+                idx = lookahead
+                continue
         meta[key] = _strip_yaml_quotes(val)
         idx += 1
 
@@ -163,6 +183,58 @@ def _format_yaml_scalar(value: str) -> str:
     return single_line
 
 
+_TRIGGER_STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "this",
+        "to",
+        "use",
+        "using",
+        "with",
+        "without",
+        "via",
+        "omni",
+    }
+)
+
+
+def _parse_trigger_list(raw: str) -> List[str]:
+    text = (raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+    items: List[str] = []
+    seen: set[str] = set()
+    for part in text.split(","):
+        cleaned = _strip_yaml_quotes(part.strip())
+        if not cleaned:
+            continue
+        low = cleaned.lower()
+        if low not in seen:
+            seen.add(low)
+            items.append(cleaned)
+    return items
+
+
 def _load_skill_record(skill_md: Path) -> Dict[str, Any]:
     raw_bytes = skill_md.read_bytes()
     text = raw_bytes.decode("utf-8", errors="replace")
@@ -172,10 +244,19 @@ def _load_skill_record(skill_md: Path) -> Dict[str, Any]:
     raw_cat = (meta.get("category") or "").strip().lower()
     if not raw_cat:
         raw_cat = "core" if name in CORE_SKILL_NAMES else "general"
+    triggers: List[str] = []
+    seen_trigs: set[str] = set()
+    for fm_key in ("triggers", "keywords"):
+        for trig in _parse_trigger_list(meta.get(fm_key, "")):
+            low = trig.lower()
+            if low not in seen_trigs:
+                seen_trigs.add(low)
+                triggers.append(trig)
     return {
         "name": name,
         "description": description,
         "category": raw_cat,
+        "triggers": triggers,
         "bytes": len(raw_bytes),
         "path": str(skill_md),
         "_content": text,
@@ -388,6 +469,142 @@ def search_starter_skills(
         "count": min(cap, len(matches)),
         "total_matches": len(matches),
         "skills": matches[:cap],
+    }
+
+
+def match_skill_triggers(
+    prompt_text: str,
+    active_files: Optional[Sequence[str]] = None,
+    limit: int = 5,
+) -> Dict[str, Any]:
+    """Match bundled starter skills via YAML ``triggers``/``keywords`` frontmatter,
+    skill names, descriptions, and active file paths for progressive disclosure.
+    """
+    skills_dir = get_bundled_skills_dir()
+    cap = max(1, int(limit))
+    query_str = str(prompt_text or "")
+
+    if not skills_dir.is_dir():
+        return {
+            "ok": True,
+            "query": query_str,
+            "matched_count": 0,
+            "total_skills": 0,
+            "matches": [],
+        }
+
+    records: List[Dict[str, Any]] = []
+    for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+        if skill_md.is_file():
+            records.append(_load_skill_record(skill_md))
+
+    total_skills = len(records)
+    prompt_lower = query_str.lower()
+    prompt_tokens = set(_tokenize(prompt_lower))
+
+    file_strings: List[str] = []
+    file_tokens: set[str] = set()
+    if active_files:
+        for raw_f in active_files:
+            for part in str(raw_f).split(","):
+                cleaned = part.strip()
+                if not cleaned:
+                    continue
+                low_f = cleaned.replace("\\", "/").lower()
+                file_strings.append(low_f)
+                file_tokens.update(_tokenize(low_f))
+
+    combined_lower = " ".join([prompt_lower, *file_strings]).strip()
+    combined_tokens = prompt_tokens | file_tokens
+    if not combined_tokens:
+        return {
+            "ok": True,
+            "query": query_str,
+            "matched_count": 0,
+            "total_skills": total_skills,
+            "matches": [],
+        }
+
+    scored: List[Dict[str, Any]] = []
+    for rec in records:
+        score = 0.0
+        matched_triggers: List[str] = []
+        seen_matched: set[str] = set()
+
+        def _add_matched(label: str) -> None:
+            key = label.lower()
+            if key not in seen_matched:
+                seen_matched.add(key)
+                matched_triggers.append(label)
+
+        # 1) Explicit frontmatter triggers / keywords
+        for trig in rec.get("triggers", []):
+            trig_low = trig.lower().strip()
+            if not trig_low:
+                continue
+            trig_toks = _tokenize(trig_low)
+            if " " in trig_low or len(trig_toks) > 1:
+                if trig_low in combined_lower:
+                    score += 5.0
+                    _add_matched(trig)
+                elif trig_toks and all(tok in combined_tokens for tok in trig_toks):
+                    score += 3.5
+                    _add_matched(trig)
+            else:
+                tok = trig_toks[0] if trig_toks else trig_low
+                if tok in prompt_tokens:
+                    score += 4.0
+                    _add_matched(trig)
+                elif tok in file_tokens:
+                    score += 3.0
+                    _add_matched(trig)
+                elif len(tok) >= 4 and (
+                    any(tok in qtok or qtok.startswith(tok) for qtok in combined_tokens)
+                ):
+                    score += 2.5
+                    _add_matched(trig)
+
+        # 2) Skill slug / name tokens (excluding generic 'omni' & stop words)
+        name_toks = [t for t in _tokenize(rec["name"]) if len(t) >= 3 and t not in _TRIGGER_STOP_WORDS]
+        for ntok in dict.fromkeys(name_toks):
+            if ntok in prompt_tokens:
+                score += 1.5
+                _add_matched(ntok)
+            elif ntok in file_tokens:
+                score += 1.25
+                _add_matched(ntok)
+
+        # 3) Description tokens (exact non-stopword matches)
+        desc_toks = [t for t in _tokenize(rec["description"]) if len(t) >= 3 and t not in _TRIGGER_STOP_WORDS]
+        for dtok in dict.fromkeys(desc_toks):
+            if dtok in prompt_tokens:
+                score += 0.6
+                if dtok not in seen_matched:
+                    _add_matched(dtok)
+            elif dtok in file_tokens:
+                score += 0.4
+                if dtok not in seen_matched:
+                    _add_matched(dtok)
+
+        if score > 0.0:
+            scored.append(
+                {
+                    "name": rec["name"],
+                    "description": rec["description"],
+                    "score": round(score, 4),
+                    "matched_triggers": matched_triggers,
+                    "path": rec["path"],
+                }
+            )
+
+    scored.sort(key=lambda item: (-item["score"], item["name"]))
+    top = scored[:cap]
+    return {
+        "ok": True,
+        "query": query_str,
+        "matched_count": len(top),
+        "total_skills": total_skills,
+        "matches": top,
     }
 
 
@@ -710,19 +927,34 @@ def _build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--limit", type=int, default=10, help="Maximum matches to return.")
     p_search.add_argument("--category", default=None, help="Optional category filter.")
 
+    p_match = sub.add_parser(
+        "match",
+        parents=[common],
+        help="Match bundled skills via YAML triggers/keywords and active file paths.",
+    )
+    p_match.add_argument("prompt", nargs="*", help="Prompt text to match against skill triggers.")
+    p_match.add_argument(
+        "--files",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="Optional active file paths for context-aware skill matching.",
+    )
+    p_match.add_argument("--limit", type=int, default=5, help="Maximum matches to return (default: 5).")
+
     p_install = sub.add_parser("install", parents=[common], help="Install bundled starter skills.")
     p_install.add_argument("--target", type=Path, default=None, help="Explicit target skills directory.")
     p_install.add_argument(
         "--pack",
         default="full",
-        help="Skill pack to install: full (all 37), core (original 8), or a category name (orchestration, engineering, creative, science).",
+        help="Skill pack to install: full (all 39), core (original 8), or a category name (orchestration, engineering, creative, science).",
     )
     p_install.add_argument(
         "--clients",
         nargs="+",
         action="extend",
         default=[],
-        help="Client skill directories to install into (gemini-cli, claude-code, codex, antigravity, cursor, opencode, all).",
+        help="Client skill directories to install into (gemini-cli, claude-code, codex, antigravity, cursor, opencode, openhands, all).",
     )
     p_install.add_argument(
         "--config-root",
@@ -782,6 +1014,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"Matches for {query_text!r} ({res['count']}/{res['total_matches']}):")
             for item in res["skills"]:
                 print(f"  - [{item['category']}] {item['name']} [score={item['score']}]: {item['description']}")
+        return 0
+
+    if args.command == "match":
+        prompt_text = " ".join(args.prompt).strip()
+        res = match_skill_triggers(prompt_text, active_files=args.files, limit=args.limit)
+        if as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"Trigger matches for {prompt_text!r} ({res['matched_count']}/{res['total_skills']} skills):")
+            for item in res["matches"]:
+                trigs = ", ".join(item["matched_triggers"])
+                print(f"  - {item['name']} [score={item['score']}] ({trigs}): {item['description']}")
         return 0
 
     if args.command == "install":
@@ -850,6 +1094,7 @@ __all__ = [
     "list_starter_skills",
     "read_starter_skill",
     "search_starter_skills",
+    "match_skill_triggers",
     "resolve_client_skills_dir",
     "install_starter_skills",
     "create_custom_skill",

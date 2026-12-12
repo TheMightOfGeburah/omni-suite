@@ -1,5 +1,5 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 30 focused agent-engineering tools.
+(``omni-harness``) exposing 31 focused agent-engineering tools.
 """
 
 from __future__ import annotations
@@ -550,7 +550,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": (
             "Cross-harness parity workflows: atomic workspace checkpoints & 3-mode rewind, "
             "isolated git worktrees, independent non-interactive diff review, durable cross-harness "
-            "sessions (fork/export/import/archive), and live honest 12-capability parity matrix "
+            "sessions (fork/export/import/archive), and live honest 15-capability parity matrix "
             "(checkpoint_create | checkpoint_list | checkpoint_diff | checkpoint_rewind | "
             "worktree_create | worktree_list | worktree_diff | worktree_remove | review_diff | "
             "session_create | session_list | session_fork | session_export | session_import | "
@@ -608,6 +608,89 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "output_path": {"type": "string"},
                 "bundle_path": {"type": "string"},
                 "archived": {"type": "boolean", "default": True},
+                "omni_home": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_automation_workflow",
+        "description": (
+            "Automation, resilience & protocol workflows: 5-pattern stuck-loop detection, "
+            "atomic event-view condensing, cron/event-filter automation scheduling with 409-guarded "
+            "run phase reporting, scoped SQLite KV store, deterministic critic refinement gate, "
+            "ACP agent discovery, 4-tier shell risk analysis, trigger-based skill matching, and "
+            "universal extension manifest validation "
+            "(stuck_check | condense | automation_create | automation_list | automation_trigger | "
+            "run_phase | run_finish | run_list | kv_get | kv_set | kv_list | kv_increment | "
+            "critic_eval | acp_discover | risk_analyze | match_skills | validate_extension)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "stuck_check",
+                        "condense",
+                        "automation_create",
+                        "automation_list",
+                        "automation_trigger",
+                        "run_phase",
+                        "run_finish",
+                        "run_list",
+                        "kv_get",
+                        "kv_set",
+                        "kv_list",
+                        "kv_increment",
+                        "critic_eval",
+                        "acp_discover",
+                        "risk_analyze",
+                        "match_skills",
+                        "validate_extension",
+                    ],
+                    "default": "acp_discover",
+                },
+                "params": {"type": "object", "default": {}},
+                "events": {"type": "array", "items": {"type": "object"}},
+                "thresholds": {"type": "object"},
+                "keep_last": {"type": "integer", "default": 8},
+                "deduplicate_observations": {"type": "boolean", "default": True},
+                "name": {"type": "string"},
+                "trigger_type": {"type": "string", "enum": ["cron", "webhook", "event", "manual"]},
+                "schedule_or_filter": {},
+                "prompt_template": {"type": "string"},
+                "enabled": {"type": "boolean", "default": True},
+                "enabled_only": {"type": "boolean", "default": False},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "automation_id": {"type": "string"},
+                "event_payload": {"type": "object"},
+                "dry_run": {"type": "boolean", "default": False},
+                "run_id": {"type": "string"},
+                "phase_message": {"type": "string"},
+                "status": {"type": "string"},
+                "summary": {"type": "string"},
+                "critic_result": {"type": "object"},
+                "limit": {"type": "integer", "default": 20},
+                "key": {"type": "string"},
+                "value": {},
+                "ttl_seconds": {"type": "number"},
+                "prefix": {"type": "string", "default": ""},
+                "delta": {"type": "number", "default": 1},
+                "diff_text": {"type": "string", "default": ""},
+                "tests_passed": {"type": "boolean", "default": True},
+                "syntax_errors": {"type": "integer", "default": 0},
+                "secret_hits": {"type": "integer", "default": 0},
+                "max_iterations": {"type": "integer", "default": 3},
+                "iteration": {"type": "integer", "default": 1},
+                "success_threshold": {"type": "number", "default": 0.7},
+                "command": {"type": "string"},
+                "policy": {"type": "string", "default": "confirm_risky"},
+                "threshold": {"type": "string", "default": "HIGH"},
+                "confirm_unknown": {"type": "boolean", "default": True},
+                "prompt_text": {"type": "string"},
+                "active_files": {"type": "array", "items": {"type": "string"}},
+                "manifest": {},
+                "kind": {"type": "string", "default": "auto"},
                 "omni_home": {"type": "string"},
             },
         },
@@ -1312,6 +1395,168 @@ class OmniHarnessServer:
 
         return {"ok": False, "error": f"Unknown omni_parity_workflow action '{action}'"}
 
+    def _handle_automation_workflow(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import automation, guard
+
+        action = str(args.get("action", "acp_discover")).strip().lower()
+        merged = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        for k, v in args.items():
+            if k not in ("action", "params") and k not in merged:
+                merged[k] = v
+
+        omni_home = merged.get("omni_home") or self.engine.omni_home
+
+        try:
+            if action == "stuck_check":
+                return automation.detect_stuck_loop(
+                    merged.get("events") or [],
+                    thresholds=merged.get("thresholds"),
+                )
+
+            if action == "condense":
+                return automation.condense_event_view(
+                    merged.get("events") or [],
+                    keep_last=int(merged.get("keep_last", 8)),
+                    deduplicate_observations=bool(merged.get("deduplicate_observations", True)),
+                )
+
+            if action == "automation_create":
+                return automation.automation_create(
+                    str(merged.get("name") or ""),
+                    str(merged.get("trigger_type") or "manual"),
+                    merged.get("schedule_or_filter", ""),
+                    str(merged.get("prompt_template") or merged.get("prompt") or ""),
+                    enabled=bool(merged.get("enabled", True)),
+                    tags=merged.get("tags"),
+                    omni_home=omni_home,
+                )
+
+            if action == "automation_list":
+                return automation.automation_list(
+                    enabled_only=bool(merged.get("enabled_only", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "automation_trigger":
+                aid = str(merged.get("automation_id") or "").strip()
+                if not aid:
+                    return {"ok": False, "error": "automation_id is required for action='automation_trigger'"}
+                return automation.automation_trigger(
+                    aid,
+                    event_payload=merged.get("event_payload"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "run_phase":
+                rid = str(merged.get("run_id") or "").strip()
+                if not rid:
+                    return {"ok": False, "error": "run_id is required for action='run_phase'"}
+                return automation.run_report_phase(
+                    rid,
+                    str(merged.get("phase_message") if "phase_message" in merged else merged.get("message", "")),
+                    omni_home=omni_home,
+                )
+
+            if action == "run_finish":
+                rid = str(merged.get("run_id") or "").strip()
+                if not rid:
+                    return {"ok": False, "error": "run_id is required for action='run_finish'"}
+                return automation.run_finish(
+                    rid,
+                    str(merged.get("status") or "COMPLETED"),
+                    summary=str(merged.get("summary") or ""),
+                    critic_result=merged.get("critic_result"),
+                    omni_home=omni_home,
+                )
+
+            if action == "run_list":
+                return automation.run_list(
+                    automation_id=merged.get("automation_id"),
+                    limit=int(merged.get("limit", 20)),
+                    omni_home=omni_home,
+                )
+
+            if action == "kv_get":
+                return automation.kv_get(
+                    str(merged.get("automation_id") or ""),
+                    str(merged.get("key") or ""),
+                    omni_home=omni_home,
+                )
+
+            if action == "kv_set":
+                return automation.kv_set(
+                    str(merged.get("automation_id") or ""),
+                    str(merged.get("key") or ""),
+                    merged.get("value"),
+                    ttl_seconds=merged.get("ttl_seconds"),
+                    omni_home=omni_home,
+                )
+
+            if action == "kv_list":
+                return automation.kv_list(
+                    str(merged.get("automation_id") or ""),
+                    prefix=str(merged.get("prefix") or ""),
+                    omni_home=omni_home,
+                )
+
+            if action == "kv_increment":
+                raw_delta = merged.get("delta", 1)
+                delta = int(raw_delta) if isinstance(raw_delta, int) or (isinstance(raw_delta, float) and raw_delta.is_integer()) else float(raw_delta)
+                return automation.kv_increment(
+                    str(merged.get("automation_id") or ""),
+                    str(merged.get("key") or ""),
+                    delta=delta,
+                    omni_home=omni_home,
+                )
+
+            if action == "critic_eval":
+                return automation.evaluate_critic(
+                    diff_text=str(merged.get("diff_text") or ""),
+                    tests_passed=bool(merged.get("tests_passed", True)),
+                    syntax_errors=int(merged.get("syntax_errors", 0)),
+                    secret_hits=int(merged.get("secret_hits", 0)),
+                    max_iterations=int(merged.get("max_iterations", 3)),
+                    iteration=int(merged.get("iteration", 1)),
+                    success_threshold=float(merged.get("success_threshold", 0.7)),
+                )
+
+            if action == "acp_discover":
+                return automation.discover_acp_agents()
+
+            if action == "risk_analyze":
+                return guard.analyze_command_risk(
+                    str(merged.get("command") or ""),
+                    policy=str(merged.get("policy") or "confirm_risky"),
+                    threshold=str(merged.get("threshold") or "HIGH"),
+                    confirm_unknown=bool(merged.get("confirm_unknown", True)),
+                )
+
+            if action == "match_skills":
+                from .starter_skills import match_skill_triggers
+
+                prompt_txt = str(
+                    merged.get("prompt_text")
+                    if "prompt_text" in merged
+                    else (merged.get("prompt") or merged.get("query") or "")
+                )
+                return match_skill_triggers(
+                    prompt_txt,
+                    active_files=merged.get("active_files", merged.get("files")),
+                    limit=int(merged.get("limit", 5)),
+                )
+
+            if action == "validate_extension":
+                return automation.validate_extension_manifest(
+                    merged.get("manifest"),
+                    kind=str(merged.get("kind") or "auto"),
+                )
+
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": f"Unknown omni_automation_workflow action '{action}'"}
+
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
 
@@ -1499,6 +1744,9 @@ class OmniHarnessServer:
         # --- v1.6.0 Clean-Room Cross-Harness Parity Core (Tool 30) ---
         if name == "omni_parity_workflow":
             return self._handle_parity_workflow(args)
+        # --- v1.7.0 Automation, Resilience & Protocol Core (Tool 31) ---
+        if name == "omni_automation_workflow":
+            return self._handle_automation_workflow(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 

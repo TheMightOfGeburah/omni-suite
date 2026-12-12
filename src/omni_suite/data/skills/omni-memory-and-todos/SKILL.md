@@ -1,6 +1,7 @@
 ---
 name: omni-memory-and-todos
 description: Persist verified architecture facts, session notes, and structured task lists across agent restarts using Omni Harness memory and TODO tools.
+category: core
 license: MIT
 ---
 

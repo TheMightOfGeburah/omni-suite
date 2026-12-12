@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import importlib
+import importlib.util
 import json
 import platform
 import shutil
@@ -35,11 +37,22 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-run",
     "omni-tokens",
     "omni-harness",
+    "omni-senses",
+    "omni-commander",
+    "omni-bridge",
     "omni-collab",
     "omni-skills",
     "omni-guard",
     "omni-catalog",
     "omni-gui",
+)
+
+OPTIONAL_EXTRA_SPECS: Tuple[Tuple[str, str], ...] = (
+    ("PySide6", "PySide6"),
+    ("Pillow", "PIL"),
+    ("psutil", "psutil"),
+    ("numpy", "numpy"),
+    ("playwright", "playwright"),
 )
 
 
@@ -92,6 +105,27 @@ def _count_catalog_entries() -> int:
     return 0
 
 
+def _count_module_tools(module_name: str, fallback: int = 0) -> int:
+    try:
+        mod = importlib.import_module(f".{module_name}", package=__package__)
+        defs = getattr(mod, "TOOL_DEFINITIONS", None)
+        if isinstance(defs, (list, tuple, dict)):
+            return len(defs)
+    except Exception:
+        return fallback
+    return fallback
+
+
+def _detect_optional_extras() -> Dict[str, bool]:
+    extras: Dict[str, bool] = {}
+    for display_name, import_name in OPTIONAL_EXTRA_SPECS:
+        try:
+            extras[display_name] = importlib.util.find_spec(import_name) is not None
+        except Exception:
+            extras[display_name] = False
+    return extras
+
+
 def _build_providers_summary() -> Dict[str, Any]:
     """Return strictly boolean/count provider readiness summary (never raw secrets)."""
     prov = list_providers()
@@ -137,6 +171,19 @@ def run_doctor(
     starter_skills_count = _count_starter_skills()
     guard_rules_count = _count_guard_rules()
     catalog_entries_count = _count_catalog_entries()
+    harness_tools_count = _count_module_tools("mcp_server")
+    senses_tools_count = _count_module_tools("senses_mcp")
+    commander_tools_count = _count_module_tools("commander")
+    bridge_tools_count = _count_module_tools("peer_bridge")
+    gateway_tools_count = 5
+    total_native_mcp_tools = (
+        harness_tools_count
+        + senses_tools_count
+        + commander_tools_count
+        + bridge_tools_count
+        + gateway_tools_count
+    )
+    optional_extras = _detect_optional_extras()
     providers_summary = _build_providers_summary()
 
     mcp_probe: Optional[Dict[str, Any]] = None
@@ -208,6 +255,13 @@ def run_doctor(
         "starter_skills_count": starter_skills_count,
         "guard_rules_count": guard_rules_count,
         "catalog_entries_count": catalog_entries_count,
+        "harness_tools_count": harness_tools_count,
+        "senses_tools_count": senses_tools_count,
+        "commander_tools_count": commander_tools_count,
+        "bridge_tools_count": bridge_tools_count,
+        "gateway_tools_count": gateway_tools_count,
+        "total_native_mcp_tools": total_native_mcp_tools,
+        "optional_extras": optional_extras,
         "providers_summary": providers_summary,
         "recommendations": tips,
     }
@@ -275,6 +329,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"Providers: {ps['configured_count']}/{ps['total_providers']} configured "
             f"(active={ps['active_provider']})"
         )
+        print(
+            f"Native MCP Tools: {report['total_native_mcp_tools']} total "
+            f"(gateway={report['gateway_tools_count']}, harness={report['harness_tools_count']}, "
+            f"commander={report['commander_tools_count']}, senses={report['senses_tools_count']}, "
+            f"bridge={report['bridge_tools_count']})"
+        )
+        extras_avail = [k for k, v in report["optional_extras"].items() if v]
+        print(f"Optional extras installed: {', '.join(extras_avail) or 'none (pure stdlib mode)'}")
         print("Tips:")
         for tip in report["recommendations"]:
             print(f"  - {tip}")

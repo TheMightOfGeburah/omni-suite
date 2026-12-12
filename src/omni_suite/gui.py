@@ -8,6 +8,8 @@ without PySide6 prints installation guidance and exits with code 1.
 from __future__ import annotations
 
 import argparse
+import importlib
+import inspect
 import json
 import os
 import sys
@@ -22,7 +24,9 @@ TAB_TITLES = (
     "1. MCP Profiles & Gateway",
     "2. BM25 Tool Finder & Live Prober",
     "3. Token Telemetry & Compressor",
-    "4. Providers, Skills, Catalog & Guard",
+    "4. Providers, Keys & Peer Bridge",
+    "5. Computer Use, LCU & Senses",
+    "6. Skills (30), Catalog & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -40,7 +44,7 @@ QTabWidget::pane {
 QTabBar::tab {
     background-color: #161f2c;
     color: #9fb0c3;
-    padding: 8px 14px;
+    padding: 8px 12px;
     margin-right: 3px;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
@@ -113,19 +117,69 @@ QLabel#HeaderSub {
 }
 """
 
+SAMPLE_DOM_HTML = (
+    "<html><head><title>Omni Demo</title><script>console.log('noise')</script></head>"
+    "<body><main><h1>Control Panel</h1>"
+    "<a href='https://example.com'>Docs</a>"
+    "<button id='run-btn'>Run Check</button>"
+    "<input name='query' placeholder='Search tools' />"
+    "</main></body></html>"
+)
 
-def _safe_list_starter_skills() -> List[Dict[str, Any]]:
+
+# ---------------------------------------------------------------------------
+# Safe lazy helpers (never fail hard when sibling modules or optional deps
+# are absent; never echo raw secrets).
+# ---------------------------------------------------------------------------
+
+def _safe_count_module_tools(module_name: str, fallback: int = 0) -> int:
+    try:
+        mod = importlib.import_module(f".{module_name}", package=__package__)
+        defs = getattr(mod, "TOOL_DEFINITIONS", None)
+        if isinstance(defs, (list, tuple, dict)):
+            return len(defs)
+    except Exception:
+        return fallback
+    return fallback
+
+
+def _safe_list_starter_skills(
+    query: str = "",
+    category: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     try:
         from . import starter_skills
 
-        data = starter_skills.list_starter_skills()
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict)]
-        if isinstance(data, dict) and isinstance(data.get("skills"), list):
-            return [x for x in data["skills"] if isinstance(x, dict)]
+        cat_norm = (category or "").strip().lower()
+        if cat_norm == "all":
+            cat_norm = ""
+
+        if query.strip():
+            data = starter_skills.search_starter_skills(query.strip(), limit=50)
+            items = data.get("skills", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        else:
+            fn = starter_skills.list_starter_skills
+            sig = inspect.signature(fn)
+            if cat_norm and "category" in sig.parameters:
+                data = fn(category=cat_norm)
+            else:
+                data = fn()
+            if isinstance(data, list):
+                items = data
+            elif isinstance(data, dict) and isinstance(data.get("skills"), list):
+                items = data["skills"]
+            else:
+                items = []
+
+        cleaned = [x for x in items if isinstance(x, dict)]
+        if cat_norm:
+            # Filter if category field is present on items
+            with_cat = [x for x in cleaned if str(x.get("category", "")).strip().lower() == cat_norm]
+            if with_cat or any("category" in x for x in cleaned):
+                return with_cat
+        return cleaned
     except Exception:
         return []
-    return []
 
 
 def _safe_verify_starter_skills() -> Dict[str, Any]:
@@ -133,6 +187,23 @@ def _safe_verify_starter_skills() -> Dict[str, Any]:
         from . import starter_skills
 
         res = starter_skills.verify_skills_dir()
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": False, "error": "starter_skills unavailable"}
+
+
+def _safe_install_starter_skills(*, pack: str = "full", dry_run: bool = True) -> Dict[str, Any]:
+    try:
+        from . import starter_skills
+
+        fn = starter_skills.install_starter_skills
+        sig = inspect.signature(fn)
+        kwargs: Dict[str, Any] = {"dry_run": dry_run}
+        if "pack" in sig.parameters:
+            kwargs["pack"] = pack
+        res = fn(**kwargs)
         if isinstance(res, dict):
             return res
     except Exception as exc:
@@ -166,14 +237,27 @@ def _safe_eval_guard_command(command: str) -> Dict[str, Any]:
     return {"allowed": True, "action": "unavailable", "matches": []}
 
 
-def _safe_list_catalog(query: str = "") -> List[Dict[str, Any]]:
+def _safe_install_guard_hooks(*, dry_run: bool = True) -> Dict[str, Any]:
+    try:
+        from . import guard
+
+        res = guard.install_guard_hooks(clients=("auto",), dry_run=dry_run)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": False, "error": "guard unavailable"}
+
+
+def _safe_list_catalog(query: str = "", category: Optional[str] = None) -> List[Dict[str, Any]]:
     try:
         from . import catalog
 
+        cat_arg = None if not category or category.strip().lower() == "all" else category.strip().lower()
         if query.strip():
-            data = catalog.search_catalog(query.strip(), limit=30)
+            data = catalog.search_catalog(query.strip(), limit=50, category=cat_arg)
         else:
-            data = catalog.list_catalog()
+            data = catalog.list_catalog(category=cat_arg)
         if isinstance(data, list):
             return [e for e in data if isinstance(e, dict)]
         if isinstance(data, dict):
@@ -183,6 +267,156 @@ def _safe_list_catalog(query: str = "") -> List[Dict[str, Any]]:
     except Exception:
         return []
     return []
+
+
+def _safe_wire_catalog_entry(entry_id: str, *, target: str = "registry", dry_run: bool = True) -> Dict[str, Any]:
+    try:
+        from . import catalog
+
+        res = catalog.wire_catalog_entry(entry_id, target=target, dry_run=dry_run)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": False, "error": "catalog unavailable"}
+
+
+def _safe_detect_peer_agents(env_path: Optional[str] = None) -> Dict[str, Any]:
+    try:
+        from . import peer_bridge
+
+        fn = getattr(peer_bridge, "detect_peer_agents", None)
+        if fn is None:
+            return {"ok": False, "available": False, "error": "peer_bridge.detect_peer_agents unavailable"}
+        sig = inspect.signature(fn)
+        kwargs: Dict[str, Any] = {}
+        if "env_path" in sig.parameters:
+            kwargs["env_path"] = env_path
+        res = fn(**kwargs)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"peer_bridge unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "peer_bridge unavailable"}
+
+
+def _safe_consult_peer(
+    peer: str,
+    prompt: str,
+    *,
+    mode: str = "review",
+    env_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    try:
+        from . import peer_bridge
+
+        fn = getattr(peer_bridge, "consult_peer", None)
+        if fn is None:
+            return {"ok": False, "available": False, "error": "peer_bridge.consult_peer unavailable"}
+        sig = inspect.signature(fn)
+        kwargs: Dict[str, Any] = {"mode": mode, "dry_run": True}
+        if "env_path" in sig.parameters:
+            kwargs["env_path"] = env_path
+        res = fn(peer, prompt, **kwargs)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"peer_bridge unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "peer_bridge unavailable"}
+
+
+def _safe_sync_instructions_preview(workspace_root: Optional[Path] = None) -> Dict[str, Any]:
+    try:
+        from . import peer_bridge
+
+        fn = getattr(peer_bridge, "sync_agent_instructions", None)
+        if fn is None:
+            return {"ok": False, "available": False, "error": "peer_bridge.sync_agent_instructions unavailable"}
+        root = workspace_root if workspace_root is not None else Path.cwd()
+        res = fn(root, dry_run=True)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"peer_bridge unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "peer_bridge unavailable"}
+
+
+def _safe_lcu_doctor() -> Dict[str, Any]:
+    try:
+        from . import decoupled
+
+        res = decoupled.lcu_computer_use("doctor")
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"decoupled.lcu_computer_use unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "decoupled unavailable"}
+
+
+def _safe_proprioception() -> Dict[str, Any]:
+    try:
+        from . import sensory
+
+        engine = sensory.SensoryEngine()
+        res = engine.proprioception_telemetry()
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"sensory.SensoryEngine unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "sensory unavailable"}
+
+
+def _safe_magnetoreception() -> Dict[str, Any]:
+    try:
+        from . import sensory
+
+        engine = sensory.SensoryEngine()
+        res = engine.magnetoreception_network()
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"sensory.SensoryEngine unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "sensory unavailable"}
+
+
+def _safe_browser_status() -> Dict[str, Any]:
+    try:
+        from . import decoupled
+
+        res = decoupled.browser_harness_action("status")
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"decoupled.browser_harness_action unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "decoupled unavailable"}
+
+
+def _safe_distill_dom(html: str) -> Dict[str, Any]:
+    try:
+        from . import decoupled
+
+        res = decoupled.distill_dom_html(html)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"decoupled.distill_dom_html unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "decoupled unavailable"}
+
+
+def _safe_rea_inspect(target_path: str = "", *, action: str = "deconstruct") -> Dict[str, Any]:
+    try:
+        from . import decoupled
+
+        cleaned = target_path.strip()
+        if action == "deconstruct" and cleaned.lower().endswith(".asar"):
+            res = decoupled.inspect_asar(cleaned, list_only=True)
+        else:
+            res = decoupled.rea_deconstruct(target_path=cleaned, action=action)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"decoupled REA inspector unavailable: {exc}"}
+    return {"ok": False, "available": False, "error": "decoupled unavailable"}
 
 
 def _build_control_center_class() -> type:
@@ -207,7 +441,7 @@ def _build_control_center_class() -> type:
     )
 
     class OmniSuiteControlCenter(QMainWindow):
-        """Cross-platform 4-tab PySide6 control center for Omni Suite."""
+        """Cross-platform 6-tab PySide6 control center for Omni Suite."""
 
         def __init__(
             self,
@@ -221,7 +455,7 @@ def _build_control_center_class() -> type:
             self._last_state: Dict[str, Any] = {}
 
             self.setWindowTitle(f"Omni Suite Control Center v{__version__}")
-            self.resize(1120, 760)
+            self.resize(1200, 800)
             self.setStyleSheet(DARK_STYLESHEET)
 
             central = QWidget(self)
@@ -234,7 +468,9 @@ def _build_control_center_class() -> type:
             title_box = QVBoxLayout()
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
-            self.subtitle_lbl = QLabel("Portable MCP Gateway, Token Optimizer, 10-Provider Router & Safety Guard")
+            self.subtitle_lbl = QLabel(
+                "Portable MCP Gateway, Token Optimizer, 10-Provider Bridge, LCU/Senses, 30 Skills & Guard"
+            )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
             title_box.addWidget(self.subtitle_lbl)
@@ -249,7 +485,9 @@ def _build_control_center_class() -> type:
             self.tabs.addTab(self._build_tab_profiles(), TAB_TITLES[0])
             self.tabs.addTab(self._build_tab_finder_prober(), TAB_TITLES[1])
             self.tabs.addTab(self._build_tab_telemetry(), TAB_TITLES[2])
-            self.tabs.addTab(self._build_tab_ecosystem(), TAB_TITLES[3])
+            self.tabs.addTab(self._build_tab_providers_bridge(), TAB_TITLES[3])
+            self.tabs.addTab(self._build_tab_senses(), TAB_TITLES[4])
+            self.tabs.addTab(self._build_tab_skills_catalog_guard(), TAB_TITLES[5])
             root_layout.addWidget(self.tabs, 1)
 
             self.setCentralWidget(central)
@@ -535,9 +773,9 @@ def _build_control_center_class() -> type:
             self.comp_stats_lbl.setText(f"Mode={mode} | Saved ~{saved} tokens ({pct}%)")
 
         # ------------------------------------------------------------------
-        # Tab 4: Providers, Skills, Catalog & Guard
+        # Tab 4: Providers, Keys & Peer Bridge
         # ------------------------------------------------------------------
-        def _build_tab_ecosystem(self) -> QWidget:
+        def _build_tab_providers_bridge(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
 
@@ -579,66 +817,62 @@ def _build_control_center_class() -> type:
             prov_layout.addLayout(key_row)
             layout.addWidget(prov_group, 3)
 
-            # Bottom row: Skills + Catalog + Guard
-            lower = QSplitter(Qt.Orientation.Horizontal)
+            # Peer Bridge section
+            bridge_group = QGroupBox("Cross-Agent Peer Bridge (omni-bridge)")
+            bridge_layout = QVBoxLayout(bridge_group)
+            self.bridge_status_lbl = QLabel("Detecting peer CLIs...")
+            bridge_layout.addWidget(self.bridge_status_lbl)
 
-            # Skills pane
-            skills_group = QGroupBox("Starter Skills (omni-skills)")
-            skills_layout = QVBoxLayout(skills_group)
-            self.skills_lbl = QLabel("Skills: 0")
-            skills_layout.addWidget(self.skills_lbl)
-            self.skills_table = QTableWidget(0, 2)
-            self.skills_table.setHorizontalHeaderLabels(["Skill", "Description"])
-            self.skills_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            self.skills_table.setAlternatingRowColors(True)
-            skills_layout.addWidget(self.skills_table, 1)
-            verify_btn = QPushButton("Verify Bundled Skills")
-            verify_btn.clicked.connect(self._on_verify_skills)
-            skills_layout.addWidget(verify_btn)
-            lower.addWidget(skills_group)
+            consult_row = QHBoxLayout()
+            consult_row.addWidget(QLabel("Peer:"))
+            self.peer_combo = QComboBox()
+            for peer_opt in (
+                "auto",
+                "codex",
+                "claude",
+                "gemini",
+                "agy",
+                "opencode",
+                "hermes",
+                *collaboration.PROVIDER_PRIORITY,
+            ):
+                if self.peer_combo.findText(peer_opt) < 0:
+                    self.peer_combo.addItem(peer_opt)
+            consult_row.addWidget(self.peer_combo)
 
-            # Catalog pane
-            cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
-            cat_layout = QVBoxLayout(cat_group)
-            cat_bar = QHBoxLayout()
-            self.catalog_search_input = QLineEdit()
-            self.catalog_search_input.setPlaceholderText("Filter catalog...")
-            self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
-            cat_bar.addWidget(self.catalog_search_input, 1)
-            cat_btn = QPushButton("Search")
-            cat_btn.clicked.connect(self._refresh_catalog)
-            cat_bar.addWidget(cat_btn)
-            cat_layout.addLayout(cat_bar)
+            consult_row.addWidget(QLabel("Mode:"))
+            self.peer_mode_combo = QComboBox()
+            for m in ("review", "plan", "debug", "verify"):
+                self.peer_mode_combo.addItem(m)
+            consult_row.addWidget(self.peer_mode_combo)
 
-            self.catalog_lbl = QLabel("Entries: 0")
-            cat_layout.addWidget(self.catalog_lbl)
-            self.catalog_table = QTableWidget(0, 3)
-            self.catalog_table.setHorizontalHeaderLabels(["ID", "Category", "Name"])
-            self.catalog_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            self.catalog_table.setAlternatingRowColors(True)
-            cat_layout.addWidget(self.catalog_table, 1)
-            lower.addWidget(cat_group)
+            self.peer_prompt_input = QLineEdit()
+            self.peer_prompt_input.setPlaceholderText("Enter review or consultation prompt for dry-run preview...")
+            self.peer_prompt_input.returnPressed.connect(self._on_consult_peer_dry_run)
+            consult_row.addWidget(self.peer_prompt_input, 1)
 
-            # Guard pane
-            guard_group = QGroupBox("Safety Guard (omni-guard)")
-            guard_layout = QVBoxLayout(guard_group)
-            self.guard_lbl = QLabel("Rules: 0")
-            guard_layout.addWidget(self.guard_lbl)
-            guard_bar = QHBoxLayout()
-            self.guard_cmd_input = QLineEdit()
-            self.guard_cmd_input.setPlaceholderText("Test shell command (e.g. git status)")
-            self.guard_cmd_input.returnPressed.connect(self._on_test_guard)
-            guard_bar.addWidget(self.guard_cmd_input, 1)
-            guard_btn = QPushButton("Test")
-            guard_btn.clicked.connect(self._on_test_guard)
-            guard_bar.addWidget(guard_btn)
-            guard_layout.addLayout(guard_bar)
-            self.guard_result_box = QPlainTextEdit()
-            self.guard_result_box.setReadOnly(True)
-            guard_layout.addWidget(self.guard_result_box, 1)
-            lower.addWidget(guard_group)
+            consult_btn = QPushButton("Consult Peer (Dry-Run)")
+            consult_btn.clicked.connect(self._on_consult_peer_dry_run)
+            consult_row.addWidget(consult_btn)
 
-            layout.addWidget(lower, 3)
+            sync_btn = QPushButton("Preview Sync Instructions")
+            sync_btn.clicked.connect(self._on_sync_instructions_preview)
+            consult_row.addWidget(sync_btn)
+            bridge_layout.addLayout(consult_row)
+
+            bridge_split = QSplitter(Qt.Orientation.Horizontal)
+            self.peers_table = QTableWidget(0, 3)
+            self.peers_table.setHorizontalHeaderLabels(["Peer CLI", "Available", "Path"])
+            self.peers_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            self.peers_table.setAlternatingRowColors(True)
+            bridge_split.addWidget(self.peers_table)
+
+            self.bridge_output = QPlainTextEdit()
+            self.bridge_output.setReadOnly(True)
+            self.bridge_output.setPlaceholderText("Redacted peer consultation or instruction sync preview...")
+            bridge_split.addWidget(self.bridge_output)
+            bridge_layout.addWidget(bridge_split, 1)
+            layout.addWidget(bridge_group, 2)
             return widget
 
         def _on_save_key(self) -> None:
@@ -648,38 +882,26 @@ def _build_control_center_class() -> type:
             if not val:
                 return
             collaboration.set_local_key(name, val, env_path=self.env_path)
-            self.refresh_tab_ecosystem()
+            self.refresh_tab_providers_bridge()
 
         def _on_unset_key(self) -> None:
             name = self.key_name_combo.currentText().strip()
             self.key_value_input.clear()
             collaboration.unset_local_key(name, env_path=self.env_path)
-            self.refresh_tab_ecosystem()
+            self.refresh_tab_providers_bridge()
 
-        def _on_verify_skills(self) -> None:
-            res = _safe_verify_starter_skills()
-            self.skills_lbl.setText(
-                f"Verify: ok={res.get('ok', False)} | checked={res.get('checked', 0)}"
-            )
+        def _on_consult_peer_dry_run(self) -> None:
+            peer = self.peer_combo.currentText().strip() or "auto"
+            mode = self.peer_mode_combo.currentText().strip() or "review"
+            prompt = self.peer_prompt_input.text().strip() or "Review current patch for regressions."
+            res = _safe_consult_peer(peer, prompt, mode=mode, env_path=self.env_path)
+            self.bridge_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
-        def _on_test_guard(self) -> None:
-            cmd = self.guard_cmd_input.text().strip()
-            if not cmd:
-                return
-            res = _safe_eval_guard_command(cmd)
-            self.guard_result_box.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+        def _on_sync_instructions_preview(self) -> None:
+            res = _safe_sync_instructions_preview()
+            self.bridge_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
-        def _refresh_catalog(self) -> None:
-            entries = _safe_list_catalog(self.catalog_search_input.text())
-            self._last_state["catalog_entries_count"] = len(entries)
-            self.catalog_lbl.setText(f"Catalog entries: {len(entries)}")
-            self.catalog_table.setRowCount(len(entries))
-            for row, item in enumerate(entries):
-                self.catalog_table.setItem(row, 0, QTableWidgetItem(str(item.get("id", item.get("name", "")))))
-                self.catalog_table.setItem(row, 1, QTableWidgetItem(str(item.get("category", ""))))
-                self.catalog_table.setItem(row, 2, QTableWidgetItem(str(item.get("name", item.get("title", "")))))
-
-        def refresh_tab_ecosystem(self) -> None:
+        def refresh_tab_providers_bridge(self) -> None:
             # 1) Providers (masked ONLY)
             prov = collaboration.list_providers(env_path=self.env_path)
             providers_map = prov.get("providers", {})
@@ -702,22 +924,388 @@ def _build_control_center_class() -> type:
                 self.providers_table.setItem(row, 4, QTableWidgetItem(str(info.get("key_source", "unset"))))
                 self.providers_table.setItem(row, 5, QTableWidgetItem(str(info.get("default_model", ""))))
 
-            # 2) Starter Skills (lazy)
-            skills = _safe_list_starter_skills()
-            self._last_state["starter_skills_count"] = len(skills)
-            self.skills_lbl.setText(f"Bundled starter skills: {len(skills)}")
+            # 2) Peer Bridge detection (lazy)
+            detected = _safe_detect_peer_agents(env_path=self.env_path)
+            cli_peers = detected.get("cli_peers") or detected.get("peers") or {}
+            if isinstance(cli_peers, dict):
+                avail = [k for k, v in cli_peers.items() if isinstance(v, dict) and v.get("available")]
+                self.bridge_status_lbl.setText(
+                    f"Peer Bridge: ok={detected.get('ok', False)} | "
+                    f"Detected CLI peers ({len(avail)}/{len(cli_peers)}): {', '.join(sorted(avail)) or 'none'}"
+                )
+                self.peers_table.setRowCount(len(cli_peers))
+                for row, (cname, cinfo) in enumerate(sorted(cli_peers.items())):
+                    is_avail = bool(cinfo.get("available")) if isinstance(cinfo, dict) else False
+                    cpath = str(cinfo.get("path", "")) if isinstance(cinfo, dict) else ""
+                    self.peers_table.setItem(row, 0, QTableWidgetItem(cname))
+                    self.peers_table.setItem(row, 1, QTableWidgetItem("Yes" if is_avail else "No"))
+                    self.peers_table.setItem(row, 2, QTableWidgetItem(cpath))
+            else:
+                self.bridge_status_lbl.setText(f"Peer Bridge status: {detected.get('error', 'unavailable')}")
+                self.peers_table.setRowCount(0)
+
+        # ------------------------------------------------------------------
+        # Tab 5: Computer Use, LCU & Senses
+        # ------------------------------------------------------------------
+        def _build_tab_senses(self) -> QWidget:
+            widget = QWidget()
+            layout = QVBoxLayout(widget)
+
+            top_group = QGroupBox("Computer Use (LCU), Sensory Telemetry & Browser Harness")
+            top_layout = QVBoxLayout(top_group)
+            self.senses_banner_lbl = QLabel("Loading LCU & Senses status...")
+            self.senses_banner_lbl.setWordWrap(True)
+            top_layout.addWidget(self.senses_banner_lbl)
+
+            btn_row = QHBoxLayout()
+            lcu_btn = QPushButton("LCU Doctor")
+            lcu_btn.clicked.connect(self._on_run_lcu_doctor)
+            btn_row.addWidget(lcu_btn)
+
+            prop_btn = QPushButton("Proprioception Telemetry")
+            prop_btn.clicked.connect(self._on_run_proprioception)
+            btn_row.addWidget(prop_btn)
+
+            net_btn = QPushButton("Magnetoreception Network")
+            net_btn.clicked.connect(self._on_run_magnetoreception)
+            btn_row.addWidget(net_btn)
+
+            browser_btn = QPushButton("Browser Harness Status")
+            browser_btn.clicked.connect(self._on_run_browser_status)
+            btn_row.addWidget(browser_btn)
+            btn_row.addStretch(1)
+            top_layout.addLayout(btn_row)
+
+            self.senses_output = QPlainTextEdit()
+            self.senses_output.setReadOnly(True)
+            self.senses_output.setMaximumHeight(200)
+            top_layout.addWidget(self.senses_output, 1)
+            layout.addWidget(top_group, 2)
+
+            # Bottom splitter: DOM Distiller + REA .asar / Static Inspector
+            lower = QSplitter(Qt.Orientation.Horizontal)
+
+            dom_group = QGroupBox("DOM Distiller Test Box")
+            dom_layout = QVBoxLayout(dom_group)
+            dom_bar = QHBoxLayout()
+            dom_btn = QPushButton("Distill DOM HTML")
+            dom_btn.clicked.connect(self._on_distill_dom)
+            dom_bar.addWidget(dom_btn)
+            self.dom_stats_lbl = QLabel("Pure-stdlib HTML -> interactive elements & compact text")
+            dom_bar.addWidget(self.dom_stats_lbl, 1)
+            dom_layout.addLayout(dom_bar)
+
+            self.dom_input = QPlainTextEdit()
+            self.dom_input.setPlainText(SAMPLE_DOM_HTML)
+            self.dom_input.setMaximumHeight(110)
+            dom_layout.addWidget(self.dom_input)
+
+            self.dom_output = QPlainTextEdit()
+            self.dom_output.setReadOnly(True)
+            dom_layout.addWidget(self.dom_output, 1)
+            lower.addWidget(dom_group)
+
+            rea_group = QGroupBox("REA .asar & Static Binary Inspector")
+            rea_layout = QVBoxLayout(rea_group)
+            rea_bar = QHBoxLayout()
+            self.rea_path_input = QLineEdit()
+            self.rea_path_input.setPlaceholderText("Path to .asar archive, binary, or directory...")
+            self.rea_path_input.returnPressed.connect(self._on_rea_inspect)
+            rea_bar.addWidget(self.rea_path_input, 1)
+
+            rea_inspect_btn = QPushButton("Inspect Target / .asar")
+            rea_inspect_btn.clicked.connect(self._on_rea_inspect)
+            rea_bar.addWidget(rea_inspect_btn)
+
+            rea_playbooks_btn = QPushButton("Playbooks")
+            rea_playbooks_btn.clicked.connect(self._on_rea_playbooks)
+            rea_bar.addWidget(rea_playbooks_btn)
+            rea_layout.addLayout(rea_bar)
+
+            self.rea_output = QPlainTextEdit()
+            self.rea_output.setReadOnly(True)
+            self.rea_output.setPlaceholderText("REA static deconstruction, .asar index, or methodology playbooks...")
+            rea_layout.addWidget(self.rea_output, 1)
+            lower.addWidget(rea_group)
+
+            layout.addWidget(lower, 3)
+            return widget
+
+        def _on_run_lcu_doctor(self) -> None:
+            res = _safe_lcu_doctor()
+            self.senses_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_run_proprioception(self) -> None:
+            res = _safe_proprioception()
+            self.senses_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_run_magnetoreception(self) -> None:
+            res = _safe_magnetoreception()
+            self.senses_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_run_browser_status(self) -> None:
+            res = _safe_browser_status()
+            self.senses_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_distill_dom(self) -> None:
+            html = self.dom_input.toPlainText()
+            res = _safe_distill_dom(html)
+            self.dom_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.dom_stats_lbl.setText(
+                    f"Interactive: {res.get('interactive_element_count', 0)} | "
+                    f"Reduction: {res.get('reduction_pct', 0)}%"
+                )
+
+        def _on_rea_inspect(self) -> None:
+            target = self.rea_path_input.text().strip()
+            if not target:
+                self._on_rea_playbooks()
+                return
+            res = _safe_rea_inspect(target, action="deconstruct")
+            self.rea_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_rea_playbooks(self) -> None:
+            res = _safe_rea_inspect("", action="list_playbooks")
+            self.rea_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def refresh_tab_senses(self) -> None:
+            harness_tools = _safe_count_module_tools("mcp_server")
+            senses_tools = _safe_count_module_tools("senses_mcp")
+            commander_tools = _safe_count_module_tools("commander")
+            bridge_tools = _safe_count_module_tools("peer_bridge")
+            self._last_state["harness_tools_count"] = harness_tools
+            self._last_state["senses_tools_count"] = senses_tools
+            self._last_state["commander_tools_count"] = commander_tools
+            self._last_state["bridge_tools_count"] = bridge_tools
+
+            lcu = _safe_lcu_doctor()
+            prop = _safe_proprioception()
+            browser = _safe_browser_status()
+            total_tools = harness_tools + senses_tools + commander_tools + bridge_tools + 5
+
+            self.senses_banner_lbl.setText(
+                f"Native MCP Tools: {total_tools} "
+                f"(gateway=5, harness={harness_tools}, commander={commander_tools}, "
+                f"senses={senses_tools}, bridge={bridge_tools})  |  "
+                f"LCU ok={lcu.get('ok', False)}  |  "
+                f"Telemetry ok={prop.get('ok', False)}  |  "
+                f"Browser ok={browser.get('ok', False)}"
+            )
+            snapshot = {
+                "lcu_doctor": lcu,
+                "proprioception": prop,
+                "browser_status": browser,
+            }
+            self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
+
+        # ------------------------------------------------------------------
+        # Tab 6: Skills (30), Catalog & Guard
+        # ------------------------------------------------------------------
+        def _build_tab_skills_catalog_guard(self) -> QWidget:
+            widget = QWidget()
+            layout = QVBoxLayout(widget)
+            splitter = QSplitter(Qt.Orientation.Horizontal)
+
+            # 1) Bundled Skills pane (30 MIT skills w/ category filter)
+            skills_group = QGroupBox("Bundled Skills (omni-skills)")
+            skills_layout = QVBoxLayout(skills_group)
+            sk_bar = QHBoxLayout()
+            self.skills_search_input = QLineEdit()
+            self.skills_search_input.setPlaceholderText("Search 30 skills...")
+            self.skills_search_input.returnPressed.connect(self._refresh_skills)
+            sk_bar.addWidget(self.skills_search_input, 1)
+
+            self.skills_cat_combo = QComboBox()
+            for cat in ("all", "core", "orchestration", "engineering", "creative", "science"):
+                self.skills_cat_combo.addItem(cat)
+            self.skills_cat_combo.currentTextChanged.connect(lambda _: self._refresh_skills())
+            sk_bar.addWidget(self.skills_cat_combo)
+
+            sk_filter_btn = QPushButton("Search")
+            sk_filter_btn.clicked.connect(self._refresh_skills)
+            sk_bar.addWidget(sk_filter_btn)
+            skills_layout.addLayout(sk_bar)
+
+            self.skills_lbl = QLabel("Bundled starter skills: 0")
+            skills_layout.addWidget(self.skills_lbl)
+
+            self.skills_table = QTableWidget(0, 3)
+            self.skills_table.setHorizontalHeaderLabels(["Skill", "Category", "Description"])
+            self.skills_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            self.skills_table.setAlternatingRowColors(True)
+            skills_layout.addWidget(self.skills_table, 1)
+
+            sk_actions = QHBoxLayout()
+            verify_btn = QPushButton("Verify")
+            verify_btn.clicked.connect(self._on_verify_skills)
+            sk_actions.addWidget(verify_btn)
+
+            sk_dry_btn = QPushButton("Install (Dry-Run)")
+            sk_dry_btn.clicked.connect(lambda: self._on_install_skills(dry_run=True))
+            sk_actions.addWidget(sk_dry_btn)
+
+            sk_install_btn = QPushButton("Install Pack")
+            sk_install_btn.clicked.connect(lambda: self._on_install_skills(dry_run=False))
+            sk_actions.addWidget(sk_install_btn)
+            skills_layout.addLayout(sk_actions)
+            splitter.addWidget(skills_group)
+
+            # 2) Upstream Catalog pane (35 entries)
+            cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
+            cat_layout = QVBoxLayout(cat_group)
+            cat_bar = QHBoxLayout()
+            self.catalog_search_input = QLineEdit()
+            self.catalog_search_input.setPlaceholderText("Filter 35 entries...")
+            self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
+            cat_bar.addWidget(self.catalog_search_input, 1)
+
+            self.catalog_cat_combo = QComboBox()
+            for cat in ("all", "mcp-server", "harness", "gateway", "standard"):
+                self.catalog_cat_combo.addItem(cat)
+            self.catalog_cat_combo.currentTextChanged.connect(lambda _: self._refresh_catalog())
+            cat_bar.addWidget(self.catalog_cat_combo)
+
+            cat_btn = QPushButton("Search")
+            cat_btn.clicked.connect(self._refresh_catalog)
+            cat_bar.addWidget(cat_btn)
+            cat_layout.addLayout(cat_bar)
+
+            self.catalog_lbl = QLabel("Catalog entries: 0")
+            cat_layout.addWidget(self.catalog_lbl)
+
+            self.catalog_table = QTableWidget(0, 3)
+            self.catalog_table.setHorizontalHeaderLabels(["ID", "Category", "Name"])
+            self.catalog_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            self.catalog_table.setAlternatingRowColors(True)
+            cat_layout.addWidget(self.catalog_table, 1)
+
+            cat_actions = QHBoxLayout()
+            wire_dry_btn = QPushButton("Wire Selected (Dry-Run)")
+            wire_dry_btn.clicked.connect(lambda: self._on_wire_catalog(dry_run=True))
+            cat_actions.addWidget(wire_dry_btn)
+
+            wire_btn = QPushButton("Wire to Registry")
+            wire_btn.clicked.connect(lambda: self._on_wire_catalog(dry_run=False))
+            cat_actions.addWidget(wire_btn)
+            cat_layout.addLayout(cat_actions)
+            splitter.addWidget(cat_group)
+
+            # 3) Safety Guard pane
+            guard_group = QGroupBox("Safety Guard & Hooks (omni-guard)")
+            guard_layout = QVBoxLayout(guard_group)
+            self.guard_lbl = QLabel("Active safety guard rules: 0")
+            guard_layout.addWidget(self.guard_lbl)
+
+            guard_bar = QHBoxLayout()
+            self.guard_cmd_input = QLineEdit()
+            self.guard_cmd_input.setPlaceholderText("Test shell command (e.g. git push --force origin main)")
+            self.guard_cmd_input.returnPressed.connect(self._on_test_guard)
+            guard_bar.addWidget(self.guard_cmd_input, 1)
+            guard_btn = QPushButton("Test")
+            guard_btn.clicked.connect(self._on_test_guard)
+            guard_bar.addWidget(guard_btn)
+            guard_layout.addLayout(guard_bar)
+
+            hook_bar = QHBoxLayout()
+            hook_dry_btn = QPushButton("Preview Hooks (Dry-Run)")
+            hook_dry_btn.clicked.connect(lambda: self._on_install_hooks(dry_run=True))
+            hook_bar.addWidget(hook_dry_btn)
+
+            hook_install_btn = QPushButton("Install Hooks")
+            hook_install_btn.clicked.connect(lambda: self._on_install_hooks(dry_run=False))
+            hook_bar.addWidget(hook_install_btn)
+            guard_layout.addLayout(hook_bar)
+
+            self.guard_result_box = QPlainTextEdit()
+            self.guard_result_box.setReadOnly(True)
+            self.guard_result_box.setPlaceholderText("Guard command evaluation or hook install results...")
+            guard_layout.addWidget(self.guard_result_box, 1)
+            splitter.addWidget(guard_group)
+
+            layout.addWidget(splitter, 1)
+            return widget
+
+        def _refresh_skills(self) -> None:
+            query = self.skills_search_input.text().strip()
+            cat = self.skills_cat_combo.currentText().strip()
+            skills = _safe_list_starter_skills(query=query, category=cat)
+            if not query and cat == "all":
+                self._last_state["starter_skills_count"] = len(skills)
+            self.skills_lbl.setText(f"Bundled starter skills shown: {len(skills)} (category={cat})")
             self.skills_table.setRowCount(len(skills))
             for row, sk in enumerate(skills):
                 self.skills_table.setItem(row, 0, QTableWidgetItem(str(sk.get("name", ""))))
-                self.skills_table.setItem(row, 1, QTableWidgetItem(str(sk.get("description", ""))[:120]))
+                self.skills_table.setItem(row, 1, QTableWidgetItem(str(sk.get("category", "core"))))
+                self.skills_table.setItem(row, 2, QTableWidgetItem(str(sk.get("description", ""))[:120]))
 
-            # 3) Catalog (lazy)
+        def _on_verify_skills(self) -> None:
+            res = _safe_verify_starter_skills()
+            self.skills_lbl.setText(
+                f"Verify: ok={res.get('ok', False)} | valid={res.get('valid', 0)}/{res.get('checked', 0)}"
+            )
+
+        def _on_install_skills(self, *, dry_run: bool) -> None:
+            cat = self.skills_cat_combo.currentText().strip()
+            pack = "full" if cat == "all" else cat
+            res = _safe_install_starter_skills(pack=pack, dry_run=dry_run)
+            mode = "DRY-RUN" if dry_run else "INSTALLED"
+            self.skills_lbl.setText(
+                f"[{mode}] pack={pack} ok={res.get('ok', False)} "
+                f"installed={res.get('installed_count', 0)} skipped={res.get('skipped_count', 0)}"
+            )
+
+        def _refresh_catalog(self) -> None:
+            query = self.catalog_search_input.text().strip()
+            cat = self.catalog_cat_combo.currentText().strip()
+            entries = _safe_list_catalog(query=query, category=cat)
+            if not query and cat == "all":
+                self._last_state["catalog_entries_count"] = len(entries)
+            self.catalog_lbl.setText(f"Catalog entries shown: {len(entries)} (category={cat})")
+            self.catalog_table.setRowCount(len(entries))
+            for row, item in enumerate(entries):
+                self.catalog_table.setItem(row, 0, QTableWidgetItem(str(item.get("id", item.get("name", "")))))
+                self.catalog_table.setItem(row, 1, QTableWidgetItem(str(item.get("category", ""))))
+                self.catalog_table.setItem(row, 2, QTableWidgetItem(str(item.get("name", item.get("title", "")))))
+
+        def _on_wire_catalog(self, *, dry_run: bool) -> None:
+            row = self.catalog_table.currentRow()
+            if row < 0:
+                self.catalog_lbl.setText("Select an mcp-server row in the catalog table first.")
+                return
+            id_item = self.catalog_table.item(row, 0)
+            entry_id = id_item.text().strip() if id_item is not None else ""
+            if not entry_id:
+                return
+            res = _safe_wire_catalog_entry(entry_id, target="registry", dry_run=dry_run)
+            if res.get("ok"):
+                mode = "DRY-RUN" if dry_run else "WIRED"
+                self.catalog_lbl.setText(f"[{mode}] {entry_id} -> {res.get('path', '')}")
+            else:
+                self.catalog_lbl.setText(f"Wire error: {res.get('error', 'failed')}")
+
+        def _on_test_guard(self) -> None:
+            cmd = self.guard_cmd_input.text().strip()
+            if not cmd:
+                return
+            res = _safe_eval_guard_command(cmd)
+            self.guard_result_box.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_install_hooks(self, *, dry_run: bool) -> None:
+            res = _safe_install_guard_hooks(dry_run=dry_run)
+            self.guard_result_box.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def refresh_tab_skills_catalog_guard(self) -> None:
+            self._refresh_skills()
             self._refresh_catalog()
-
-            # 4) Guard rules (lazy)
             rules = _safe_load_guard_rules()
             self._last_state["guard_rules_count"] = len(rules)
             self.guard_lbl.setText(f"Active safety guard rules: {len(rules)}")
+
+        def refresh_tab_ecosystem(self) -> None:
+            """Backward-compatible helper refreshing Tabs 4 and 6."""
+            self.refresh_tab_providers_bridge()
+            self.refresh_tab_skills_catalog_guard()
 
         # ------------------------------------------------------------------
         # Unified Refresh & Smoke Summary
@@ -728,7 +1316,9 @@ def _build_control_center_class() -> type:
                 ("tab1_profiles", self.refresh_tab_profiles),
                 ("tab2_finder", self.refresh_tab_finder),
                 ("tab3_telemetry", self.refresh_tab_telemetry),
-                ("tab4_ecosystem", self.refresh_tab_ecosystem),
+                ("tab4_providers_bridge", self.refresh_tab_providers_bridge),
+                ("tab5_senses_lcu", self.refresh_tab_senses),
+                ("tab6_skills_catalog_guard", self.refresh_tab_skills_catalog_guard),
             ):
                 try:
                     fn()
@@ -739,7 +1329,7 @@ def _build_control_center_class() -> type:
         def build_smoke_summary(self, errors: Sequence[str]) -> Dict[str, Any]:
             err_list = list(errors)
             return {
-                "ok": len(err_list) == 0 and self.tabs.count() == 4,
+                "ok": len(err_list) == 0 and self.tabs.count() == 6,
                 "version": __version__,
                 "tabs": self.tabs.count(),
                 "tab_titles": [self.tabs.tabText(i) for i in range(self.tabs.count())],
@@ -750,6 +1340,10 @@ def _build_control_center_class() -> type:
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),
+                "harness_tools_count": self._last_state.get("harness_tools_count", 0),
+                "senses_tools_count": self._last_state.get("senses_tools_count", 0),
+                "commander_tools_count": self._last_state.get("commander_tools_count", 0),
+                "bridge_tools_count": self._last_state.get("bridge_tools_count", 0),
                 "telemetry_events": self._last_state.get("telemetry_events", 0),
                 "errors": err_list,
             }
@@ -786,12 +1380,12 @@ def create_control_center(
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="omni-gui",
-        description="Optional dark-themed PySide6 Control Center for Omni Suite",
+        description="Optional dark-themed 6-tab PySide6 Control Center for Omni Suite",
     )
     parser.add_argument(
         "--smoke-test",
         action="store_true",
-        help="Build and refresh all 4 tabs offscreen, emit compact JSON summary, and exit 0",
+        help="Build and refresh all 6 tabs offscreen, emit compact JSON summary, and exit 0",
     )
     parser.add_argument("--config", default=None, help="Optional explicit MCP JSON config path")
     parser.add_argument("--env-file", default=None, help="Optional explicit .env file path")

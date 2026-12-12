@@ -1,6 +1,7 @@
 ---
 name: omni-mcp-fleet-doctor
 description: Diagnose, audit, and maintain cross-client MCP server fleets, tool schema caches, and runtime prerequisites using omni-doctor and omni-mcp-profile.
+category: core
 license: MIT
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: omni-cua-safety
 description: Apply strict verification, scoping, and rollback safeguards when driving desktop UIs, terminals, or visual computer-use agents (CUA).
+category: core
 license: MIT
 ---
 

@@ -1,6 +1,7 @@
 ---
 name: omni-multi-agent-collab
 description: Coordinate independent peer reviews and cross-provider model routing safely using omni-collab with bounded prompts and strict secret hygiene.
+category: core
 license: MIT
 ---
 

@@ -88,6 +88,48 @@ BASE_PROFILES: Dict[str, Dict[str, Any]] = {
         "all_servers": False,
         "default_compact_gateway": True,
     },
+    "desktop-cua": {
+        "label": "Desktop CUA & Senses",
+        "description": (
+            "Computer-Use Agent profile enabling omni-senses, omni-commander, "
+            "omni-harness, and omni-gateway alongside desktop and browser automation servers."
+        ),
+        "servers": META_GATEWAY_SERVERS
+        + (
+            "omni-senses",
+            "omni-commander",
+            "filesystem",
+            "omni-filesystem",
+            "desktop-commander",
+            "playwright",
+            "omni-playwright",
+        ),
+        "all_servers": False,
+        "default_compact_gateway": True,
+    },
+    "full-parity": {
+        "label": "Full Parity (All 5 Omni Native MCPs)",
+        "description": (
+            "Full Omni Suite native parity profile enabling all five built-in MCP servers "
+            "(omni-gateway, omni-harness, omni-commander, omni-senses, omni-bridge) "
+            "plus core coding and browser servers."
+        ),
+        "servers": META_GATEWAY_SERVERS
+        + (
+            "omni-commander",
+            "omni-senses",
+            "omni-bridge",
+            "filesystem",
+            "omni-filesystem",
+            "desktop-commander",
+            "playwright",
+            "omni-playwright",
+            "github",
+            "codex-code-review",
+        ),
+        "all_servers": False,
+        "default_compact_gateway": True,
+    },
     "full-omni": {
         "label": "Full Omni (All Configured)",
         "description": (
@@ -104,7 +146,12 @@ DEFAULT_DOMAIN_PACKS: Dict[str, Dict[str, Any]] = {
     "files-shell": {
         "label": "Files & Shell",
         "description": "Direct filesystem and terminal command servers.",
-        "servers": ["filesystem", "omni-filesystem", "desktop-commander", "shell"],
+        "servers": ["filesystem", "omni-filesystem", "omni-commander", "desktop-commander", "shell"],
+    },
+    "desktop-cua": {
+        "label": "Desktop CUA & Senses",
+        "description": "Desktop vision, OCR, UI Automation, and stateful command servers.",
+        "servers": ["omni-senses", "omni-commander", "desktop-commander"],
     },
     "web-browser": {
         "label": "Web & Browser",

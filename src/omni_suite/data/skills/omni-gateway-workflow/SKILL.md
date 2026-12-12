@@ -1,6 +1,7 @@
 ---
 name: omni-gateway-workflow
 description: Use the 5-tool lazy Omni MCP Gateway to discover, describe, and call downstream MCP servers without bloating the context window.
+category: core
 license: MIT
 ---
 

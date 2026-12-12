@@ -1,6 +1,7 @@
 ---
 name: omni-web-extraction-tiers
 description: Select the lightest reliable web extraction tier—from direct HTTP fetch to headless Playwright and Chrome DevTools—while respecting security and anti-bot boundaries.
+category: core
 license: MIT
 ---
 

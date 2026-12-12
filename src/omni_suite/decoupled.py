@@ -1,0 +1,1514 @@
+"""Portable Decoupled Agent Harnesses for Omni Suite v1.3.0.
+
+Pure Python >=3.10 standard library core with zero required runtime dependencies:
+1. ``codex_apply_patch``: Full Codex V4A ``*** Begin Patch`` parser with strict
+   workspace containment, context matching, atomic writes, and SHA-256 receipts.
+2. ``scale_coordinates`` & ``lcu_computer_use``: LCU / Set-of-Marks computer-use
+   adapter backed by ``SensoryEngine`` with graceful headless / optional-dep fallbacks.
+3. ``distill_dom_html`` & ``browser_harness_action``: Stdlib HTML DOM distiller,
+   Playwright / CDP port probes, and scheme-validated HTTP/HTTPS fetch distillation.
+4. ``long_horizon_loop``: Persistent Plan -> Act -> Verify -> Compact ledger engine
+   under ``$OMNI_HOME/state/long_horizon/`` integrated with ``token_reducer`` and
+   ``OmniContextGuard``.
+5. ``inspect_asar`` & ``rea_deconstruct``: Pure stdlib Electron ``.asar`` header
+   parser, static binary/file/directory magic-byte inspector, portable validated REA
+   evidence bundle (``schema_version: "1.0"``), and static-analysis / decomp playbooks.
+6. ``pixelworld_peap``: Plan-Execute-Assess-Polish convergence ledger under
+   ``$OMNI_HOME/state/peap/``.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+import uuid
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from . import get_omni_home, token_reducer
+from .context_guard import OmniContextGuard
+from .sensory import SensoryEngine
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$")
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_SKIP_WALK_DIRS = {
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+}
+
+
+def _utc_now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _has_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_text(text: str) -> str:
+    return _sha256_bytes(text.encode("utf-8", errors="replace"))
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _validate_run_id(run_id: str) -> str:
+    cleaned = str(run_id or "").strip()
+    if not cleaned or ".." in cleaned or "/" in cleaned or "\\" in cleaned or not _SAFE_ID_RE.match(cleaned):
+        raise ValueError(f"Invalid run_id {run_id!r}: must match ^[A-Za-z0-9][A-Za-z0-9_.-]{{0,127}}$")
+    return cleaned
+
+
+def _resolve_state_home(omni_home: Optional[Union[str, Path]] = None) -> Path:
+    if omni_home is not None and str(omni_home).strip():
+        return Path(omni_home).expanduser().resolve()
+    return get_omni_home().resolve()
+
+
+# =============================================================================
+# 1. Codex V4A `*** Begin Patch` Parser & Strict Workspace Atomic Applier
+# =============================================================================
+
+
+def _safe_workspace_path(workspace_root: Path, raw_path: str) -> Path:
+    """Resolve ``raw_path`` inside ``workspace_root``; raise ``ValueError`` on escape or absolute path."""
+    cleaned = str(raw_path or "").strip()
+    if not cleaned:
+        raise ValueError("Patch file path cannot be empty")
+    if "\x00" in cleaned:
+        raise ValueError(f"Patch path contains NUL byte: {raw_path!r}")
+    if cleaned.startswith(("/", "\\")) or _WIN_DRIVE_RE.match(cleaned) or Path(cleaned).is_absolute():
+        raise ValueError(f"Absolute path is forbidden in workspace patch: {raw_path!r}")
+
+    norm_parts = cleaned.replace("\\", "/").split("/")
+    if any(part == ".." for part in norm_parts):
+        raise ValueError(f"Path traversal ('..') escapes workspace root: {raw_path!r}")
+
+    root_resolved = workspace_root.resolve()
+    candidate = (root_resolved / Path(*norm_parts)).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Resolved path escapes workspace root: {raw_path!r}") from exc
+    return candidate
+
+
+def _apply_hunks(orig_lines: Sequence[str], hunks: Sequence[Sequence[str]]) -> List[str]:
+    lines = list(orig_lines)
+    search_start = 0
+
+    for hunk in hunks:
+        old_seq: List[str] = []
+        new_seq: List[str] = []
+        for raw in hunk:
+            if raw.startswith(" "):
+                old_seq.append(raw[1:])
+                new_seq.append(raw[1:])
+            elif raw.startswith("-"):
+                old_seq.append(raw[1:])
+            elif raw.startswith("+"):
+                new_seq.append(raw[1:])
+
+        if not old_seq:
+            lines.extend(new_seq)
+            continue
+
+        match_idx: Optional[int] = None
+        max_idx = len(lines) - len(old_seq)
+
+        # 1. Exact match from search_start forward
+        for idx in range(search_start, max_idx + 1):
+            if lines[idx : idx + len(old_seq)] == old_seq:
+                match_idx = idx
+                break
+
+        # 2. Exact match from start of file (handles out-of-order hunks)
+        if match_idx is None and search_start > 0:
+            for idx in range(0, min(search_start, max_idx + 1)):
+                if lines[idx : idx + len(old_seq)] == old_seq:
+                    match_idx = idx
+                    break
+
+        # 3. Trailing-whitespace-tolerant match
+        if match_idx is None:
+            stripped_old = [s.rstrip() for s in old_seq]
+            for idx in range(search_start, max_idx + 1):
+                if [s.rstrip() for s in lines[idx : idx + len(old_seq)]] == stripped_old:
+                    match_idx = idx
+                    break
+            if match_idx is None:
+                for idx in range(0, min(search_start, max_idx + 1)):
+                    if [s.rstrip() for s in lines[idx : idx + len(old_seq)]] == stripped_old:
+                        match_idx = idx
+                        break
+
+        if match_idx is None:
+            preview = old_seq[:3]
+            raise ValueError(f"Patch hunk context not found: {preview}")
+
+        lines = lines[:match_idx] + new_seq + lines[match_idx + len(old_seq) :]
+        search_start = match_idx + len(new_seq)
+
+    return lines
+
+
+def codex_apply_patch(
+    workspace_root: Union[str, Path],
+    patch_text: str,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Parse and atomically apply a Codex V4A ``*** Begin Patch`` envelope inside ``workspace_root``."""
+    root = Path(workspace_root).expanduser().resolve()
+    raw_lines = str(patch_text or "").replace("\r\n", "\n").splitlines()
+    if "*** Begin Patch" not in raw_lines or "*** End Patch" not in raw_lines:
+        raise ValueError("Patch must contain '*** Begin Patch' and '*** End Patch'")
+
+    start = raw_lines.index("*** Begin Patch") + 1
+    try:
+        end = raw_lines.index("*** End Patch", start)
+    except ValueError as exc:
+        raise ValueError("'*** End Patch' must appear after '*** Begin Patch'") from exc
+
+    body = raw_lines[start:end]
+    ops: List[Dict[str, Any]] = []
+    i = 0
+    while i < len(body):
+        ln = body[i]
+        if ln.startswith("*** Add File: "):
+            rel = ln[len("*** Add File: ") :].strip()
+            i += 1
+            added: List[str] = []
+            while i < len(body) and not body[i].startswith("*** "):
+                added.append(body[i][1:] if body[i].startswith("+") else body[i])
+                i += 1
+            ops.append({"op": "add", "path": rel, "content": "\n".join(added) + ("\n" if added else "")})
+        elif ln.startswith("*** Delete File: "):
+            rel = ln[len("*** Delete File: ") :].strip()
+            ops.append({"op": "delete", "path": rel})
+            i += 1
+        elif ln.startswith("*** Update File: "):
+            rel = ln[len("*** Update File: ") :].strip()
+            i += 1
+            move_to: Optional[str] = None
+            if i < len(body) and body[i].startswith("*** Move to: "):
+                move_to = body[i][len("*** Move to: ") :].strip()
+                i += 1
+            hunks: List[List[str]] = []
+            cur_hunk: List[str] = []
+            while i < len(body) and not body[i].startswith("*** "):
+                cur = body[i]
+                if cur.startswith("@@"):
+                    if cur_hunk:
+                        hunks.append(cur_hunk)
+                        cur_hunk = []
+                elif cur.startswith((" ", "+", "-")):
+                    cur_hunk.append(cur)
+                i += 1
+            if i < len(body) and body[i].strip() == "*** End of File":
+                i += 1
+            if cur_hunk:
+                hunks.append(cur_hunk)
+            ops.append({"op": "update", "path": rel, "move_to": move_to, "hunks": hunks})
+        else:
+            i += 1
+
+    # Pre-validate all paths before mutating anything on disk
+    validated_ops: List[Tuple[Dict[str, Any], Path, Optional[Path]]] = []
+    for item in ops:
+        target = _safe_workspace_path(root, item["path"])
+        dest = _safe_workspace_path(root, item["move_to"]) if item.get("move_to") else None
+        validated_ops.append((item, target, dest))
+
+    results: List[Dict[str, Any]] = []
+    for item, target, dest in validated_ops:
+        op = item["op"]
+        if op == "add":
+            content = str(item["content"])
+            new_sha = _sha256_text(content)
+            if not dry_run:
+                _atomic_write_text(target, content)
+            results.append(
+                {
+                    "op": "add",
+                    "path": str(target),
+                    "relative_path": target.relative_to(root).as_posix(),
+                    "sha256": new_sha,
+                    "bytes": len(content.encode("utf-8")),
+                    "dry_run": bool(dry_run),
+                }
+            )
+        elif op == "delete":
+            if not target.is_file():
+                raise FileNotFoundError(f"Cannot delete missing file: {target}")
+            old_sha = _sha256_file(target)
+            if not dry_run:
+                target.unlink()
+            results.append(
+                {
+                    "op": "delete",
+                    "path": str(target),
+                    "relative_path": target.relative_to(root).as_posix(),
+                    "old_sha256": old_sha,
+                    "dry_run": bool(dry_run),
+                }
+            )
+        elif op == "update":
+            if not target.is_file():
+                raise FileNotFoundError(f"Cannot update missing file: {target}")
+            old_text = target.read_text(encoding="utf-8", errors="replace")
+            old_sha = _sha256_text(old_text)
+            trailing_nl = old_text.endswith("\n")
+            new_lines = _apply_hunks(old_text.splitlines(), item["hunks"])
+            new_text = "\n".join(new_lines) + ("\n" if trailing_nl and new_lines else "")
+            new_sha = _sha256_text(new_text)
+            final_dest = dest or target
+            if not dry_run:
+                _atomic_write_text(final_dest, new_text)
+                if final_dest != target and target.exists():
+                    target.unlink()
+            rec: Dict[str, Any] = {
+                "op": "move_update" if dest is not None else "update",
+                "path": str(final_dest),
+                "relative_path": final_dest.relative_to(root).as_posix(),
+                "old_sha256": old_sha,
+                "sha256": new_sha,
+                "hunks": len(item["hunks"]),
+                "dry_run": bool(dry_run),
+            }
+            if dest is not None:
+                rec["moved_from"] = target.relative_to(root).as_posix()
+            results.append(rec)
+
+    return {
+        "ok": True,
+        "applied": not dry_run,
+        "dry_run": bool(dry_run),
+        "workspace_root": str(root),
+        "operation_count": len(results),
+        "operations": results,
+    }
+
+
+# =============================================================================
+# 2. LCU Computer-Use + Coordinate Scaling + Set-of-Marks (SoM) Overlay
+# =============================================================================
+
+
+def _parse_size_pair(size: Union[Sequence[Union[int, float]], Dict[str, Any]]) -> Tuple[float, float]:
+    if isinstance(size, dict):
+        w = float(size.get("width", size.get("w", 1)))
+        h = float(size.get("height", size.get("h", 1)))
+        return max(1.0, w), max(1.0, h)
+    if isinstance(size, (list, tuple)) and len(size) >= 2:
+        return max(1.0, float(size[0])), max(1.0, float(size[1]))
+    raise ValueError(f"Expected 2-element size sequence or {{width, height}} dict, got {size!r}")
+
+
+def scale_coordinates(
+    x: Union[int, float],
+    y: Union[int, float],
+    from_size: Union[Sequence[Union[int, float]], Dict[str, Any]],
+    to_size: Union[Sequence[Union[int, float]], Dict[str, Any]],
+) -> Dict[str, int]:
+    """Scale pixel/normalized coordinates ``(x, y)`` from ``from_size`` to ``to_size``."""
+    sw, sh = _parse_size_pair(from_size)
+    dw, dh = _parse_size_pair(to_size)
+    return {
+        "x": int(round(float(x) * (dw / sw))),
+        "y": int(round(float(y) * (dh / sh))),
+    }
+
+
+def _discover_lcu_runtime() -> Dict[str, Any]:
+    """Discover optional ``lcu`` / ``@oai/sky`` executables via PATH and environment variables ONLY."""
+    lcu_bin = os.environ.get("OMNI_LCU_BIN", "").strip() or shutil.which("lcu") or ""
+    sky_bin = (
+        os.environ.get("OAI_SKY_BIN", "").strip()
+        or shutil.which("oai-sky")
+        or shutil.which("sky")
+        or ""
+    )
+    lcu_root = os.environ.get("OMNI_LCU_ROOT", "").strip()
+    return {
+        "lcu_bin": lcu_bin or None,
+        "lcu_available": bool(lcu_bin),
+        "oai_sky_bin": sky_bin or None,
+        "oai_sky_available": bool(sky_bin),
+        "lcu_root_env_set": bool(lcu_root and Path(lcu_root).expanduser().is_dir()),
+    }
+
+
+def lcu_computer_use(
+    action: str = "doctor",
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    sensory: Optional[SensoryEngine] = None,
+) -> Dict[str, Any]:
+    """Portable LCU / Set-of-Marks computer-use dispatcher backed by ``SensoryEngine``."""
+    p = dict(params or {})
+    act = str(action or "doctor").strip().lower()
+    sens = sensory if sensory is not None else SensoryEngine()
+
+    if act == "doctor":
+        caps = sens.vision_capabilities()
+        discovery = _discover_lcu_runtime()
+        return {
+            "ok": True,
+            "available": True,
+            "engine": "omni_lcu_computer_use",
+            "os": platform.system(),
+            "platform": sys.platform,
+            "vision_capabilities": caps,
+            "optional_deps": {
+                "pillow": _has_module("PIL"),
+                "psutil": _has_module("psutil"),
+                "playwright": _has_module("playwright"),
+                "numpy": _has_module("numpy"),
+            },
+            "lcu_discovery": discovery,
+        }
+
+    if act == "scale_coordinates":
+        src = p.get("from_size") or [1000, 1000]
+        dst = p.get("to_size") or [1920, 1080]
+        scaled = scale_coordinates(float(p.get("x", 0)), float(p.get("y", 0)), src, dst)
+        return {
+            "ok": True,
+            "scaled": scaled,
+            "x": scaled["x"],
+            "y": scaled["y"],
+            "from_size": src,
+            "to_size": dst,
+        }
+
+    if act == "screenshot_som":
+        if not _has_module("PIL"):
+            return {
+                "ok": False,
+                "available": False,
+                "action": "screenshot_som",
+                "hint": "Install Pillow (`pip install pillow`) to capture and draw Set-of-Marks [1]..[N] overlays.",
+            }
+        cap = sens.vision_capture(
+            monitor=int(p.get("monitor", 1)),
+            region=p.get("region"),
+            window_title=p.get("window_title"),
+            return_base64=bool(p.get("return_base64", False)),
+            output_path=p.get("output_path"),
+        )
+        if not cap.get("ok") or not cap.get("captured") or not cap.get("path"):
+            return {
+                "ok": False,
+                "available": False,
+                "action": "screenshot_som",
+                "capture": cap,
+                "hint": cap.get("hint") or "Screen capture unavailable in this environment (headless or missing display).",
+            }
+
+        from PIL import Image, ImageDraw
+
+        img_path = Path(cap["path"])
+        cols = max(1, min(20, int(p.get("cols", 6))))
+        rows = max(1, min(20, int(p.get("rows", 4))))
+        with Image.open(img_path) as im:
+            annotated = im.convert("RGB")
+            draw = ImageDraw.Draw(annotated)
+            w, h = annotated.size
+            cw, ch = max(1, w // cols), max(1, h // rows)
+            cells: List[Dict[str, Any]] = []
+            idx = 1
+            for r in range(rows):
+                for c in range(cols):
+                    x0, y0 = c * cw, r * ch
+                    x1, y1 = min(w - 1, x0 + cw), min(h - 1, y0 + ch)
+                    draw.rectangle([x0, y0, x1, y1], outline=(255, 80, 0), width=1)
+                    draw.text((x0 + 4, y0 + 4), f"[{idx}]", fill=(255, 220, 0))
+                    cells.append(
+                        {
+                            "id": idx,
+                            "center_x": x0 + (x1 - x0) // 2,
+                            "center_y": y0 + (y1 - y0) // 2,
+                            "bbox": [x0, y0, x1, y1],
+                        }
+                    )
+                    idx += 1
+            som_path = img_path.with_name(f"{img_path.stem}_som.png")
+            annotated.save(som_path, format="PNG")
+
+        return {
+            **cap,
+            "ok": True,
+            "available": True,
+            "action": "screenshot_som",
+            "som_annotated_path": str(som_path),
+            "som_grid": {"cols": cols, "rows": rows, "cell_count": len(cells)},
+            "som_grid_cells": cells,
+        }
+
+    dry_run = bool(p.get("dry_run", False))
+
+    if act == "screenshot":
+        return sens.vision_capture(
+            monitor=int(p.get("monitor", 1)),
+            region=p.get("region"),
+            window_title=p.get("window_title"),
+            return_base64=bool(p.get("return_base64", p.get("include_base64", False))),
+            output_path=p.get("output_path", p.get("save_path")),
+        )
+    if act == "ocr":
+        return sens.vision_ocr(
+            image_path=p.get("image_path"),
+            monitor=int(p.get("monitor", 1)),
+            window_title=p.get("window_title"),
+            region=p.get("region"),
+        )
+    if act == "ui_tree":
+        return sens.vision_ui_tree(
+            window_title=p.get("window_title"),
+            max_depth=int(p.get("max_depth", 4)),
+            max_elements=int(p.get("max_elements", p.get("max_nodes", 150))),
+        )
+    if act == "click":
+        return sens.motor_mouse(
+            action="click",
+            x=p.get("x"),
+            y=p.get("y"),
+            button=str(p.get("button", "left")),
+            clicks=int(p.get("clicks", 1)),
+            dry_run=dry_run,
+        )
+    if act == "type":
+        return sens.motor_keyboard(
+            action="type",
+            text=str(p.get("text", "")),
+            dry_run=dry_run,
+        )
+    if act == "hotkey":
+        return sens.motor_keyboard(
+            action="hotkey",
+            keys=p.get("keys") or p.get("text"),
+            dry_run=dry_run,
+        )
+    if act == "window_list":
+        return sens.motor_window(action="list", title=p.get("title", p.get("title_query")))
+    if act == "clipboard":
+        return sens.motor_clipboard(
+            action=str(p.get("clipboard_action", p.get("mode", "read"))),
+            text=p.get("text"),
+            dry_run=dry_run,
+        )
+
+    raise ValueError(f"Unsupported lcu_computer_use action: {action!r}")
+
+
+# =============================================================================
+# 3. Browser Harness (Stdlib DOM Distiller + CDP / Playwright Probe)
+# =============================================================================
+
+
+class _DomDistiller(HTMLParser):
+    _SKIP_TAGS = {"script", "style", "svg", "noscript"}
+    _INTERACTIVE_TAGS = {"a", "button", "input", "select", "textarea"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._cur_tag = ""
+        self._cur_attrs: Dict[str, str] = {}
+        self._cur_text: List[str] = []
+        self.title = ""
+        self.elements: List[Dict[str, Any]] = []
+        self.text_chunks: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+        ad = {k.lower(): (v or "") for k, v in attrs}
+        if t in self._INTERACTIVE_TAGS or t == "title":
+            self._cur_tag = t
+            self._cur_attrs = ad
+            self._cur_text = []
+            if t in ("input", "textarea", "select"):
+                self.elements.append(
+                    {
+                        "idx": len(self.elements),
+                        "tag": t,
+                        "type": ad.get("type", ""),
+                        "name": ad.get("name", "") or ad.get("id", ""),
+                        "id": ad.get("id", ""),
+                        "placeholder": ad.get("placeholder", ""),
+                        "aria_label": ad.get("aria-label", ""),
+                    }
+                )
+
+    def handle_startendtag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in self._SKIP_TAGS or self._skip_depth > 0:
+            return
+        ad = {k.lower(): (v or "") for k, v in attrs}
+        if t in ("input", "textarea", "select"):
+            self.elements.append(
+                {
+                    "idx": len(self.elements),
+                    "tag": t,
+                    "type": ad.get("type", ""),
+                    "name": ad.get("name", "") or ad.get("id", ""),
+                    "id": ad.get("id", ""),
+                    "placeholder": ad.get("placeholder", ""),
+                    "aria_label": ad.get("aria-label", ""),
+                }
+            )
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
+        if self._skip_depth > 0:
+            return
+        txt = " ".join(" ".join(self._cur_text).split())
+        if t == "title" and txt:
+            self.title = txt
+        elif t in ("a", "button") and self._cur_tag == t:
+            self.elements.append(
+                {
+                    "idx": len(self.elements),
+                    "tag": t,
+                    "text": txt[:120],
+                    "href": self._cur_attrs.get("href", "")[:200],
+                    "id": self._cur_attrs.get("id", ""),
+                    "aria_label": self._cur_attrs.get("aria-label", ""),
+                }
+            )
+        if self._cur_tag == t:
+            self._cur_tag = ""
+            self._cur_attrs = {}
+            self._cur_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        cleaned = " ".join(data.split())
+        if not cleaned:
+            return
+        if self._cur_tag:
+            self._cur_text.append(cleaned)
+        if self._cur_tag != "title":
+            self.text_chunks.append(cleaned)
+
+
+def distill_dom_html(
+    html: str,
+    max_elements: int = 80,
+    max_text_chars: int = 4000,
+) -> Dict[str, Any]:
+    """Strip scripts/styles/SVGs/noscript and extract compact interactive DOM + visible text."""
+    raw = str(html or "")
+    parser = _DomDistiller()
+    parser.feed(raw)
+    parser.close()
+
+    cap_el = max(0, int(max_elements))
+    cap_txt = max(0, int(max_text_chars))
+    elements = parser.elements[:cap_el]
+    distilled_text = " ".join(parser.text_chunks)[:cap_txt]
+    original_chars = len(raw)
+    distilled_chars = len(distilled_text) + len(json.dumps(elements, ensure_ascii=False))
+    reduction_pct = (
+        round(max(0.0, (1.0 - (distilled_chars / float(original_chars))) * 100.0), 2)
+        if original_chars > 0
+        else 0.0
+    )
+
+    return {
+        "ok": True,
+        "title": parser.title,
+        "interactive_element_count": len(parser.elements),
+        "interactive_elements": elements,
+        "distilled_text": distilled_text,
+        "original_chars": original_chars,
+        "distilled_chars": distilled_chars,
+        "reduction_pct": reduction_pct,
+    }
+
+
+def browser_harness_action(
+    action: str = "status",
+    params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Decoupled browser harness supporting Playwright/CDP status, DOM distillation, and safe HTTP fetch."""
+    p = dict(params or {})
+    act = str(action or "status").strip().lower()
+
+    if act == "status":
+        cdp_ports: Dict[str, bool] = {}
+        for port in (9222, 9223):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.25)
+                cdp_ports[str(port)] = sock.connect_ex(("127.0.0.1", port)) == 0
+        pw = _has_module("playwright")
+        return {
+            "ok": True,
+            "available": True,
+            "playwright_available": pw,
+            "playwright_installed": pw,
+            "cdp_ports": cdp_ports,
+        }
+
+    if act == "distill_dom":
+        return distill_dom_html(
+            str(p.get("html") or ""),
+            max_elements=int(p.get("max_elements", 80)),
+            max_text_chars=int(p.get("max_text_chars", 4000)),
+        )
+
+    if act == "cdp_targets":
+        port = int(p.get("port", 9222))
+        if not (1 <= port <= 65535):
+            raise ValueError(f"Invalid CDP port: {port}")
+        timeout_s = max(0.2, min(float(p.get("timeout_s", 2.0)), 10.0))
+        url = f"http://127.0.0.1:{port}/json/list"
+        try:
+            with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+                targets = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return {"ok": True, "available": True, "port": port, "target_count": len(targets), "targets": targets}
+        except Exception as exc:
+            return {
+                "ok": False,
+                "available": False,
+                "port": port,
+                "targets": [],
+                "error": str(exc),
+                "hint": f"Start Chrome/Chromium with `--remote-debugging-port={port}` to query local CDP targets.",
+            }
+
+    if act == "fetch_distilled":
+        url = str(p.get("url") or "").strip()
+        if not url:
+            raise ValueError("url is required for fetch_distilled")
+        parsed = urllib.parse.urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError(
+                f"Unsupported URL scheme {parsed.scheme!r} for fetch_distilled; only http:// and https:// are allowed"
+            )
+        timeout_s = max(0.5, min(float(p.get("timeout_s", 10.0)), 30.0))
+        req = urllib.request.Request(url, headers={"User-Agent": "OmniSuite-BrowserHarness/1.3"})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            html = resp.read().decode("utf-8", errors="replace")
+        distilled = distill_dom_html(
+            html,
+            max_elements=int(p.get("max_elements", 80)),
+            max_text_chars=int(p.get("max_text_chars", 4000)),
+        )
+        return {"url": url, **distilled}
+
+    raise ValueError(f"Unsupported browser_harness_action: {action!r}")
+
+
+# =============================================================================
+# 4. LongHorizon Plan -> Act -> Verify -> Compact Ledger Engine
+# =============================================================================
+
+
+def _compact_entries_with_guard(
+    entries: Sequence[Dict[str, Any]],
+    *,
+    role: str,
+    budget: int,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Trim oldest ledger entries to fit ``budget`` tokens via ``OmniContextGuard``."""
+    items = list(entries)
+    if not items:
+        return [], 0
+
+    synth = [
+        {"role": role, "content": json.dumps(entry, ensure_ascii=False), "_orig_idx": idx}
+        for idx, entry in enumerate(items)
+    ]
+    guard = OmniContextGuard(max_tokens=max(256, int(budget)), safety_margin=1.0)
+    if hasattr(guard, "trim_to_cap"):
+        kept_synth, dropped_count = guard.trim_to_cap(synth, context_cap=budget)  # type: ignore[attr-defined]
+    else:
+        kept_synth, stats = guard.trim_messages(synth, max_tokens=budget, keep_recent=1)
+        dropped_count = int(stats.get("dropped_messages", 0))
+
+    if dropped_count <= 0 or not kept_synth:
+        return items, 0
+
+    first_kept = kept_synth[0].get("_orig_idx") if isinstance(kept_synth[0], dict) else None
+    start_idx = int(first_kept) if isinstance(first_kept, int) else max(0, len(items) - len(kept_synth))
+    tail = items[start_idx:] if start_idx < len(items) else items[-1:]
+    archived = max(0, len(items) - len(tail))
+    return tail, archived
+
+
+def long_horizon_loop(
+    workspace_root: Union[str, Path],
+    action: str = "status",
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Persistent Plan -> Act -> Verify -> Compact ledger under ``$OMNI_HOME/state/long_horizon/``."""
+    p = dict(params or {})
+    act = str(action or "status").strip().lower()
+    work_root = Path(workspace_root).expanduser().resolve()
+    state_dir = _resolve_state_home(omni_home) / "state" / "long_horizon"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    raw_run_id = str(p.get("run_id") or "").strip()
+
+    if act == "list":
+        runs = sorted(fp.stem for fp in state_dir.glob("*.json"))
+        return {"ok": True, "state_dir": str(state_dir), "run_count": len(runs), "runs": runs}
+
+    if act == "plan":
+        rid = _validate_run_id(raw_run_id) if raw_run_id else f"lh_{uuid.uuid4().hex[:10]}"
+        steps = [
+            {"id": idx + 1, "description": str(step), "status": "pending"}
+            for idx, step in enumerate(p.get("steps") or [])
+        ]
+        ledger: Dict[str, Any] = {
+            "run_id": rid,
+            "phase": "plan",
+            "workspace_root": str(work_root),
+            "objective": str(p.get("objective") or "Unspecified long-horizon objective"),
+            "steps": steps,
+            "verify_criteria": [str(c) for c in (p.get("verify_criteria") or [])],
+            "trajectory": [],
+            "content_blocks": [],
+            "verifications": [],
+            "created_at": _utc_now_iso(),
+            "updated_at": _utc_now_iso(),
+        }
+        _atomic_write_text(state_dir / f"{rid}.json", json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+        return {
+            "ok": True,
+            **ledger,
+            "estimated_tokens": token_reducer.estimate_tokens(json.dumps(ledger, ensure_ascii=False)),
+        }
+
+    if not raw_run_id:
+        if act == "status":
+            runs = sorted(fp.stem for fp in state_dir.glob("*.json"))
+            return {
+                "ok": True,
+                "status": "READY",
+                "state_dir": str(state_dir),
+                "active_runs": len(runs),
+                "runs": runs[-10:],
+            }
+        raise ValueError("run_id is required for this long_horizon_loop action")
+
+    rid = _validate_run_id(raw_run_id)
+    fpath = state_dir / f"{rid}.json"
+    if not fpath.is_file():
+        raise FileNotFoundError(f"LongHorizon run not found: {rid}")
+    ledger = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
+
+    if act == "status":
+        return {
+            "ok": True,
+            **ledger,
+            "estimated_tokens": token_reducer.estimate_tokens(json.dumps(ledger, ensure_ascii=False)),
+        }
+
+    if act == "act":
+        ledger["phase"] = "act"
+        entry = {
+            "ts": _utc_now_iso(),
+            "step_id": p.get("step_id"),
+            "action": str(p.get("action_summary") or p.get("note") or ""),
+            "result": str(p.get("result") or ""),
+        }
+        ledger.setdefault("trajectory", []).append(entry)
+        ledger.setdefault("content_blocks", []).append({"type": "tool_result", "content": entry["result"][:2000]})
+        if p.get("step_id") is not None:
+            for st in ledger.get("steps", []):
+                if st.get("id") == p.get("step_id"):
+                    st["status"] = str(p.get("step_status") or "completed")
+
+    elif act == "verify":
+        ledger["phase"] = "verify"
+        cmd = p.get("command")
+        passed = bool(p.get("passed", True))
+        exit_code: Optional[int] = None
+        output = str(p.get("evidence") or "")
+        if cmd:
+            timeout_s = max(1, min(int(p.get("timeout", 30)), 300))
+            is_shell = isinstance(cmd, str)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    cwd=str(work_root),
+                    shell=is_shell,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_s,
+                )
+                exit_code = int(proc.returncode)
+                passed = exit_code == 0
+                output = "\n".join(part for part in (proc.stdout.strip(), proc.stderr.strip()) if part)
+            except subprocess.TimeoutExpired as exc:
+                exit_code = 124
+                passed = False
+                output = f"Verification command timed out after {timeout_s}s: {exc}"
+        compressed = token_reducer.compress_cli_output(
+            output,
+            max_lines=int(p.get("max_lines", 40)),
+            record=False,
+            caller="omni_long_horizon_verify",
+        )["compressed"]
+        vrec: Dict[str, Any] = {
+            "ts": _utc_now_iso(),
+            "criterion": str(p.get("criterion") or "default"),
+            "passed": passed,
+            "evidence": compressed,
+        }
+        if exit_code is not None:
+            vrec["exit_code"] = exit_code
+        ledger.setdefault("verifications", []).append(vrec)
+
+    elif act == "compact":
+        cap_param = p.get("context_cap") if p.get("context_cap") is not None else p.get("max_tokens")
+        if cap_param is not None:
+            budget = max(256, int(cap_param))
+            traj = list(ledger.get("trajectory") or [])
+            tail_t, archived_t = _compact_entries_with_guard(traj, role="user", budget=budget)
+            if archived_t > 0:
+                ledger["trajectory"] = [{"compacted_entries": archived_t}] + tail_t
+
+            blocks = list(ledger.get("content_blocks") or [])
+            tail_b, archived_b = _compact_entries_with_guard(blocks, role="assistant", budget=budget)
+            if archived_b > 0:
+                ledger["content_blocks"] = tail_b
+        else:
+            keep_recent = max(1, int(p.get("keep_recent", 12)))
+            traj = list(ledger.get("trajectory") or [])
+            if len(traj) > keep_recent:
+                archived = len(traj) - keep_recent
+                ledger["trajectory"] = [{"compacted_entries": archived}] + traj[-keep_recent:]
+            blocks = list(ledger.get("content_blocks") or [])
+            if len(blocks) > keep_recent:
+                ledger["content_blocks"] = blocks[-keep_recent:]
+    else:
+        raise ValueError(f"Unsupported long_horizon_loop action: {action!r}")
+
+    ledger["updated_at"] = _utc_now_iso()
+    _atomic_write_text(fpath, json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+    return {
+        "ok": True,
+        **ledger,
+        "estimated_tokens": token_reducer.estimate_tokens(json.dumps(ledger, ensure_ascii=False)),
+    }
+
+
+# =============================================================================
+# 5. Pure Stdlib ASAR Parser, Static Binary Inspector & Portable REA Playbooks
+# =============================================================================
+
+_MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024  # 64 MiB safety cap
+
+_REA_PLAYBOOKS: Dict[str, Dict[str, Any]] = {
+    "static-triage": {
+        "id": "static-triage",
+        "title": "Static Binary & Package Triage",
+        "summary": "Safe read-only identification of container format, magic bytes, hashes, and entry inventory before execution.",
+        "steps": [
+            "Record immutable SHA-256 hash and file size before inspecting payloads.",
+            "Classify container magic bytes (PE/MZ, ELF, Mach-O, ZIP/VSIX/JAR, SQLite, ASAR, PNG, PDF).",
+            "Enumerate embedded file trees or section tables without executing untrusted code.",
+            "Emit a structured REA evidence bundle capturing verified static facts and residual unknowns.",
+        ],
+    },
+    "asar-electron-audit": {
+        "id": "asar-electron-audit",
+        "title": "Electron ASAR Archive Static Audit",
+        "summary": "Inspect Chromium pickle header, JSON TOC, unpacked entries, preload scripts, and IPC channels without launching Electron.",
+        "steps": [
+            "Parse the 16-byte little-endian Chromium pickle header and validate payload bounds.",
+            "Inspect the UTF-8 JSON file index for main entrypoints, preload bridges, and native `.node` addons.",
+            "Verify no indexed offset+size escapes the archive length and record unpacked assets separately.",
+            "Audit package.json entrypoints and IPC channel names statically.",
+        ],
+    },
+    "pe-elf-macho-decomp": {
+        "id": "pe-elf-macho-decomp",
+        "title": "Native Binary Decompilation Workflow",
+        "summary": "Systematic triage and structural recovery for PE, ELF, and Mach-O executables.",
+        "steps": [
+            "Identify architecture, ABI, symbol table presence, and entropy to detect packing.",
+            "Map imports, exports, and string cross-references to locate core dispatch routines.",
+            "Reconstruct data structures and calling conventions before translating control flow.",
+            "Cross-check decompiled logic against deterministic static test vectors.",
+        ],
+    },
+    "matching-decomp-wall-breaker": {
+        "id": "matching-decomp-wall-breaker",
+        "title": "Matching Decompilation Wall-Breaker",
+        "summary": "Diagnose and resolve register allocation, stack frame, and compiler-inlining mismatches in byte-matching decompilation.",
+        "steps": [
+            "Isolate the earliest instruction divergence (prologue/stack size vs body regalloc vs epilogue).",
+            "Check variable declaration order, signedness, loop induction form, and short-circuit boolean order.",
+            "Test minimal source permutations (`if/else` vs ternary, temporary variable reuse, inline helpers).",
+            "Lock in compiler flags and verify ABI struct alignment before chasing local scheduling diffs.",
+        ],
+    },
+    "protocol-and-ipc-recovery": {
+        "id": "protocol-and-ipc-recovery",
+        "title": "Protocol, Schema & IPC Surface Recovery",
+        "summary": "Recover message framing, JSON-RPC / protobuf / REST contracts, and schema invariants from static bundles.",
+        "steps": [
+            "Locate message dispatch tables, method string constants, and schema validators.",
+            "Separate transport framing (Content-Length, NDJSON, WebSocket, HTTP) from payload schemas.",
+            "Document every observed request/response field alongside explicit residual unknowns.",
+        ],
+    },
+}
+
+
+def inspect_asar(
+    asar_path: Union[str, Path],
+    list_only: bool = True,
+    *,
+    max_entries: int = 200,
+) -> Dict[str, Any]:
+    """Pure stdlib Electron ``.asar`` header parser reading the uint32 pickle header + UTF-8 JSON index."""
+    path = Path(asar_path).expanduser().resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"ASAR file not found: {asar_path}")
+
+    file_size = path.stat().st_size
+    with path.open("rb") as stream:
+        head = stream.read(16)
+        if len(head) != 16:
+            raise ValueError("Truncated ASAR header (expected at least 16 bytes)")
+        size_pickle, header_size, payload_size, json_size = struct.unpack("<IIII", head)
+        if (
+            size_pickle != 4
+            or header_size < 8
+            or payload_size + 4 != header_size
+            or json_size > payload_size - 4
+            or 8 + header_size > file_size
+        ):
+            raise ValueError("Invalid ASAR pickle header sizes")
+        if json_size > _MAX_ASAR_HEADER_BYTES:
+            raise ValueError("ASAR JSON header exceeds 64 MiB inspection safety limit")
+        raw_toc = stream.read(json_size)
+
+    try:
+        toc = json.loads(raw_toc.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"Invalid ASAR UTF-8 JSON index: {exc}") from exc
+
+    if not isinstance(toc, dict) or not isinstance(toc.get("files"), dict):
+        raise ValueError("ASAR JSON index is missing root 'files' object")
+
+    cap = max(1, int(max_entries))
+    file_count = 0
+    dir_count = 0
+    total_indexed_bytes = 0
+    entries: List[Dict[str, Any]] = []
+    stack: List[Tuple[str, Dict[str, Any]]] = [("", toc["files"])]
+
+    while stack:
+        prefix, mapping = stack.pop()
+        for name in sorted(mapping.keys(), reverse=True):
+            node = mapping[name]
+            if not isinstance(name, str) or not isinstance(node, dict):
+                raise ValueError(f"Malformed ASAR entry at {prefix}{name!r}")
+            rel = f"{prefix}{name}"
+            if "files" in node:
+                if not isinstance(node["files"], dict):
+                    raise ValueError(f"Malformed ASAR directory node: {rel}")
+                dir_count += 1
+                stack.append((f"{rel}/", node["files"]))
+            else:
+                size_val = int(node.get("size", 0))
+                if size_val < 0:
+                    raise ValueError(f"Negative ASAR entry size for {rel}")
+                unpacked = bool(node.get("unpacked", False))
+                offset_val: Optional[int] = None
+                if "offset" in node and not unpacked:
+                    offset_val = int(node["offset"])
+                    if offset_val < 0 or (8 + header_size + offset_val + size_val) > file_size:
+                        raise ValueError(f"ASAR entry escapes archive payload bounds: {rel}")
+                file_count += 1
+                total_indexed_bytes += size_val
+                if len(entries) < cap:
+                    item: Dict[str, Any] = {"path": rel, "size": size_val, "unpacked": unpacked}
+                    if not list_only and offset_val is not None:
+                        item["offset"] = offset_val
+                    entries.append(item)
+
+    return {
+        "ok": True,
+        "kind": "electron_asar",
+        "path": str(path),
+        "size_bytes": file_size,
+        "header_size": int(header_size),
+        "json_size": int(json_size),
+        "file_count": file_count,
+        "directory_count": dir_count,
+        "total_indexed_bytes": total_indexed_bytes,
+        "entries": entries,
+        "entries_omitted": max(0, file_count - len(entries)),
+        "list_only": bool(list_only),
+        "payload_executed": False,
+    }
+
+
+def _detect_magic_format(path: Path, head: bytes, file_size: int) -> str:
+    if len(head) >= 16:
+        size_pickle, header_size, payload_size, json_size = struct.unpack("<IIII", head[:16])
+        if (
+            size_pickle == 4
+            and header_size >= 8
+            and payload_size + 4 == header_size
+            and json_size <= payload_size - 4
+            and 8 + header_size <= file_size
+            and (path.suffix.lower() == ".asar" or head[16:17] == b"{")
+        ):
+            return "ASAR"
+    if head.startswith(b"MZ"):
+        return "PE/MZ"
+    if head.startswith(b"\x7fELF"):
+        return "ELF"
+    if head[:4] in (
+        b"\xfe\xed\xfa\xce",
+        b"\xfe\xed\xfa\xcf",
+        b"\xce\xfa\xed\xfe",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        b"\xbe\xba\xfe\xca",
+    ):
+        return "Mach-O"
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+        return "ZIP/VSIX/JAR"
+    if head.startswith(b"SQLite format 3\x00"):
+        return "SQLite"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "PNG"
+    if head.startswith(b"%PDF-"):
+        return "PDF"
+    if path.suffix.lower() == ".asar":
+        return "ASAR"
+    if b"\x00" not in head[:512]:
+        return "TEXT"
+    return "BINARY"
+
+
+def _classify_decomp_wall(symptom: str) -> Dict[str, Any]:
+    s = str(symptom or "").strip().lower()
+    if any(tok in s for tok in ("reg", "register", "stack", "frame", "spill", "prologue", "epilogue", "sched")):
+        wall = "regalloc_or_stack_frame_mismatch"
+        playbook = "matching-decomp-wall-breaker"
+        actions = [
+            "Compare stack frame size and callee-saved register list first.",
+            "Reorder local variable declarations to match compiler allocation order.",
+            "Check loop variable scope and temporary expression lifetimes.",
+        ]
+    elif any(tok in s for tok in ("inline", "inlin", "opt", "o2", "o3", "flag", "compiler")):
+        wall = "compiler_optimization_or_inlining_drift"
+        playbook = "matching-decomp-wall-breaker"
+        actions = [
+            "Verify exact compiler version and optimization flags before rewriting logic.",
+            "Inspect whether helper functions are marked static/inline in translation unit.",
+        ]
+    elif any(tok in s for tok in ("asar", "electron", "webpack", "bundle", "minify", "sourcemap", "ipc")):
+        wall = "electron_asar_or_js_bundle"
+        playbook = "asar-electron-audit"
+        actions = [
+            "Run `inspect_asar` to enumerate archive index without executing code.",
+            "Trace preload scripts, contextBridge calls, and IPC handler registrations.",
+        ]
+    elif any(tok in s for tok in ("pack", "upx", "entropy", "obfuscat", "anti-debug", "vmprotect", "encrypt")):
+        wall = "packed_or_obfuscated_binary"
+        playbook = "pe-elf-macho-decomp"
+        actions = [
+            "Measure section entropy and inspect import table sparsity statically.",
+            "Identify standard packer signatures before attempting decompilation.",
+        ]
+    else:
+        wall = "general_static_triage_needed"
+        playbook = "static-triage"
+        actions = [
+            "Collect SHA-256 identity, magic format, and structural inventory via `rea_deconstruct`.",
+            "Narrow down the specific divergence or target subsystem before deep decompilation.",
+        ]
+
+    return {
+        "ok": True,
+        "symptom": symptom,
+        "wall_type": wall,
+        "recommended_playbook": playbook,
+        "next_actions": actions,
+    }
+
+
+def rea_deconstruct(
+    target_path: str = "",
+    action: str = "deconstruct",
+    max_files: int = 500,
+    query: str = "",
+    symptom: str = "",
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """Portable static file/directory/binary inspector, validated REA bundle builder, and methodology playbooks."""
+    act = str(action or "deconstruct").strip().lower()
+
+    if act == "list_playbooks":
+        items = [
+            {"id": pb["id"], "title": pb["title"], "summary": pb["summary"]}
+            for pb in list(_REA_PLAYBOOKS.values())[: max(1, int(limit))]
+        ]
+        return {"ok": True, "count": len(items), "playbooks": items}
+
+    if act == "get_playbook":
+        key = str(query or target_path or symptom or "").strip().lower()
+        if key in _REA_PLAYBOOKS:
+            return {"ok": True, "playbook": _REA_PLAYBOOKS[key]}
+        for pid, pb in _REA_PLAYBOOKS.items():
+            haystack = f"{pid} {pb['title']} {pb['summary']}".lower()
+            if key and key in haystack:
+                return {"ok": True, "playbook": pb}
+        return {
+            "ok": False,
+            "error": f"Playbook {key!r} not found",
+            "available_playbooks": sorted(_REA_PLAYBOOKS.keys()),
+        }
+
+    if act == "classify_wall":
+        return _classify_decomp_wall(symptom or query)
+
+    if act != "deconstruct":
+        raise ValueError(
+            f"Unsupported rea_deconstruct action: {action!r}. "
+            "Allowed: deconstruct, list_playbooks, get_playbook, classify_wall"
+        )
+
+    if not str(target_path or "").strip():
+        raise ValueError("target_path is required when action='deconstruct'")
+
+    path = Path(target_path).expanduser().resolve()
+    if not path.exists():
+        raise FileNotFoundError(f"Target path not found: {target_path}")
+
+    cap = max(1, min(int(max_files), 10_000))
+    now_iso = _utc_now_iso()
+    records: List[Dict[str, Any]] = []
+    artifacts: List[Dict[str, Any]] = []
+    extra: Dict[str, Any] = {}
+
+    if path.is_dir():
+        files_inventory: List[Dict[str, Any]] = []
+        ext_counts: Dict[str, int] = {}
+        total_files = 0
+        total_bytes = 0
+        skipped_links = 0
+        pending = [path]
+
+        while pending:
+            folder = pending.pop()
+            try:
+                with os.scandir(folder) as it:
+                    entries_sorted = sorted(it, key=lambda e: e.name)
+            except OSError:
+                continue
+            for entry in entries_sorted:
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                is_reparse = bool(getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+                if entry.is_symlink() or is_reparse:
+                    skipped_links += 1
+                    continue
+                item_path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    if entry.name not in _SKIP_WALK_DIRS:
+                        pending.append(item_path)
+                elif entry.is_file(follow_symlinks=False):
+                    total_files += 1
+                    total_bytes += int(st.st_size)
+                    ext = item_path.suffix.lower() or "(no_ext)"
+                    ext_counts[ext] = ext_counts.get(ext, 0) + 1
+                    if len(files_inventory) < cap:
+                        files_inventory.append(
+                            {"path": item_path.relative_to(path).as_posix(), "size_bytes": int(st.st_size)}
+                        )
+
+        target_meta = {
+            "path": str(path),
+            "kind": "directory",
+            "file_count": total_files,
+            "total_bytes": total_bytes,
+            "links_skipped": skipped_links,
+        }
+        artifacts.append(
+            {
+                "id": "art-directory-tree",
+                "kind": "directory_inventory",
+                "path": str(path),
+                "file_count": total_files,
+                "total_bytes": total_bytes,
+            }
+        )
+        records.append(
+            {
+                "id": "rec-dir-summary",
+                "kind": "static_observation",
+                "artifact_id": "art-directory-tree",
+                "summary": f"Static inventory of {total_files} regular files ({total_bytes} bytes).",
+                "extensions": dict(sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:25]),
+                "sample_files": files_inventory,
+                "files_omitted": max(0, total_files - len(files_inventory)),
+            }
+        )
+    elif path.is_file():
+        st = path.stat()
+        size_bytes = int(st.st_size)
+        sha256 = _sha256_file(path)
+        with path.open("rb") as fh:
+            head = fh.read(512)
+        magic_format = _detect_magic_format(path, head, size_bytes)
+
+        target_meta = {
+            "path": str(path),
+            "kind": "file",
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "magic_format": magic_format,
+        }
+        artifacts.append(
+            {
+                "id": "art-primary-file",
+                "kind": "binary_or_file",
+                "path": str(path),
+                "size_bytes": size_bytes,
+                "sha256": sha256,
+                "magic_format": magic_format,
+            }
+        )
+        records.append(
+            {
+                "id": "rec-file-magic",
+                "kind": "static_observation",
+                "artifact_id": "art-primary-file",
+                "magic_format": magic_format,
+                "magic_hex_prefix": head[:16].hex(),
+                "size_bytes": size_bytes,
+                "sha256": sha256,
+            }
+        )
+        if magic_format == "ASAR":
+            asar_info = inspect_asar(path, list_only=True, max_entries=cap)
+            extra["asar_inspection"] = asar_info
+            records.append(
+                {
+                    "id": "rec-asar-toc",
+                    "kind": "static_observation",
+                    "artifact_id": "art-primary-file",
+                    "file_count": asar_info["file_count"],
+                    "directory_count": asar_info["directory_count"],
+                    "total_indexed_bytes": asar_info["total_indexed_bytes"],
+                }
+            )
+    else:
+        raise ValueError(f"Target must be a regular file or directory: {target_path}")
+
+    bundle: Dict[str, Any] = {
+        "schema_version": "1.0",
+        "bundle_id": f"rea-{uuid.uuid4().hex[:12]}",
+        "generated_at": now_iso,
+        "payload_executed": False,
+        "target": target_meta,
+        "artifacts": artifacts,
+        "records": records,
+        "limitations": [
+            "Static metadata and structural inspection only; target payload was never executed."
+        ],
+    }
+
+    return {
+        "ok": True,
+        "target_path": str(path),
+        "schema_version": "1.0",
+        "validated": True,
+        "evidence_record_count": len(records),
+        "artifact_count": len(artifacts),
+        "bundle": bundle,
+        **extra,
+    }
+
+
+# =============================================================================
+# 6. PixelWorld PEAP (Plan-Execute-Assess-Polish) Convergence Ledger
+# =============================================================================
+
+
+def pixelworld_peap(
+    action: str = "status",
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Plan-Execute-Assess-Polish convergence ledger persisted under ``$OMNI_HOME/state/peap/``."""
+    p = dict(params or {})
+    act = str(action or "status").strip().lower()
+    state_dir = _resolve_state_home(omni_home) / "state" / "peap"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    raw_run_id = str(p.get("run_id") or "").strip()
+
+    if act == "list":
+        runs = sorted(fp.stem for fp in state_dir.glob("*.json"))
+        return {"ok": True, "state_dir": str(state_dir), "run_count": len(runs), "runs": runs}
+
+    if act == "plan":
+        rid = _validate_run_id(raw_run_id) if raw_run_id else f"peap_{uuid.uuid4().hex[:10]}"
+        target_score = max(0.0, min(1.0, float(p.get("target_score", 0.9))))
+        max_iter = max(1, int(p.get("max_iterations", 5)))
+        ledger: Dict[str, Any] = {
+            "run_id": rid,
+            "phase": "plan",
+            "status": "in_progress",
+            "objective": str(p.get("objective") or "Unspecified PEAP convergence objective"),
+            "criteria": [str(c) for c in (p.get("criteria") or [])],
+            "target_score": target_score,
+            "max_iterations": max_iter,
+            "best_score": 0.0,
+            "converged": False,
+            "iterations": [],
+            "created_at": _utc_now_iso(),
+            "updated_at": _utc_now_iso(),
+        }
+        _atomic_write_text(state_dir / f"{rid}.json", json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+        return {"ok": True, **ledger}
+
+    if not raw_run_id:
+        if act == "status":
+            runs = sorted(fp.stem for fp in state_dir.glob("*.json"))
+            return {
+                "ok": True,
+                "status": "READY",
+                "state_dir": str(state_dir),
+                "active_runs": len(runs),
+                "runs": runs[-10:],
+                "optional_deps": {"pillow": _has_module("PIL"), "numpy": _has_module("numpy")},
+            }
+        raise ValueError("run_id is required for this pixelworld_peap action")
+
+    rid = _validate_run_id(raw_run_id)
+    fpath = state_dir / f"{rid}.json"
+    if not fpath.is_file():
+        raise FileNotFoundError(f"PEAP ledger run not found: {rid}")
+    ledger = json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
+
+    if act == "status":
+        return {"ok": True, **ledger}
+
+    if act == "assess":
+        score = max(0.0, min(1.0, float(p.get("score", 0.0))))
+        target_score = float(ledger.get("target_score", 0.9))
+        iters = list(ledger.get("iterations") or [])
+        iter_num = len(iters) + 1
+        passed = bool(p.get("passed", score >= target_score))
+        rec = {
+            "iteration": iter_num,
+            "ts": _utc_now_iso(),
+            "score": round(score, 4),
+            "passed": passed,
+            "notes": str(p.get("notes") or ""),
+            "polish_actions": [str(a) for a in (p.get("polish_actions") or [])],
+            "evidence": str(p.get("evidence") or ""),
+        }
+        iters.append(rec)
+        ledger["iterations"] = iters
+        ledger["best_score"] = round(max(float(ledger.get("best_score", 0.0)), score), 4)
+        converged = passed or ledger["best_score"] >= target_score
+        ledger["converged"] = converged
+        ledger["phase"] = "converged" if converged else "polish"
+        ledger["updated_at"] = _utc_now_iso()
+        _atomic_write_text(fpath, json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+        return {"ok": True, **ledger}
+
+    if act == "complete":
+        ledger["phase"] = "complete"
+        ledger["status"] = "completed"
+        ledger["final_summary"] = str(p.get("summary") or p.get("final_summary") or "")
+        ledger["completed_at"] = _utc_now_iso()
+        ledger["updated_at"] = _utc_now_iso()
+        _atomic_write_text(fpath, json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+        return {"ok": True, **ledger}
+
+    raise ValueError(f"Unsupported pixelworld_peap action: {action!r}. Allowed: status, list, plan, assess, complete")
+
+
+__all__ = [
+    "codex_apply_patch",
+    "scale_coordinates",
+    "lcu_computer_use",
+    "distill_dom_html",
+    "browser_harness_action",
+    "long_horizon_loop",
+    "inspect_asar",
+    "rea_deconstruct",
+    "pixelworld_peap",
+]

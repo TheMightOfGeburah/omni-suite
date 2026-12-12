@@ -1,6 +1,7 @@
 ---
 name: omni-token-efficiency
 description: Reduce prompt and tool-output token burn using lossless command compression, context budgets, and telemetry benchmarks.
+category: core
 license: MIT
 ---
 

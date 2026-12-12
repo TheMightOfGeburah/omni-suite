@@ -93,6 +93,55 @@ def _build_gateway_entry(compact: bool = True) -> Dict[str, Any]:
     }
 
 
+def _build_native_registry_servers(compact: bool = True) -> Dict[str, Dict[str, Any]]:
+    """Build portable stdio definitions for all 5 native Omni Suite MCP servers."""
+    gw = _resolve_command("omni-gateway", "omni_suite.meta_gateway")
+    harness = _resolve_command("omni-harness", "omni_suite.mcp_server")
+    commander = _resolve_command("omni-commander", "omni_suite.commander")
+    senses = _resolve_command("omni-senses", "omni_suite.senses_mcp")
+    bridge = _resolve_command("omni-bridge", "omni_suite.peer_bridge")
+    return {
+        "omni-gateway": {
+            "command": gw["command"],
+            "args": list(gw["args"]),
+            "env": {
+                "OMNI_ORCHESTRATOR_MODE": "gateway" if compact else "delta",
+                "OMNI_META_COMPACT": "1" if compact else "0",
+            },
+            "tags": ["gateway", "meta", "omni-native"],
+            "description": "Omni Suite 5-tool compact meta-gateway with BM25 lazy discovery.",
+        },
+        "omni-harness": {
+            "command": harness["command"],
+            "args": [*harness["args"], "--transport", "stdio"],
+            "env": {},
+            "tags": ["harness", "mcp", "tokens", "memory", "omni-native"],
+            "description": "Omni Suite 27-tool cross-platform developer harness MCP server.",
+        },
+        "omni-commander": {
+            "command": commander["command"],
+            "args": [*commander["args"], "--transport", "stdio"],
+            "env": {},
+            "tags": ["commander", "pty", "jobs", "code-intel", "omni-native"],
+            "description": "Omni Suite 24-tool stateful PTY, jobs, CAS filesystem, and code-intel server.",
+        },
+        "omni-senses": {
+            "command": senses["command"],
+            "args": [*senses["args"], "--stdio"],
+            "env": {},
+            "tags": ["senses", "cua", "vision", "audio", "telemetry", "omni-native"],
+            "description": "Omni Suite 19-tool cross-platform vision, audio, motor, and sensory MCP server.",
+        },
+        "omni-bridge": {
+            "command": bridge["command"],
+            "args": [*bridge["args"], "--stdio"],
+            "env": {},
+            "tags": ["bridge", "peers", "collab", "instructions", "omni-native"],
+            "description": "Omni Suite 4-tool cross-agent peer consultation and instruction sync server.",
+        },
+    }
+
+
 def _select_clients(clients_arg: str, detected_paths: Dict[str, Path]) -> List[str]:
     raw = (clients_arg or "auto").strip().lower()
     if raw == "all":
@@ -116,6 +165,7 @@ def _run_optional_skills_install(
     target_clients: Sequence[str],
     config_root: Optional[Path],
     dry_run: bool,
+    skills_pack: str = "full",
 ) -> Dict[str, Any]:
     try:
         from . import starter_skills
@@ -137,7 +187,25 @@ def _run_optional_skills_install(
         kwargs["clients"] = tuple(skill_clients)
     if "config_root" in sig.parameters and config_root is not None:
         kwargs["config_root"] = config_root
+    if "pack" in sig.parameters:
+        kwargs["pack"] = skills_pack
     return fn(**kwargs)
+
+
+def _run_optional_sync_instructions(
+    *,
+    workspace_root: Path,
+    dry_run: bool,
+) -> Dict[str, Any]:
+    try:
+        from . import peer_bridge
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"peer_bridge unavailable: {exc}"}
+
+    fn = getattr(peer_bridge, "sync_agent_instructions", None)
+    if fn is None:
+        return {"ok": False, "available": False, "error": "peer_bridge.sync_agent_instructions unavailable"}
+    return fn(workspace_root, dry_run=dry_run)
 
 
 def _run_optional_hooks_install(
@@ -181,8 +249,11 @@ def run_setup(
     install_gateway: bool = False,
     install_skills: bool = False,
     install_hooks: bool = False,
+    skills_pack: str = "full",
+    sync_instructions: bool = False,
     config_root: Optional[Union[str, Path]] = None,
     omni_home: Optional[Union[str, Path]] = None,
+    workspace_root: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Run idempotent Omni Suite detection and client configuration."""
     prof_key = (profile or "core-coding").strip().lower()
@@ -192,6 +263,7 @@ def run_setup(
             "error": f"Unknown profile '{profile}'. Valid: {', '.join(mcp_profiles.BASE_PROFILES)}",
         }
 
+    resolved_pack = (skills_pack or "full").strip().lower()
     home_override = Path(config_root).expanduser() if config_root is not None else None
     detected_paths = mcp_profiles.detect_client_config_paths(home_dir=home_override)
     target_clients = _select_clients(clients, detected_paths)
@@ -209,9 +281,9 @@ def run_setup(
             _atomic_write_json(
                 registry_path,
                 {
-                    "version": "1.0",
-                    "servers": {},
-                    "notes": "Add downstream stdio MCP servers here to expose them through omni-gateway.",
+                    "version": "1.3",
+                    "servers": _build_native_registry_servers(compact=compact_default),
+                    "notes": "Native Omni Suite MCP servers pre-wired; add downstream stdio MCP servers here to expose them through omni-gateway.",
                 },
             )
 
@@ -308,6 +380,7 @@ def run_setup(
             target_clients=target_clients,
             config_root=home_override,
             dry_run=dry_run,
+            skills_pack=resolved_pack,
         )
 
     hooks_result: Optional[Dict[str, Any]] = None
@@ -319,10 +392,24 @@ def run_setup(
             dry_run=dry_run,
         )
 
+    instructions_result: Optional[Dict[str, Any]] = None
+    if sync_instructions:
+        if workspace_root is not None:
+            sync_root = Path(workspace_root).expanduser()
+        elif home_override is not None:
+            sync_root = home_override
+        else:
+            sync_root = Path.cwd()
+        instructions_result = _run_optional_sync_instructions(
+            workspace_root=sync_root,
+            dry_run=dry_run,
+        )
+
     return {
         "ok": True,
         "dry_run": dry_run,
         "profile": prof_key,
+        "skills_pack": resolved_pack,
         "omni_home": str(resolved_omni_home),
         "registry_path": str(registry_path),
         "detected_clients": sorted(k for k, p in detected_paths.items() if p.is_file()),
@@ -330,6 +417,7 @@ def run_setup(
         "actions": actions,
         "skills_install": skills_result,
         "hooks_install": hooks_result,
+        "instructions_sync": instructions_result,
     }
 
 
@@ -348,8 +436,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--install-mcp", action="store_true", help="Register omni-harness stdio MCP server")
     parser.add_argument("--install-gateway", action="store_true", help="Register omni-gateway 5-tool MCP server")
     parser.add_argument("--install-skills", action="store_true", help="Install bundled Omni Suite starter skills")
+    parser.add_argument(
+        "--skills-pack",
+        choices=("full", "core"),
+        default="full",
+        help="Starter skills pack to install when --install-skills is set (default: full)",
+    )
     parser.add_argument("--install-hooks", action="store_true", help="Install portable omni-guard safety hooks")
+    parser.add_argument(
+        "--sync-instructions",
+        action="store_true",
+        help="Sync portable AGENTS.md / CLAUDE.md / GEMINI.md instructions via omni-bridge",
+    )
     parser.add_argument("--config-root", default=None, help="Override home directory root (for isolated testing)")
+    parser.add_argument("--workspace", default=None, help="Workspace directory for --sync-instructions")
 
     args = parser.parse_args(argv)
     try:
@@ -361,7 +461,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             install_gateway=bool(args.install_gateway),
             install_skills=bool(args.install_skills),
             install_hooks=bool(args.install_hooks),
+            skills_pack=args.skills_pack,
+            sync_instructions=bool(args.sync_instructions),
             config_root=args.config_root,
+            workspace_root=args.workspace,
         )
     except Exception as exc:
         if args.json:
@@ -383,10 +486,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"      * {note}")
         if result.get("skills_install") is not None:
             sk = result["skills_install"]
-            print(f"Starter skills: ok={sk.get('ok', False)}")
+            print(f"Starter skills ({result['skills_pack']}): ok={sk.get('ok', False)}")
         if result.get("hooks_install") is not None:
             hk = result["hooks_install"]
             print(f"Safety guard hooks: ok={hk.get('ok', False)}")
+        if result.get("instructions_sync") is not None:
+            ins = result["instructions_sync"]
+            print(f"Agent instructions sync: ok={ins.get('ok', False)}")
 
     return 0 if result.get("ok", True) else 1
 

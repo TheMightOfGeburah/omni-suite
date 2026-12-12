@@ -1,6 +1,7 @@
 ---
 name: omni-safety-guard
 description: Enforce portable pre-execution command safety rules across agent harnesses with omni-guard to block destructive commands, TLS bypasses, and secret leaks.
+category: core
 license: MIT
 ---
 

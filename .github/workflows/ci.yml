@@ -48,11 +48,18 @@ jobs:
           omni-tokens bench --json
           omni-mcp-profile list --json
           omni-setup --dry-run --profile core-coding --json
+          omni-setup --dry-run --profile full-parity --install-skills --install-hooks --sync-instructions --json
           omni-collab status --json
           omni-collab providers --json
           omni-skills list --json
           omni-skills verify --json
           omni-guard --list-rules --json
           omni-catalog list --json
+          omni-senses --list-tools --json
+          omni-senses --doctor --json
+          omni-commander --list-tools --json
+          omni-commander --openapi --json
+          omni-bridge --list-tools --json
+          omni-bridge audit --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

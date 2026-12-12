@@ -12,7 +12,7 @@ Once you have reviewed the repository and committed your release branch (`main`)
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.2.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.3.0 -> create GitHub Release
 .\publish.ps1 -RepoName omni-suite -Visibility public
 ```
 
@@ -22,12 +22,12 @@ gh auth login --web --git-protocol https
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.2.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.3.0 -> create GitHub Release
 chmod +x publish.sh
 ./publish.sh --repo-name omni-suite --visibility public
 ```
 
-The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.2.0`), or you can override it with `-Version` / `--version`.
+The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.3.0`), or you can override it with `-Version` / `--version`.
 
 ## Dry-Run Verification (No GitHub Auth Required)
 
@@ -50,8 +50,8 @@ Dry-run mode executes every local gate and prints the exact `gh` and `git` comma
 ## Pre-Release Checklist
 
 - `python scripts/audit_public_release.py --json` reports `"finding_count": 0`.
-- `pytest -q` passes 100% across all test suites (including starter skills, safety guard hooks, upstream catalog, 10-provider `.env` routing, and optional GUI tests when PySide6 is installed) with zero leaked host paths or raw keys.
-- All 12 CLIs (`omni-setup`, `omni-doctor`, `omni-mcp-profile`, `omni-gateway`, `omni-run`, `omni-tokens`, `omni-harness`, `omni-collab`, `omni-skills`, `omni-guard`, `omni-catalog`, `omni-gui`) are registered in `pyproject.toml` and pass CI smoke checks on Ubuntu, macOS, and Windows.
+- `pytest -q` passes 100% across all test suites (including decoupled harnesses, `omni-senses`, `omni-commander`, `omni-bridge`, 27-tool `omni-harness`, 30 starter skills, safety guard hooks, 35-entry catalog, 10-provider `.env` routing, and optional 6-tab GUI / CUA / audio tests when extras are installed) with zero leaked host paths or raw keys.
+- All 15 CLIs (`omni-setup`, `omni-doctor`, `omni-mcp-profile`, `omni-gateway`, `omni-run`, `omni-tokens`, `omni-harness`, `omni-senses`, `omni-commander`, `omni-bridge`, `omni-collab`, `omni-skills`, `omni-guard`, `omni-catalog`, `omni-gui`) are registered in `pyproject.toml` and pass CI smoke checks on Ubuntu, macOS, and Windows.
 - `git status --short` is clean on branch `main`.
 - Git commit author uses a public or noreply identity (for example `Omni Suite Maintainers <maintainers@example.com>` or your GitHub `users.noreply.github.com` address).
 - Optional flags for private dry launch first:

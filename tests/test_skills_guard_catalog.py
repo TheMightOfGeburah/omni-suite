@@ -37,18 +37,24 @@ def test_starter_skills_bundled_frontmatter_read_and_search(
 ) -> None:
     listed = starter_skills.list_starter_skills()
     names = {item["name"] for item in listed}
-    assert len(listed) == 8
-    assert names == EXPECTED_SKILLS
+    assert len(listed) == 30
+    assert EXPECTED_SKILLS.issubset(names)
     for item in listed:
         assert item["description"].strip()
+        assert item["category"].strip()
         assert item["bytes"] > 100
         assert Path(item["path"]).is_file()
 
-    # Verify YAML frontmatter on all 8 bundled skills
+    # Category filtering returns the 8 original core skills
+    core_only = starter_skills.list_starter_skills(category="core")
+    assert len(core_only) == 8
+    assert {item["name"] for item in core_only} == EXPECTED_SKILLS
+
+    # Verify YAML frontmatter on all 30 bundled skills
     verified = starter_skills.verify_skills_dir()
     assert verified["ok"] is True
-    assert verified["checked"] == 8
-    assert verified["valid"] == 8
+    assert verified["checked"] == 30
+    assert verified["valid"] == 30
     assert verified["invalid"] == []
 
     # Read a bundled skill and validate parsed frontmatter
@@ -72,12 +78,12 @@ def test_starter_skills_bundled_frontmatter_read_and_search(
     # CLI list & verify
     assert starter_skills.main(["list", "--json"]) == 0
     cli_list = json.loads(capsys.readouterr().out)
-    assert cli_list["count"] == 8
+    assert cli_list["count"] == 30
 
     assert starter_skills.main(["verify", "--json"]) == 0
     cli_verify = json.loads(capsys.readouterr().out)
     assert cli_verify["ok"] is True
-    assert cli_verify["checked"] == 8
+    assert cli_verify["checked"] == 30
 
 
 def test_starter_skills_install_isolation_and_verify_invalid(
@@ -87,7 +93,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     fake_home = tmp_path / "fake_home"
     fake_home.mkdir()
 
-    # Dry-run writes nothing
+    # Dry-run writes nothing (full pack = 30 skills across 4 destinations)
     dry = starter_skills.install_starter_skills(
         target_dir=target_dir,
         clients=("gemini-cli", "claude-code", "codex"),
@@ -96,7 +102,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     )
     assert dry["ok"] is True
     assert dry["dry_run"] is True
-    assert dry["installed_count"] == 8 * 4
+    assert dry["installed_count"] == 30 * 4
     assert not target_dir.exists()
 
     # Live install into target_dir + 3 isolated client directories
@@ -107,7 +113,7 @@ def test_starter_skills_install_isolation_and_verify_invalid(
         dry_run=False,
     )
     assert applied["ok"] is True
-    assert applied["installed_count"] == 8 * 4
+    assert applied["installed_count"] == 30 * 4
     assert starter_skills.verify_skills_dir(target_dir)["ok"] is True
     assert (fake_home / ".gemini" / "skills" / "omni-safety-guard" / "SKILL.md").is_file()
     assert (fake_home / ".claude" / "skills" / "omni-safety-guard" / "SKILL.md").is_file()
@@ -117,12 +123,12 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     edited = target_dir / "omni-gateway-workflow" / "SKILL.md"
     edited.write_text(edited.read_text(encoding="utf-8") + "\n# custom-note\n", encoding="utf-8")
     skipped = starter_skills.install_starter_skills(target_dir=target_dir, overwrite=False)
-    assert skipped["skipped_count"] == 8
+    assert skipped["skipped_count"] == 30
     assert "# custom-note" in edited.read_text(encoding="utf-8")
 
     # Overwrite restores bundled copy
     overwritten = starter_skills.install_starter_skills(target_dir=target_dir, overwrite=True)
-    assert overwritten["overwritten_count"] == 8
+    assert overwritten["overwritten_count"] == 30
     assert "# custom-note" not in edited.read_text(encoding="utf-8")
 
     # Verify catches invalid frontmatter cleanly
@@ -133,14 +139,59 @@ def test_starter_skills_install_isolation_and_verify_invalid(
     assert bad_verify["ok"] is False
     assert len(bad_verify["invalid"]) == 1
 
-    # CLI install with --config-root
+    # CLI install with --pack core and --config-root installs exactly 8 core skills
+    core_target = tmp_path / "core_pack_skills"
     rc = starter_skills.main(
-        ["install", "--clients", "cursor", "--config-root", str(fake_home), "--json"]
+        [
+            "install",
+            "--pack",
+            "core",
+            "--target",
+            str(core_target),
+            "--clients",
+            "cursor",
+            "--config-root",
+            str(fake_home),
+            "--json",
+        ]
     )
     assert rc == 0
     cli_install = json.loads(capsys.readouterr().out)
     assert cli_install["ok"] is True
+    assert cli_install["pack"] == "core"
+    assert cli_install["skill_count"] == 8
+    assert cli_install["installed_count"] == 8 * 2
     assert (fake_home / ".cursor" / "skills" / "omni-cua-safety" / "SKILL.md").is_file()
+
+    # create_custom_skill: valid creation, validation, overwrite guard, and invalid slug rejection
+    custom_dir = tmp_path / "created_skills"
+    created = starter_skills.create_custom_skill(
+        name="custom-ci-check",
+        description="Run isolated CI verification checks",
+        body="# Custom CI Check\nRun pytest before pushing.",
+        category="engineering",
+        target_dir=custom_dir,
+    )
+    assert created["ok"] is True
+    assert Path(created["path"]).is_file()
+    assert starter_skills.verify_skills_dir(custom_dir)["ok"] is True
+
+    dup = starter_skills.create_custom_skill(
+        name="custom-ci-check",
+        description="Duplicate without overwrite",
+        body="# Duplicate",
+        target_dir=custom_dir,
+        overwrite=False,
+    )
+    assert dup["ok"] is False
+
+    bad_slug = starter_skills.create_custom_skill(
+        name="../escape-skill",
+        description="Should be rejected",
+        body="# Bad",
+        target_dir=custom_dir,
+    )
+    assert bad_slug["ok"] is False
 
 
 @pytest.mark.parametrize(
@@ -289,7 +340,7 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
 ) -> None:
     listed = catalog.list_catalog()
     assert listed["ok"] is True
-    assert listed["count"] >= 20
+    assert listed["count"] == 35
     ids = {e["id"] for e in listed["entries"]}
     for required_id in (
         "filesystem",
@@ -301,6 +352,11 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
         "mcp-registry",
         "agents-md",
         "anthropic-skills",
+        "omni-gateway",
+        "omni-harness",
+        "omni-senses",
+        "omni-commander",
+        "omni-bridge",
     ):
         assert required_id in ids
 
@@ -363,6 +419,12 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
         reg_after_gh["servers"]["github"]["env"]["GITHUB_PERSONAL_ACCESS_TOKEN"]
         == existing_secret
     )
+
+    # Wire omni-senses into registry.json cleanly
+    wired_senses = catalog.wire_catalog_entry("omni-senses", target="registry", target_path=reg_path)
+    assert wired_senses["ok"] is True
+    reg_after_senses = json.loads(reg_path.read_text(encoding="utf-8"))
+    assert "omni-senses" in reg_after_senses["servers"]
 
     # Non-MCP entry refuses wiring cleanly
     non_mcp = catalog.wire_catalog_entry("agents-md", target="registry", target_path=reg_path)

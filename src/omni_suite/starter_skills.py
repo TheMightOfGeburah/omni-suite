@@ -44,8 +44,21 @@ _CLIENT_ALIASES: Dict[str, str] = {
     "opencode": "opencode",
 }
 
+CORE_SKILL_NAMES: Tuple[str, ...] = (
+    "omni-cua-safety",
+    "omni-gateway-workflow",
+    "omni-mcp-fleet-doctor",
+    "omni-memory-and-todos",
+    "omni-multi-agent-collab",
+    "omni-safety-guard",
+    "omni-token-efficiency",
+    "omni-web-extraction-tiers",
+)
+
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$")
+_SKILL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
+_CATEGORY_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
 def get_bundled_skills_dir() -> Path:
@@ -134,15 +147,35 @@ def parse_skill_frontmatter(text: str) -> Tuple[Dict[str, str], str, List[str]]:
     return meta, body, errors
 
 
+def _format_yaml_scalar(value: str) -> str:
+    single_line = " ".join((value or "").split()).strip()
+    if not single_line:
+        return '""'
+    needs_quotes = (
+        ": " in single_line
+        or single_line.endswith(":")
+        or " #" in single_line
+        or single_line[0] in ("#", "-", "?", ":", "{", "}", "[", "]", ",", "&", "*", "!", "|", ">", "'", '"', "%", "@", "`")
+    )
+    if needs_quotes:
+        escaped = single_line.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return single_line
+
+
 def _load_skill_record(skill_md: Path) -> Dict[str, Any]:
     raw_bytes = skill_md.read_bytes()
     text = raw_bytes.decode("utf-8", errors="replace")
     meta, body, _ = parse_skill_frontmatter(text)
     name = meta.get("name") or skill_md.parent.name
     description = meta.get("description", "")
+    raw_cat = (meta.get("category") or "").strip().lower()
+    if not raw_cat:
+        raw_cat = "core" if name in CORE_SKILL_NAMES else "general"
     return {
         "name": name,
         "description": description,
+        "category": raw_cat,
         "bytes": len(raw_bytes),
         "path": str(skill_md),
         "_content": text,
@@ -150,21 +183,30 @@ def _load_skill_record(skill_md: Path) -> Dict[str, Any]:
     }
 
 
-def list_starter_skills() -> List[Dict[str, Any]]:
-    """Return metadata for every bundled starter skill under ``data/skills/*/SKILL.md``."""
+def list_starter_skills(category: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Return metadata for bundled starter skills under ``data/skills/*/SKILL.md``,
+    optionally filtered by ``category``.
+    """
     skills_dir = get_bundled_skills_dir()
     if not skills_dir.is_dir():
         return []
+
+    cat_filter = (category or "").strip().lower()
+    if cat_filter == "all":
+        cat_filter = ""
 
     records: List[Dict[str, Any]] = []
     for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
         if not skill_md.is_file():
             continue
         rec = _load_skill_record(skill_md)
+        if cat_filter and rec["category"] != cat_filter:
+            continue
         records.append(
             {
                 "name": rec["name"],
                 "description": rec["description"],
+                "category": rec["category"],
                 "bytes": rec["bytes"],
                 "path": rec["path"],
             }
@@ -189,6 +231,7 @@ def read_starter_skill(name: str) -> Dict[str, Any]:
             "ok": True,
             "name": rec["name"],
             "description": rec["description"],
+            "category": rec["category"],
             "bytes": rec["bytes"],
             "path": rec["path"],
             "content": rec["_content"],
@@ -204,6 +247,7 @@ def read_starter_skill(name: str) -> Dict[str, Any]:
                     "ok": True,
                     "name": rec["name"],
                     "description": rec["description"],
+                    "category": rec["category"],
                     "bytes": rec["bytes"],
                     "path": rec["path"],
                     "content": rec["_content"],
@@ -221,18 +265,29 @@ def _tokenize(text: str) -> List[str]:
     return _TOKEN_RE.findall((text or "").lower())
 
 
-def search_starter_skills(query: str, limit: int = 10) -> Dict[str, Any]:
+def search_starter_skills(
+    query: str,
+    limit: int = 10,
+    *,
+    category: Optional[str] = None,
+) -> Dict[str, Any]:
     """Search bundled starter skills using BM25 scoring across name, description, and body."""
     skills_dir = get_bundled_skills_dir()
     cap = max(1, int(limit))
     if not skills_dir.is_dir():
         return {"ok": True, "query": query, "count": 0, "total_matches": 0, "skills": []}
 
+    cat_filter = (category or "").strip().lower()
+    if cat_filter == "all":
+        cat_filter = ""
+
     docs: List[Dict[str, Any]] = []
     for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
         if not skill_md.is_file():
             continue
         rec = _load_skill_record(skill_md)
+        if cat_filter and rec["category"] != cat_filter:
+            continue
         t_name = _tokenize(rec["name"])
         t_desc = _tokenize(rec["description"])
         t_body = _tokenize(rec["_body"])
@@ -255,6 +310,7 @@ def search_starter_skills(query: str, limit: int = 10) -> Dict[str, Any]:
             {
                 "name": d["rec"]["name"],
                 "description": d["rec"]["description"],
+                "category": d["rec"]["category"],
                 "bytes": d["rec"]["bytes"],
                 "path": d["rec"]["path"],
                 "score": 1.0,
@@ -318,6 +374,7 @@ def search_starter_skills(query: str, limit: int = 10) -> Dict[str, Any]:
                 {
                     "name": rec["name"],
                     "description": rec["description"],
+                    "category": rec["category"],
                     "bytes": rec["bytes"],
                     "path": rec["path"],
                     "score": round(score, 4),
@@ -372,16 +429,35 @@ def install_starter_skills(
     config_root: Optional[Union[str, Path]] = None,
     overwrite: bool = False,
     dry_run: bool = False,
+    pack: str = "full",
 ) -> Dict[str, Any]:
     """Install bundled starter skills into ``target_dir`` (default ``$OMNI_HOME/skills``)
     and/or named client skill directories.
 
+    ``pack`` selects which bundled skills to install:
+    - ``"full"`` (default) or ``"all"``: all bundled skills
+    - ``"core"``: the original 8 core skills (``CORE_SKILL_NAMES``)
+    - any skill category name (e.g. ``"orchestration"``, ``"engineering"``, ``"creative"``, ``"science"``)
+
     Never overwrites existing ``SKILL.md`` files unless ``overwrite=True``.
     """
     skills_dir = get_bundled_skills_dir()
-    bundled = sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
-    if not bundled:
+    all_bundled = sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
+    if not all_bundled:
         return {"ok": False, "error": f"No bundled starter skills found under {skills_dir}"}
+
+    pack_norm = (pack or "full").strip().lower()
+    if pack_norm in ("full", "all"):
+        bundled = all_bundled
+    elif pack_norm == "core":
+        core_set = set(CORE_SKILL_NAMES)
+        bundled = [p for p in all_bundled if p.parent.name in core_set]
+    else:
+        bundled = [p for p in all_bundled if _load_skill_record(p)["category"] == pack_norm]
+        if not bundled:
+            available_cats = sorted({_load_skill_record(p)["category"] for p in all_bundled})
+            supported = ", ".join(["full", "core", *(c for c in available_cats if c != "core")])
+            return {"ok": False, "error": f"Unknown skill pack '{pack}'. Supported: {supported}"}
 
     try:
         resolved_clients = _normalize_clients(clients)
@@ -435,6 +511,7 @@ def install_starter_skills(
 
     return {
         "ok": True,
+        "pack": pack_norm,
         "dry_run": bool(dry_run),
         "overwrite": bool(overwrite),
         "skill_count": len(bundled),
@@ -445,6 +522,89 @@ def install_starter_skills(
         "installed_count": len(installed),
         "overwritten_count": len(overwritten),
         "skipped_count": len(skipped),
+    }
+
+
+def create_custom_skill(
+    name: str,
+    description: str,
+    body: str,
+    *,
+    category: str = "custom",
+    target_dir: Optional[Union[str, Path]] = None,
+    overwrite: bool = False,
+) -> Dict[str, Any]:
+    """Create a validated custom ``SKILL.md`` under ``target_dir`` (default ``$OMNI_HOME/skills``).
+
+    Enforces strict lowercase kebab-case slugs (``^[a-z0-9][a-z0-9-]{1,63}$``) and
+    path containment to prevent path traversal.
+    """
+    slug = str(name or "").strip()
+    if not _SKILL_SLUG_RE.match(slug):
+        return {
+            "ok": False,
+            "error": (
+                f"Invalid skill name '{name}'. Must match ^[a-z0-9][a-z0-9-]{{1,63}}$ "
+                "(lowercase letters, digits, hyphens; 2-64 chars)."
+            ),
+        }
+
+    clean_desc = " ".join(str(description or "").split()).strip()
+    if not clean_desc:
+        return {"ok": False, "error": "Skill description is required."}
+
+    clean_body = str(body or "").strip()
+    if not clean_body:
+        return {"ok": False, "error": "Skill body is required."}
+
+    clean_cat = (str(category or "").strip().lower() or "custom")
+    if not _CATEGORY_SLUG_RE.match(clean_cat):
+        return {
+            "ok": False,
+            "error": f"Invalid category '{category}'. Must match ^[a-z0-9][a-z0-9_-]{{0,31}}$.",
+        }
+
+    dest_root = (
+        Path(target_dir).expanduser().resolve()
+        if target_dir is not None
+        else (get_omni_home() / "skills").resolve()
+    )
+    dest_md = (dest_root / slug / "SKILL.md").resolve()
+    try:
+        dest_md.relative_to(dest_root)
+    except ValueError:
+        return {"ok": False, "error": f"Refusing path traversal outside target directory '{dest_root}'."}
+
+    existed = dest_md.is_file()
+    if existed and not overwrite:
+        return {
+            "ok": False,
+            "error": f"Skill '{slug}' already exists at {dest_md}. Pass overwrite=True to replace.",
+        }
+
+    content = (
+        "---\n"
+        f"name: {slug}\n"
+        f"description: {_format_yaml_scalar(clean_desc)}\n"
+        f"category: {clean_cat}\n"
+        "license: MIT\n"
+        "---\n\n"
+        f"{clean_body}\n"
+    )
+
+    _, _, parse_errors = parse_skill_frontmatter(content)
+    if parse_errors:
+        return {"ok": False, "error": f"Generated frontmatter failed validation: {'; '.join(parse_errors)}"}
+
+    _atomic_write_text(dest_md, content)
+    return {
+        "ok": True,
+        "name": slug,
+        "description": clean_desc,
+        "category": clean_cat,
+        "path": str(dest_md),
+        "bytes": len(content.encode("utf-8")),
+        "overwritten": existed,
     }
 
 
@@ -535,7 +695,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", parents=[common], help="List bundled starter skills.")
+    p_list = sub.add_parser("list", parents=[common], help="List bundled starter skills.")
+    p_list.add_argument(
+        "--category",
+        default=None,
+        help="Optional category filter (core, orchestration, engineering, creative, science).",
+    )
 
     p_read = sub.add_parser("read", parents=[common], help="Read a bundled starter skill.")
     p_read.add_argument("name", help="Skill name (e.g. omni-gateway-workflow).")
@@ -543,9 +708,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_search = sub.add_parser("search", parents=[common], help="Search bundled starter skills.")
     p_search.add_argument("query", nargs="*", help="Search keywords.")
     p_search.add_argument("--limit", type=int, default=10, help="Maximum matches to return.")
+    p_search.add_argument("--category", default=None, help="Optional category filter.")
 
     p_install = sub.add_parser("install", parents=[common], help="Install bundled starter skills.")
     p_install.add_argument("--target", type=Path, default=None, help="Explicit target skills directory.")
+    p_install.add_argument(
+        "--pack",
+        default="full",
+        help="Skill pack to install: full (all 30), core (original 8), or a category name (orchestration, engineering, creative, science).",
+    )
     p_install.add_argument(
         "--clients",
         nargs="+",
@@ -562,6 +733,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--overwrite", action="store_true", help="Overwrite existing SKILL.md files.")
     p_install.add_argument("--dry-run", action="store_true", help="Preview installation without writing files.")
 
+    p_create = sub.add_parser("create", parents=[common], help="Create a custom SKILL.md playbook.")
+    p_create.add_argument("--name", required=True, help="Lowercase kebab-case skill slug (^[a-z0-9][a-z0-9-]{1,63}$).")
+    p_create.add_argument("--description", required=True, help="Concise one-line skill description.")
+    p_create.add_argument("--body", required=True, help="Markdown body content for the skill.")
+    p_create.add_argument("--category", default="custom", help="Skill category tag (default: custom).")
+    p_create.add_argument("--target", type=Path, default=None, help="Target skills root directory (default: $OMNI_HOME/skills).")
+    p_create.add_argument("--overwrite", action="store_true", help="Overwrite existing SKILL.md if present.")
+
     p_verify = sub.add_parser("verify", parents=[common], help="Verify YAML frontmatter on SKILL.md files.")
     p_verify.add_argument("--target", type=Path, default=None, help="Directory to verify (default: bundled skills).")
 
@@ -574,13 +753,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     as_json = bool(getattr(args, "as_json", False))
 
     if args.command == "list":
-        skills = list_starter_skills()
+        skills = list_starter_skills(category=args.category)
         if as_json:
             print(json.dumps({"ok": True, "count": len(skills), "skills": skills}, indent=2))
         else:
             print(f"Bundled starter skills ({len(skills)}):")
             for item in skills:
-                print(f"  - {item['name']} ({item['bytes']} B): {item['description']}")
+                print(f"  - [{item['category']}] {item['name']} ({item['bytes']} B): {item['description']}")
         return 0
 
     if args.command == "read":
@@ -595,13 +774,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.command == "search":
         query_text = " ".join(args.query).strip()
-        res = search_starter_skills(query_text, limit=args.limit)
+        res = search_starter_skills(query_text, limit=args.limit, category=args.category)
         if as_json:
             print(json.dumps(res, indent=2))
         else:
             print(f"Matches for {query_text!r} ({res['count']}/{res['total_matches']}):")
             for item in res["skills"]:
-                print(f"  - {item['name']} [score={item['score']}]: {item['description']}")
+                print(f"  - [{item['category']}] {item['name']} [score={item['score']}]: {item['description']}")
         return 0
 
     if args.command == "install":
@@ -611,13 +790,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             config_root=args.config_root,
             overwrite=args.overwrite,
             dry_run=args.dry_run,
+            pack=args.pack,
         )
         if as_json:
             print(json.dumps(res, indent=2))
         elif res.get("ok"):
             mode = "DRY-RUN" if res["dry_run"] else "INSTALLED"
             print(
-                f"[{mode}] installed={res['installed_count']} "
+                f"[{mode}] pack={res['pack']} installed={res['installed_count']} "
                 f"overwritten={res['overwritten_count']} skipped={res['skipped_count']}"
             )
             for dest in res["destinations"]:
@@ -625,6 +805,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"  - {dest['label']} ({dest['path']}): "
                     f"+{len(dest['installed'])} ~{len(dest['overwritten'])} ={len(dest['skipped'])}"
                 )
+        else:
+            print(f"Error: {res.get('error')}", file=sys.stderr)
+        return 0 if res.get("ok") else 1
+
+    if args.command == "create":
+        res = create_custom_skill(
+            name=args.name,
+            description=args.description,
+            body=args.body,
+            category=args.category,
+            target_dir=args.target,
+            overwrite=args.overwrite,
+        )
+        if as_json:
+            print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            action = "OVERWRITTEN" if res["overwritten"] else "CREATED"
+            print(f"[{action}] {res['name']} [{res['category']}] -> {res['path']} ({res['bytes']} B)")
         else:
             print(f"Error: {res.get('error')}", file=sys.stderr)
         return 0 if res.get("ok") else 1
@@ -645,6 +843,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 __all__ = [
     "CLIENT_SKILL_RELPATHS",
+    "CORE_SKILL_NAMES",
     "get_bundled_skills_dir",
     "parse_skill_frontmatter",
     "list_starter_skills",
@@ -652,6 +851,7 @@ __all__ = [
     "search_starter_skills",
     "resolve_client_skills_dir",
     "install_starter_skills",
+    "create_custom_skill",
     "verify_skills_dir",
     "main",
 ]

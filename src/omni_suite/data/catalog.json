@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "updated_at": "2026-12-12",
   "description": "Curated manifest of official upstream MCP servers, agent harnesses, gateways, and open agent standards. Zero vendored third-party code.",
   "entries": [
@@ -164,6 +164,105 @@
         "env": {}
       },
       "security_notes": "Scope database paths explicitly and avoid pointing the server at unbacked production SQLite stores."
+    },
+    {
+      "id": "omni-gateway",
+      "name": "Omni Suite Meta-Gateway MCP",
+      "category": "mcp-server",
+      "description": "Built-in Omni Suite 5-tool lazy MCP multiplexing gateway (omni_status, omni_search_tools, omni_describe_tool, omni_call_tool, omni_refresh) that minimizes prompt schema overhead.",
+      "homepage": "https://github.com/omni-suite/omni-suite",
+      "package": "omni-suite",
+      "min_version": "1.3.0",
+      "tags": ["mcp", "omni", "omni-native", "gateway", "multiplexer", "lazy-loading", "core"],
+      "install": {
+        "command": "omni-gateway",
+        "args": [],
+        "env": {
+          "OMNI_ORCHESTRATOR_MODE": "gateway",
+          "OMNI_META_COMPACT": "1"
+        }
+      },
+      "security_notes": "Runs locally over stdio using pure Python stdlib; downstream servers are lazy-spawned from $OMNI_HOME/registry.json."
+    },
+    {
+      "id": "omni-harness",
+      "name": "Omni Suite Harness MCP",
+      "category": "mcp-server",
+      "description": "Built-in Omni Suite local engineering harness providing atomic CAS edits, V4A patches, AST/symbol indexing, persistent memory, TODO state, browser distillation, and REA analysis.",
+      "homepage": "https://github.com/omni-suite/omni-suite",
+      "package": "omni-suite",
+      "min_version": "1.3.0",
+      "tags": ["mcp", "omni", "omni-native", "harness", "memory", "todos", "ast", "patch", "core"],
+      "install": {
+        "command": "omni-harness",
+        "args": ["--transport", "stdio"],
+        "env": {}
+      },
+      "security_notes": "Stores durable state under $OMNI_HOME and enforces atomic writes; never write raw secrets into memory entries."
+    },
+    {
+      "id": "omni-senses",
+      "name": "Omni Suite Desktop Senses MCP",
+      "category": "mcp-server",
+      "description": "Built-in Omni Suite desktop perception and CUA sensory server providing Set-of-Marks vision, OCR, UI Automation trees, scoped motor actions, audio spectral listening, telemetry, and file watching.",
+      "homepage": "https://github.com/omni-suite/omni-suite",
+      "package": "omni-suite",
+      "min_version": "1.3.0",
+      "tags": ["mcp", "omni", "omni-native", "cua", "senses", "vision", "ocr", "uia", "audio", "desktop"],
+      "install": {
+        "command": "omni-senses",
+        "args": ["--stdio"],
+        "env": {}
+      },
+      "security_notes": "Verify foreground window focus before motor input and never capture screens showing credential managers or secret tokens."
+    },
+    {
+      "id": "omni-commander",
+      "name": "Omni Suite Commander MCP",
+      "category": "mcp-server",
+      "description": "Built-in Omni Suite cross-platform command runner, stateful PTY session manager, process controller, and lossless output compressor.",
+      "homepage": "https://github.com/omni-suite/omni-suite",
+      "package": "omni-suite",
+      "min_version": "1.3.0",
+      "tags": ["mcp", "omni", "omni-native", "shell", "pty", "terminal", "commander", "processes"],
+      "install": {
+        "command": "omni-commander",
+        "args": ["--transport", "stdio"],
+        "env": {}
+      },
+      "security_notes": "Pair with omni-guard rules to block destructive shell commands, secret echoes, and global TLS bypasses."
+    },
+    {
+      "id": "omni-bridge",
+      "name": "Omni Suite Multi-Agent Bridge MCP",
+      "category": "mcp-server",
+      "description": "Built-in Omni Suite cross-agent consultation and collaboration server bridging peer coding CLIs, 10-provider LLM routing, and scoped local OpenAPI workflows.",
+      "homepage": "https://github.com/omni-suite/omni-suite",
+      "package": "omni-suite",
+      "min_version": "1.3.0",
+      "tags": ["mcp", "omni", "omni-native", "bridge", "collaboration", "review", "routing", "multi-agent"],
+      "install": {
+        "command": "omni-bridge",
+        "args": ["--stdio"],
+        "env": {}
+      },
+      "security_notes": "Enforces OMNI_REVIEW_CHILD recursion guards and keeps provider API keys isolated in environment variables or $OMNI_HOME/.env."
+    },
+    {
+      "id": "mcp-everything-ref",
+      "name": "MCP Everything Reference Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol reference test server exercising tools, resources, prompts, sampling, roots, and logging primitives for protocol verification.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "@modelcontextprotocol/server-everything",
+      "min_version": "",
+      "tags": ["mcp", "reference", "testing", "protocol", "diagnostics", "official"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-everything"],
+        "env": {}
+      },
+      "security_notes": "Intended for local MCP client and gateway integration testing; disable in daily production profiles when not testing."
     },
     {
       "id": "hermes-agent",

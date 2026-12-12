@@ -1,11 +1,13 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 14 focused agent-engineering tools.
+(``omni-harness``) exposing 27 focused agent-engineering tools.
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,11 +16,13 @@ from urllib.parse import urlparse
 
 from . import __version__
 from .context_guard import OmniContextGuard, OmniDialectTranslator
-from .harness_engine import OmniHarnessEngine, detect_local_harnesses
+from .harness_engine import OmniHarnessEngine, _atomic_write_text, detect_local_harnesses
 from .token_reducer import OPTIMIZER_MODES, run_token_optimizer
 from .token_telemetry import get_summary as get_telemetry_summary
 
 PROTOCOL_VERSION = "2024-11-05"
+
+_SKILL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
 
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
@@ -188,6 +192,220 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": "Return harness version, workspace, OMNI_HOME, tool count, and telemetry summary.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "omni_pty_send",
+        "description": "Start a stateful interactive PTY/shell session or send input to an active session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["start", "send"]},
+                "session_id": {"type": "string"},
+                "command": {"type": "string"},
+                "data": {"type": "string"},
+                "cwd": {"type": "string"},
+                "env": {"type": "object"},
+                "append_newline": {"type": "boolean", "default": True},
+                "wait_ms": {"type": "integer", "default": 100},
+            },
+        },
+    },
+    {
+        "name": "omni_pty_read",
+        "description": "Read output, inspect status, or stop a stateful interactive PTY/shell session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["read", "status", "stop"], "default": "read"},
+                "session_id": {"type": "string"},
+                "max_chars": {"type": "integer", "default": 32000},
+                "wait_ms": {"type": "integer", "default": 200},
+                "from_start": {"type": "boolean", "default": False},
+                "force": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "omni_codex_apply_patch",
+        "description": "Apply a Codex V4A Begin/End Patch atomically within workspace boundaries with SHA-256 receipts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "patch_text": {"type": "string"},
+                "workspace_root": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+            "required": ["patch_text"],
+        },
+    },
+    {
+        "name": "omni_lcu_computer_use",
+        "description": "Run decoupled LCU computer-use actions (doctor, scale_coordinates, screenshot_som, screenshot, ocr, ui_tree, click, type, hotkey, window_list, clipboard).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "default": "doctor"},
+                "params": {"type": "object", "default": {}},
+            },
+        },
+    },
+    {
+        "name": "omni_computer_sense_and_act",
+        "description": "Route desktop sensing and motor actions (doctor, screenshot, ocr, ui_tree, telemetry, network, fs_snapshot, mouse, keyboard, window, clipboard) to SensoryEngine.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "doctor",
+                        "screenshot",
+                        "ocr",
+                        "ui_tree",
+                        "telemetry",
+                        "network",
+                        "fs_snapshot",
+                        "mouse",
+                        "keyboard",
+                        "window",
+                        "clipboard",
+                    ],
+                    "default": "doctor",
+                },
+                "params": {"type": "object", "default": {}},
+                "dry_run": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "omni_browser_harness",
+        "description": "Run decoupled browser harness actions (status, distill_dom, cdp_targets, fetch_distilled).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "default": "status"},
+                "params": {"type": "object", "default": {}},
+            },
+        },
+    },
+    {
+        "name": "omni_long_horizon_loop",
+        "description": "Manage persistent plan-act-verify-compact long-horizon execution ledgers under $OMNI_HOME/state/long_horizon/.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "default": "status"},
+                "params": {"type": "object", "default": {}},
+                "workspace_root": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_rea_deconstruct",
+        "description": "Inspect binaries, archives, Electron .asar files, and static analysis deconstruction playbooks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target_path": {"type": "string", "default": ""},
+                "action": {"type": "string", "default": "deconstruct"},
+                "max_files": {"type": "integer", "default": 500},
+                "query": {"type": "string", "default": ""},
+                "symptom": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 20},
+            },
+        },
+    },
+    {
+        "name": "omni_pixelworld_peap",
+        "description": "Track Plan-Execute-Assess-Polish (PEAP) convergence ledgers under $OMNI_HOME/state/peap/.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "default": "status"},
+                "params": {"type": "object", "default": {}},
+            },
+        },
+    },
+    {
+        "name": "omni_universal_bridge",
+        "description": "Cross-agent bridge actions: peers, consult, sync_instructions, env_discover, and portable_registry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["peers", "consult", "sync_instructions", "env_discover", "portable_registry"],
+                    "default": "peers",
+                },
+                "peer": {"type": "string", "default": "auto"},
+                "prompt": {"type": "string"},
+                "context": {"type": "string", "default": ""},
+                "mode": {"type": "string", "default": "review"},
+                "model": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+                "timeout": {"type": "integer", "default": 60},
+                "env_path": {"type": "string"},
+                "workspace_root": {"type": "string"},
+                "targets": {"type": "array", "items": {"type": "string"}},
+                "title": {"type": "string"},
+                "overwrite": {"type": "boolean", "default": False},
+                "output_path": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_skill_manage",
+        "description": "Manage bundled and custom SKILL.md playbooks (list, read, search, verify, install, create).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "read", "search", "verify", "install", "create"],
+                    "default": "list",
+                },
+                "name": {"type": "string"},
+                "query": {"type": "string", "default": ""},
+                "category": {"type": "string"},
+                "limit": {"type": "integer", "default": 20},
+                "target_dir": {"type": "string"},
+                "clients": {"type": "array", "items": {"type": "string"}},
+                "config_root": {"type": "string"},
+                "pack": {"type": "string", "default": "full"},
+                "overwrite": {"type": "boolean", "default": False},
+                "dry_run": {"type": "boolean", "default": False},
+                "description": {"type": "string"},
+                "body": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_harness_audit",
+        "description": "Run cross-harness parity audit across CLIs, masked providers, MCP profiles, skills, guard rules, catalog, and optional extras.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"env_path": {"type": "string"}},
+        },
+    },
+    {
+        "name": "omni_mode_model_control",
+        "description": "Inspect or switch MCP profiles and masked 10-provider model routing (status, providers, profiles, apply_profile).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["status", "providers", "profiles", "apply_profile"],
+                    "default": "status",
+                },
+                "profile": {"type": "string"},
+                "packs": {"type": "array", "items": {"type": "string"}},
+                "compact_gateway": {"type": "boolean"},
+                "dry_run": {"type": "boolean", "default": False},
+                "config_path": {"type": "string"},
+                "env_path": {"type": "string"},
+            },
+        },
+    },
 ]
 
 
@@ -197,6 +415,324 @@ class OmniHarnessServer:
     def __init__(self, workspace: Optional[str] = None, omni_home: Optional[str] = None) -> None:
         self.engine = OmniHarnessEngine(workspace=workspace, omni_home=omni_home)
         self.guard = OmniContextGuard()
+        self._pty_manager: Any = None
+        self._sensory: Any = None
+        self._universal_adapter: Any = None
+
+    def __enter__(self) -> "OmniHarnessServer":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._pty_manager is not None:
+            try:
+                self._pty_manager.close_all()
+            except Exception:
+                pass
+
+    def _get_pty_manager(self) -> Any:
+        if self._pty_manager is None:
+            from . import commander
+
+            self._pty_manager = commander.PtyManager(workspace=self.engine.workspace)
+        return self._pty_manager
+
+    def _get_sensory(self) -> Any:
+        if self._sensory is None:
+            from . import sensory
+
+            self._sensory = sensory.SensoryEngine(omni_home=self.engine.omni_home)
+        return self._sensory
+
+    def _get_universal_adapter(self) -> Any:
+        if self._universal_adapter is None:
+            from . import sensory
+
+            self._universal_adapter = sensory.UniversalAdapter(omni_home=self.engine.omni_home)
+        return self._universal_adapter
+
+    def _handle_pty_send(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        pty = self._get_pty_manager()
+        session_id = args.get("session_id")
+        action = str(args.get("action") or ("send" if session_id else "start")).strip().lower()
+        data = args.get("data", args.get("input"))
+
+        if action == "start" or not session_id:
+            started = pty.shell_start(
+                command=args.get("command"),
+                cwd=args.get("cwd"),
+                env=args.get("env"),
+                session_id=session_id,
+            )
+            if not started.get("ok") or data is None or str(data) == "":
+                return started
+            sent = pty.shell_send(
+                started["session_id"],
+                str(data),
+                append_newline=bool(args.get("append_newline", True)),
+                wait_ms=int(args.get("wait_ms", 100)),
+            )
+            return {**started, "send_result": sent}
+
+        if action == "send":
+            return pty.shell_send(
+                str(session_id),
+                str(data or ""),
+                append_newline=bool(args.get("append_newline", True)),
+                wait_ms=int(args.get("wait_ms", 100)),
+            )
+
+        return {"ok": False, "error": f"Unknown omni_pty_send action '{action}'"}
+
+    def _handle_pty_read(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        pty = self._get_pty_manager()
+        action = str(args.get("action", "read")).strip().lower()
+        session_id = args.get("session_id")
+        if action == "status":
+            return pty.shell_status(session_id=session_id)
+        if action == "stop":
+            if not session_id:
+                return {"ok": False, "error": "session_id is required for action='stop'"}
+            return pty.shell_stop(str(session_id), force=bool(args.get("force", False)))
+        if action == "read":
+            if not session_id:
+                return {"ok": False, "error": "session_id is required for action='read'"}
+            return pty.shell_read(
+                str(session_id),
+                max_chars=int(args.get("max_chars", 32_000)),
+                wait_ms=int(args.get("wait_ms", 200)),
+                from_start=bool(args.get("from_start", False)),
+            )
+        return {"ok": False, "error": f"Unknown omni_pty_read action '{action}'"}
+
+    def _handle_sense_and_act(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(args.get("action", "doctor")).strip().lower()
+        params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        dry_run = bool(args.get("dry_run", params.get("dry_run", False)))
+        engine = self._get_sensory()
+
+        if action == "doctor":
+            caps = engine.vision_capabilities()
+            return {"ok": True, **caps} if isinstance(caps, dict) else {"ok": True, "capabilities": caps}
+        if action == "screenshot":
+            return engine.vision_capture(
+                monitor=int(params.get("monitor", 1)),
+                region=params.get("region"),
+                window_title=params.get("window_title"),
+                return_base64=bool(params.get("return_base64", False)),
+                output_path=params.get("output_path"),
+            )
+        if action == "ocr":
+            return engine.vision_ocr(
+                image_path=params.get("image_path"),
+                monitor=int(params.get("monitor", 1)),
+            )
+        if action == "ui_tree":
+            return engine.vision_ui_tree(
+                window_title=params.get("window_title"),
+                max_depth=int(params.get("max_depth", 4)),
+            )
+        if action == "telemetry":
+            return engine.proprioception_telemetry()
+        if action == "network":
+            return engine.magnetoreception_network(
+                probe_hosts=params.get("probe_hosts"),
+                ports=params.get("ports"),
+            )
+        if action == "fs_snapshot":
+            snap_path = params.get("path") or str(self.engine.workspace)
+            return engine.filesystem_watch_snapshot(
+                snap_path,
+                snapshot_name=str(params.get("snapshot_name", "default")),
+                compare=bool(params.get("compare", True)),
+            )
+        if action == "mouse":
+            return engine.motor_mouse(
+                action=str(params.get("action", "status")),
+                x=params.get("x"),
+                y=params.get("y"),
+                button=str(params.get("button", "left")),
+                clicks=int(params.get("clicks", 1)),
+                dx=int(params.get("dx", 0)),
+                dy=int(params.get("dy", 0)),
+                dry_run=dry_run,
+            )
+        if action == "keyboard":
+            return engine.motor_keyboard(
+                action=str(params.get("action", "type")),
+                text=str(params.get("text", "")),
+                keys=params.get("keys"),
+                dry_run=dry_run,
+            )
+        if action == "window":
+            sig = inspect.signature(engine.motor_window)
+            kwargs: Dict[str, Any] = {
+                "action": str(params.get("action", "list")),
+                "title": params.get("title"),
+                "x": params.get("x"),
+                "y": params.get("y"),
+                "width": params.get("width"),
+                "height": params.get("height"),
+            }
+            if "dry_run" in sig.parameters:
+                kwargs["dry_run"] = dry_run
+            return engine.motor_window(**kwargs)
+        if action == "clipboard":
+            sig = inspect.signature(engine.motor_clipboard)
+            kwargs = {
+                "action": str(params.get("action", "read")),
+                "text": params.get("text"),
+            }
+            if "dry_run" in sig.parameters:
+                kwargs["dry_run"] = dry_run
+            return engine.motor_clipboard(**kwargs)
+        return {"ok": False, "error": f"Unknown omni_computer_sense_and_act action '{action}'"}
+
+    def _handle_universal_bridge(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        action = str(args.get("action", "peers")).strip().lower()
+        if action == "peers":
+            from . import peer_bridge
+
+            return peer_bridge.detect_peer_agents(env_path=args.get("env_path"))
+        if action == "consult":
+            from . import peer_bridge
+
+            return peer_bridge.consult_peer(
+                str(args.get("peer", "auto")),
+                str(args.get("prompt", "")),
+                context=str(args.get("context", "")),
+                mode=str(args.get("mode", "review")),
+                model=args.get("model"),
+                dry_run=bool(args.get("dry_run", False)),
+                timeout=int(args.get("timeout", 60)),
+                env_path=args.get("env_path"),
+                omni_home=self.engine.omni_home,
+            )
+        if action == "sync_instructions":
+            from . import peer_bridge
+
+            ws = args.get("workspace_root") or str(self.engine.workspace)
+            raw_targets = args.get("targets")
+            targets = tuple(raw_targets) if isinstance(raw_targets, (list, tuple)) and raw_targets else ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+            return peer_bridge.sync_agent_instructions(
+                ws,
+                targets=targets,
+                title=str(args.get("title") or "Omni Workspace Agent Instructions"),
+                overwrite=bool(args.get("overwrite", False)),
+                dry_run=bool(args.get("dry_run", False)),
+            )
+        if action == "env_discover":
+            return self._get_universal_adapter().universal_env_discover()
+        if action == "portable_registry":
+            return self._get_universal_adapter().universal_portable_registry(output_path=args.get("output_path"))
+        return {"ok": False, "error": f"Unknown omni_universal_bridge action '{action}'"}
+
+    def _handle_skill_manage(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import starter_skills
+
+        action = str(args.get("action", "list")).strip().lower()
+        if action == "list":
+            sig = inspect.signature(starter_skills.list_starter_skills)
+            if "category" in sig.parameters and args.get("category"):
+                skills = starter_skills.list_starter_skills(category=args.get("category"))
+            else:
+                skills = starter_skills.list_starter_skills()
+            return {"ok": True, "count": len(skills), "skills": skills}
+        if action == "read":
+            return starter_skills.read_starter_skill(str(args.get("name", "")))
+        if action == "search":
+            return starter_skills.search_starter_skills(
+                str(args.get("query", "")),
+                limit=int(args.get("limit", 20)),
+            )
+        if action == "verify":
+            return starter_skills.verify_skills_dir(args.get("target_dir"))
+        if action == "install":
+            sig = inspect.signature(starter_skills.install_starter_skills)
+            kwargs: Dict[str, Any] = {
+                "target_dir": args.get("target_dir"),
+                "clients": args.get("clients") or (),
+                "config_root": args.get("config_root"),
+                "overwrite": bool(args.get("overwrite", False)),
+                "dry_run": bool(args.get("dry_run", False)),
+            }
+            if "pack" in sig.parameters and args.get("pack") is not None:
+                kwargs["pack"] = str(args.get("pack"))
+            return starter_skills.install_starter_skills(**kwargs)
+        if action == "create":
+            name = str(args.get("name", "")).strip()
+            description = str(args.get("description", "")).strip()
+            body = str(args.get("body", "")).strip()
+            category = str(args.get("category") or "custom").strip()
+            target_dir = args.get("target_dir") or str(self.engine.skills_dir)
+            overwrite = bool(args.get("overwrite", False))
+            if hasattr(starter_skills, "create_custom_skill"):
+                return starter_skills.create_custom_skill(
+                    name,
+                    description,
+                    body,
+                    category=category,
+                    target_dir=target_dir,
+                    overwrite=overwrite,
+                )
+            # Clean pure-stdlib fallback if create_custom_skill is not yet present
+            if not _SKILL_SLUG_RE.match(name):
+                return {"ok": False, "error": f"Invalid skill slug '{name}'. Must match ^[a-z0-9][a-z0-9-]{{1,63}}$."}
+            if not description or not body:
+                return {"ok": False, "error": "Both 'description' and 'body' are required to create a skill."}
+            dest_root = Path(target_dir).expanduser().resolve()
+            dest_md = (dest_root / name / "SKILL.md").resolve()
+            try:
+                dest_md.relative_to(dest_root)
+            except ValueError:
+                return {"ok": False, "error": "Target skill path escapes destination directory."}
+            if dest_md.is_file() and not overwrite:
+                return {"ok": False, "error": f"Skill '{name}' already exists at {dest_md}; pass overwrite=True."}
+            content = (
+                f"---\nname: {name}\ndescription: {description}\ncategory: {category}\nlicense: MIT\n---\n\n{body}\n"
+            )
+            _atomic_write_text(dest_md, content)
+            return {"ok": True, "name": name, "category": category, "path": str(dest_md)}
+        return {"ok": False, "error": f"Unknown omni_skill_manage action '{action}'"}
+
+    def _handle_mode_model_control(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import collaboration, mcp_profiles
+
+        action = str(args.get("action", "status")).strip().lower()
+        config_path = args.get("config_path")
+        env_path = args.get("env_path")
+
+        if action == "status":
+            prof = mcp_profiles.get_profile_status(config_path=config_path)
+            prov = collaboration.list_providers(env_path=env_path)
+            return {
+                "ok": True,
+                "mcp_profile": prof,
+                "providers": {
+                    "active_provider": prov["active_provider"],
+                    "configured_count": prov["configured_count"],
+                    "provider_count": prov["provider_count"],
+                    "configured_providers": prov["configured_providers"],
+                },
+            }
+        if action == "providers":
+            return collaboration.list_providers(env_path=env_path)
+        if action == "profiles":
+            return {"ok": True, **mcp_profiles.list_profiles(config_path=config_path)}
+        if action == "apply_profile":
+            profile = str(args.get("profile") or "").strip()
+            if not profile:
+                return {"ok": False, "error": "profile is required for action='apply_profile'"}
+            return mcp_profiles.apply_profile(
+                profile,
+                packs=args.get("packs"),
+                compact_gateway=args.get("compact_gateway"),
+                dry_run=bool(args.get("dry_run", False)),
+                config_path=config_path,
+            )
+        return {"ok": False, "error": f"Unknown omni_mode_model_control action '{action}'"}
 
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
@@ -292,8 +828,81 @@ class OmniHarnessServer:
                 "workspace": str(self.engine.workspace),
                 "omni_home": str(self.engine.omni_home),
                 "tool_count": len(TOOL_DEFINITIONS),
+                "tools": [t["name"] for t in TOOL_DEFINITIONS],
                 "telemetry": get_telemetry_summary(recent_limit=5, include_mcp_profile=False),
             }
+
+        # --- v1.3.0 Expanded Tools (15..27) ---
+        if name == "omni_pty_send":
+            return self._handle_pty_send(args)
+        if name == "omni_pty_read":
+            return self._handle_pty_read(args)
+        if name == "omni_codex_apply_patch":
+            from . import decoupled
+
+            ws = args.get("workspace_root") or str(self.engine.workspace)
+            patch_text = str(args.get("patch_text") if "patch_text" in args else args.get("patch", ""))
+            try:
+                return decoupled.codex_apply_patch(ws, patch_text, dry_run=bool(args.get("dry_run", False)))
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+        if name == "omni_lcu_computer_use":
+            from . import decoupled
+
+            action = str(args.get("action", "doctor"))
+            params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+            for k, v in args.items():
+                if k not in ("action", "params") and k not in params:
+                    params[k] = v
+            return decoupled.lcu_computer_use(action=action, params=params, sensory=self._get_sensory())
+        if name == "omni_computer_sense_and_act":
+            return self._handle_sense_and_act(args)
+        if name == "omni_browser_harness":
+            from . import decoupled
+
+            action = str(args.get("action", "status"))
+            params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+            for k, v in args.items():
+                if k not in ("action", "params") and k not in params:
+                    params[k] = v
+            try:
+                return decoupled.browser_harness_action(action=action, params=params)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+        if name == "omni_long_horizon_loop":
+            from . import decoupled
+
+            ws = args.get("workspace_root") or str(self.engine.workspace)
+            action = str(args.get("action", "status"))
+            params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+            return decoupled.long_horizon_loop(ws, action=action, params=params, omni_home=self.engine.omni_home)
+        if name == "omni_rea_deconstruct":
+            from . import decoupled
+
+            return decoupled.rea_deconstruct(
+                target_path=str(args.get("target_path", "")),
+                action=str(args.get("action", "deconstruct")),
+                max_files=int(args.get("max_files", 500)),
+                query=str(args.get("query", "")),
+                symptom=str(args.get("symptom", "")),
+                limit=int(args.get("limit", 20)),
+            )
+        if name == "omni_pixelworld_peap":
+            from . import decoupled
+
+            action = str(args.get("action", "status"))
+            params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+            return decoupled.pixelworld_peap(action=action, params=params, omni_home=self.engine.omni_home)
+        if name == "omni_universal_bridge":
+            return self._handle_universal_bridge(args)
+        if name == "omni_skill_manage":
+            return self._handle_skill_manage(args)
+        if name == "omni_harness_audit":
+            from . import peer_bridge
+
+            return peer_bridge.audit_harnesses(omni_home=self.engine.omni_home, env_path=args.get("env_path"))
+        if name == "omni_mode_model_control":
+            return self._handle_mode_model_control(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 
@@ -338,17 +947,19 @@ class OmniHarnessServer:
         except Exception as exc:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}}
 
-    def build_openapi_spec(self) -> Dict[str, Any]:
+    def build_openapi_spec(self, server_url: str = "http://127.0.0.1:8765") -> Dict[str, Any]:
         paths: Dict[str, Any] = {
             "/health": {
                 "get": {
+                    "operationId": "healthCheck",
                     "summary": "Health check",
                     "responses": {"200": {"description": "Server healthy"}},
                 }
             },
             "/api/v1/tools": {
                 "get": {
-                    "summary": "List available harness tools",
+                    "operationId": "listHarnessTools",
+                    "summary": f"List all {len(TOOL_DEFINITIONS)} available harness tools",
                     "responses": {"200": {"description": "Tool catalog"}},
                 }
             },
@@ -362,12 +973,22 @@ class OmniHarnessServer:
                         "required": False,
                         "content": {"application/json": {"schema": tool["inputSchema"]}},
                     },
-                    "responses": {"200": {"description": "Tool execution result"}},
+                    "responses": {
+                        "200": {
+                            "description": "Tool execution result",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"type": "object", "additionalProperties": True}
+                                }
+                            },
+                        }
+                    },
                 }
             }
         return {
             "openapi": "3.1.0",
             "info": {"title": "Omni Suite Harness API", "version": __version__},
+            "servers": [{"url": (server_url or "http://127.0.0.1:8765").rstrip("/")}],
             "paths": paths,
         }
 
@@ -378,36 +999,39 @@ class OmniHarnessServer:
     ) -> int:
         reader = in_stream or sys.stdin.buffer
         writer = out_stream or sys.stdout.buffer
-        while True:
-            line = reader.readline()
-            if not line:
-                break
-            stripped = line.strip()
-            if not stripped:
-                continue
-            use_cl = False
-            if stripped.lower().startswith(b"content-length:"):
-                use_cl = True
-                length = int(stripped.split(b":", 1)[1].strip())
-                while True:
-                    hdr = reader.readline()
-                    if not hdr or hdr in (b"\r\n", b"\n"):
-                        break
-                raw_body = reader.read(length)
-            else:
-                raw_body = stripped
-            try:
-                msg = json.loads(raw_body.decode("utf-8", errors="replace"))
-            except json.JSONDecodeError:
-                err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
-                self._emit(writer, err, use_cl)
-                continue
-            if not isinstance(msg, dict):
-                continue
-            resp = self.handle_jsonrpc(msg)
-            if resp is not None:
-                self._emit(writer, resp, use_cl)
-        return 0
+        try:
+            while True:
+                line = reader.readline()
+                if not line:
+                    break
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                use_cl = False
+                if stripped.lower().startswith(b"content-length:"):
+                    use_cl = True
+                    length = int(stripped.split(b":", 1)[1].strip())
+                    while True:
+                        hdr = reader.readline()
+                        if not hdr or hdr in (b"\r\n", b"\n"):
+                            break
+                    raw_body = reader.read(length)
+                else:
+                    raw_body = stripped
+                try:
+                    msg = json.loads(raw_body.decode("utf-8", errors="replace"))
+                except json.JSONDecodeError:
+                    err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+                    self._emit(writer, err, use_cl)
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                resp = self.handle_jsonrpc(msg)
+                if resp is not None:
+                    self._emit(writer, resp, use_cl)
+            return 0
+        finally:
+            self.close()
 
     @staticmethod
     def _emit(writer: BinaryIO, payload: Dict[str, Any], use_cl: bool) -> None:
@@ -447,9 +1071,11 @@ class OmniHarnessServer:
                         },
                     )
                 elif parsed.path == "/openapi.json":
-                    self._send_json(200, parent.build_openapi_spec())
+                    host_hdr = self.headers.get("Host", "").strip()
+                    srv_url = f"http://{host_hdr}" if host_hdr else f"http://{host}:{port}"
+                    self._send_json(200, parent.build_openapi_spec(server_url=srv_url))
                 elif parsed.path == "/api/v1/tools":
-                    self._send_json(200, {"ok": True, "tools": TOOL_DEFINITIONS})
+                    self._send_json(200, {"ok": True, "count": len(TOOL_DEFINITIONS), "tools": TOOL_DEFINITIONS})
                 else:
                     self._send_json(404, {"ok": False, "error": "Not found"})
 
@@ -486,9 +1112,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--workspace", default=None)
+    parser.add_argument("--omni-home", default=None, dest="omni_home")
+    parser.add_argument("--list-tools", action="store_true", dest="list_tools")
+    parser.add_argument("--openapi", action="store_true")
+    parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
 
-    server = OmniHarnessServer(workspace=args.workspace)
+    server = OmniHarnessServer(workspace=args.workspace, omni_home=args.omni_home)
+    if args.list_tools:
+        try:
+            if args.as_json:
+                print(json.dumps({"ok": True, "count": len(TOOL_DEFINITIONS), "tools": TOOL_DEFINITIONS}, indent=2))
+            else:
+                print(f"Omni Harness tools ({len(TOOL_DEFINITIONS)}):")
+                for tool in TOOL_DEFINITIONS:
+                    print(f"  - {tool['name']}: {tool['description']}")
+            return 0
+        finally:
+            server.close()
+
+    if args.openapi:
+        try:
+            print(json.dumps(server.build_openapi_spec(server_url=f"http://{args.host}:{args.port}"), indent=2))
+            return 0
+        finally:
+            server.close()
+
     if args.transport == "stdio":
         return server.serve_stdio()
 
@@ -499,6 +1148,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     finally:
         httpd.server_close()
+        server.close()
     return 0
 
 

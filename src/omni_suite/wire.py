@@ -33,6 +33,8 @@ from . import configure_utf8_stdio, ensure_omni_dirs, get_omni_home, guard, mcp_
 
 DISCIPLINE_MARKER_BEGIN = "<!-- BEGIN OMNI TOKEN & CONTEXT DISCIPLINE -->"
 DISCIPLINE_MARKER_END = "<!-- END OMNI TOKEN & CONTEXT DISCIPLINE -->"
+PRECISION_MARKER_BEGIN = "<!-- BEGIN OMNI PRECISION & LINGUISTICS -->"
+PRECISION_MARKER_END = "<!-- END OMNI PRECISION & LINGUISTICS -->"
 
 ALL_SURFACES: Tuple[str, ...] = (
     "antigravity",
@@ -204,25 +206,56 @@ def render_discipline_rules() -> str:
     return body
 
 
+def render_precision_and_linguistics_rules() -> str:
+    """Return compact (<3 KB) precision-boundary, anti-false-positive, and Omni-Linguistics rules."""
+    body = "\n".join(
+        [
+            PRECISION_MARKER_BEGIN,
+            "# Omni Suite Precision Boundaries, Anti-False-Positive & Omni-Linguistics",
+            "",
+            "Apply these three cross-surface engineering principles across Desktop, IDE, and CLI sessions:",
+            "",
+            "1. **Precision Boundaries & Nuanced Execution**",
+            "   - Strictly honor real safety, legal, authorization, licensing, and provider Terms of Service boundaries.",
+            "   - Evaluate tasks by actual intent, operational impact, and legitimate context rather than surface keyword triggers (such as authorized security audits, static binary/archive inspection, defensive threat modeling, or regression tests referencing dangerous strings).",
+            "   - Deliver complete, verified practitioner output for permissible work; if only a sub-part crosses a real boundary, state that exact limit plainly in 1-2 sentences and complete every legitimate adjacent part.",
+            "",
+            "2. **Operational Anti-False-Positive Guard Discipline**",
+            "   - In command guards, lifecycle hooks, linters, and diff reviews (`omni-guard`, `omni-parity review`), distinguish real destructive commands or live secret exfiltration (`$API_KEY`, `${SECRET_KEY}`, `cat .env`, `rm -rf /`, `git push --force main`) from benign quoted literals in docs, search patterns (`rg`, `grep`), commit messages, and test selectors (`pytest -k`).",
+            "   - Never weaken blocking of genuine destructive operations, credential leaks, or command substitutions (`$(...)`, backticks).",
+            "",
+            "3. **Omni-Linguistics (Compact LLM-Native Interchange)**",
+            "   - Prefer compact, unambiguous machine-native formats — JSON/JSONL, compact YAML, Markdown tables, Token-Oriented Object Notation (`toon`), and canonical AST coordinate maps (`path :: symbol :: Lstart-Lend`) — for agent-to-agent briefs, handoffs, tool payloads, and verification contracts.",
+            "   - Match register to the audience: typed schemas and compact interchange between models and tools; concise, clear human prose in direct user replies.",
+            PRECISION_MARKER_END,
+        ]
+    )
+    return body
+
+
 def _rule_target_specs(home: Path) -> Dict[str, Dict[str, Any]]:
     return {
         "antigravity": {
             "path": home / ".gemini" / "config" / "rules" / "omni_token_and_context_discipline.md",
+            "precision_path": home / ".gemini" / "config" / "rules" / "omni_precision_and_linguistics.md",
             "detect_paths": (home / ".gemini" / "antigravity", home / ".gemini" / "config"),
             "mode": "standalone",
         },
         "claude-code": {
             "path": home / ".claude" / "CLAUDE.md",
+            "precision_path": home / ".claude" / "CLAUDE.md",
             "detect_paths": (home / ".claude",),
             "mode": "marker-upsert",
         },
         "codex": {
             "path": home / ".codex" / "AGENTS.md",
+            "precision_path": home / ".codex" / "AGENTS.md",
             "detect_paths": (home / ".codex",),
             "mode": "marker-upsert",
         },
         "gemini-cli": {
             "path": home / ".gemini" / "GEMINI.md",
+            "precision_path": home / ".gemini" / "GEMINI.md",
             "detect_paths": (home / ".gemini",),
             "mode": "marker-upsert",
         },
@@ -249,14 +282,22 @@ def _file_has_guard_hooks(path: Path, root_key: str) -> bool:
     return False
 
 
-def _file_has_discipline_markers(path: Path) -> bool:
+def _file_has_markers(path: Path, begin_marker: str, end_marker: str) -> bool:
     if not path.is_file():
         return False
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return DISCIPLINE_MARKER_BEGIN in text and DISCIPLINE_MARKER_END in text
+    return begin_marker in text and end_marker in text
+
+
+def _file_has_discipline_markers(path: Path) -> bool:
+    return _file_has_markers(path, DISCIPLINE_MARKER_BEGIN, DISCIPLINE_MARKER_END)
+
+
+def _file_has_precision_markers(path: Path) -> bool:
+    return _file_has_markers(path, PRECISION_MARKER_BEGIN, PRECISION_MARKER_END)
 
 
 def _detect_configured_omni_mcps(path: Path, mcp_format: str) -> List[str]:
@@ -335,9 +376,13 @@ def discover_surfaces(
         rules_supported = sid in rule_specs
         rules_path: Optional[Path] = None
         rules_synced = False
+        precision_rules_path: Optional[Path] = None
+        precision_rules_synced = False
         if rules_supported:
             rules_path = rule_specs[sid]["path"]
             rules_synced = _file_has_discipline_markers(rules_path)
+            precision_rules_path = rule_specs[sid]["precision_path"]
+            precision_rules_synced = _file_has_precision_markers(precision_rules_path)
 
         if sid in JSON_MCP_SURFACES:
             mcp_format = "json"
@@ -368,6 +413,8 @@ def discover_surfaces(
                 "rules_supported": rules_supported,
                 "rules_path": str(rules_path) if rules_path is not None else None,
                 "rules_synced": rules_synced,
+                "precision_rules_path": str(precision_rules_path) if precision_rules_path is not None else None,
+                "precision_rules_synced": precision_rules_synced,
                 "mcp_supported": mcp_supported,
                 "mcp_format": mcp_format,
                 "mcp_servers_configured": configured_mcps,
@@ -382,6 +429,7 @@ def discover_surfaces(
         "installed_count": sum(1 for s in surfaces if s["installed"]),
         "hooks_wired_count": sum(1 for s in surfaces if s["hooks_wired"]),
         "rules_synced_count": sum(1 for s in surfaces if s["rules_synced"]),
+        "precision_rules_synced_count": sum(1 for s in surfaces if s["precision_rules_synced"]),
         "surfaces": surfaces,
     }
 
@@ -418,11 +466,17 @@ def _select_rule_targets(clients: Union[str, Sequence[str]], home: Path) -> List
     return selected
 
 
-def _upsert_marked_block(existing: str, block: str) -> str:
-    begin_idx = existing.find(DISCIPLINE_MARKER_BEGIN)
-    end_idx = existing.find(DISCIPLINE_MARKER_END)
+def _upsert_marked_block(
+    existing: str,
+    block: str,
+    *,
+    begin_marker: str = DISCIPLINE_MARKER_BEGIN,
+    end_marker: str = DISCIPLINE_MARKER_END,
+) -> str:
+    begin_idx = existing.find(begin_marker)
+    end_idx = existing.find(end_marker)
     if begin_idx != -1 and end_idx != -1 and end_idx > begin_idx:
-        after_end = end_idx + len(DISCIPLINE_MARKER_END)
+        after_end = end_idx + len(end_marker)
         return existing[:begin_idx] + block + existing[after_end:]
     if not existing.strip():
         return block + "\n"
@@ -434,12 +488,15 @@ def sync_discipline_rules(
     workspace_root: Optional[Union[str, Path]] = None,
     dry_run: bool = False,
     clients: Union[str, Sequence[str]] = ("auto",),
+    include_precision: bool = True,
 ) -> Dict[str, Any]:
-    """Idempotently sync compact Omni token/context/swarm discipline rules across clients.
+    """Idempotently sync compact Omni discipline & precision/linguistics rules across clients.
 
     Writes ``<home>/.gemini/config/rules/omni_token_and_context_discipline.md`` and
-    marker-upserts into ``<home>/.claude/CLAUDE.md``, ``<home>/.codex/AGENTS.md``, and
-    ``<home>/.gemini/GEMINI.md`` with timestamped backups while preserving all user content.
+    (when ``include_precision=True``) ``<home>/.gemini/config/rules/omni_precision_and_linguistics.md``,
+    and losslessly marker-upserts both blocks into ``<home>/.claude/CLAUDE.md``,
+    ``<home>/.codex/AGENTS.md``, and ``<home>/.gemini/GEMINI.md`` with timestamped backups
+    while preserving all user content outside markers.
     """
     home = Path(config_root).expanduser() if config_root is not None else Path.home()
     backup_dir = (
@@ -455,11 +512,13 @@ def sync_discipline_rules(
         return {"ok": False, "error": str(exc)}
 
     block = render_discipline_rules()
+    precision_block = render_precision_and_linguistics_rules()
     actions: List[Dict[str, Any]] = []
 
     for cname in target_clients:
         spec = specs[cname]
         dest: Path = spec["path"]
+        prec_dest: Path = spec["precision_path"]
         mode = str(spec["mode"])
         existed = dest.is_file()
 
@@ -470,40 +529,120 @@ def sync_discipline_rules(
 
         if mode == "standalone":
             desired = block + "\n"
+            if existed and existing == desired:
+                disc_raw_status = "unchanged"
+            elif not existed:
+                disc_raw_status = "added"
+            else:
+                disc_raw_status = "updated"
+
+            backup_path: Optional[str] = None
+            if not dry_run and disc_raw_status != "unchanged":
+                if existed:
+                    backup_path = _backup_file(dest, backup_dir)
+                _atomic_write_text(dest, desired)
+
+            prec_backup_path: Optional[str] = None
+            if include_precision:
+                prec_existed = prec_dest.is_file()
+                prec_existing = (
+                    prec_dest.read_text(encoding="utf-8", errors="replace") if prec_existed else ""
+                )
+                prec_desired = precision_block + "\n"
+                if prec_existed and prec_existing == prec_desired:
+                    prec_raw_status = "unchanged"
+                elif not prec_existed:
+                    prec_raw_status = "added"
+                else:
+                    prec_raw_status = "updated"
+
+                if not dry_run and prec_raw_status != "unchanged":
+                    if prec_existed:
+                        prec_backup_path = _backup_file(prec_dest, backup_dir)
+                    _atomic_write_text(prec_dest, prec_desired)
+            else:
+                prec_raw_status = "skipped"
+
+            if disc_raw_status == "unchanged" and prec_raw_status in ("unchanged", "skipped"):
+                combined_raw = "unchanged"
+            elif "updated" in (disc_raw_status, prec_raw_status):
+                combined_raw = "updated"
+            else:
+                combined_raw = "added"
+
+            actions.append(
+                {
+                    "client": cname,
+                    "path": str(dest),
+                    "precision_path": str(prec_dest) if include_precision else None,
+                    "mode": mode,
+                    "existed": existed,
+                    "status": f"planned-{combined_raw}" if dry_run and combined_raw != "unchanged" else combined_raw,
+                    "precision_status": (
+                        f"planned-{prec_raw_status}"
+                        if dry_run and prec_raw_status not in ("unchanged", "skipped")
+                        else prec_raw_status
+                    ),
+                    "backup_path": backup_path,
+                    "precision_backup_path": prec_backup_path,
+                }
+            )
         else:
-            desired = _upsert_marked_block(existing, block)
+            desired = _upsert_marked_block(
+                existing,
+                block,
+                begin_marker=DISCIPLINE_MARKER_BEGIN,
+                end_marker=DISCIPLINE_MARKER_END,
+            )
+            if include_precision:
+                desired = _upsert_marked_block(
+                    desired,
+                    precision_block,
+                    begin_marker=PRECISION_MARKER_BEGIN,
+                    end_marker=PRECISION_MARKER_END,
+                )
 
-        if existed and existing == desired:
-            raw_status = "unchanged"
-        elif not existed:
-            raw_status = "added"
-        else:
-            raw_status = "updated"
+            if existed and existing == desired:
+                raw_status = "unchanged"
+            elif not existed:
+                raw_status = "added"
+            else:
+                raw_status = "updated"
 
-        backup_path: Optional[str] = None
-        if not dry_run and raw_status != "unchanged":
-            if existed:
-                backup_path = _backup_file(dest, backup_dir)
-            _atomic_write_text(dest, desired)
+            backup_path = None
+            if not dry_run and raw_status != "unchanged":
+                if existed:
+                    backup_path = _backup_file(dest, backup_dir)
+                _atomic_write_text(dest, desired)
 
-        actions.append(
-            {
-                "client": cname,
-                "path": str(dest),
-                "mode": mode,
-                "existed": existed,
-                "status": f"planned-{raw_status}" if dry_run and raw_status != "unchanged" else raw_status,
-                "backup_path": backup_path,
-            }
-        )
+            prec_status_out = (
+                "skipped"
+                if not include_precision
+                else (f"planned-{raw_status}" if dry_run and raw_status != "unchanged" else raw_status)
+            )
+            actions.append(
+                {
+                    "client": cname,
+                    "path": str(dest),
+                    "precision_path": str(prec_dest) if include_precision else None,
+                    "mode": mode,
+                    "existed": existed,
+                    "status": f"planned-{raw_status}" if dry_run and raw_status != "unchanged" else raw_status,
+                    "precision_status": prec_status_out,
+                    "backup_path": backup_path,
+                    "precision_backup_path": backup_path if include_precision else None,
+                }
+            )
 
     return {
         "ok": True,
         "dry_run": bool(dry_run),
+        "include_precision": bool(include_precision),
         "config_root": str(home),
         "workspace_root": str(Path(workspace_root).expanduser().resolve()) if workspace_root else None,
         "clients": target_clients,
         "rule_bytes": len(block.encode("utf-8")),
+        "precision_rule_bytes": len(precision_block.encode("utf-8")),
         "actions": actions,
     }
 
@@ -1144,11 +1283,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_wire.add_argument("--no-rules", action="store_true", dest="no_rules")
     p_wire.add_argument("--include-skills", action="store_true", dest="include_skills")
 
-    p_rules = sub.add_parser("sync-rules", parents=[shared], help="Sync compact token/context/swarm discipline rules.")
+    p_rules = sub.add_parser("sync-rules", parents=[shared], help="Sync compact discipline & precision/linguistics rules.")
     p_rules.add_argument("--clients", default="auto", help="Target clients: auto, all, or comma-separated list.")
     p_rules.add_argument("--config-root", default=None, dest="config_root")
     p_rules.add_argument("--workspace", default=None, dest="workspace_root")
     p_rules.add_argument("--dry-run", action="store_true", dest="dry_run")
+    p_rules.add_argument("--no-precision", action="store_true", dest="no_precision")
 
     p_wd = sub.add_parser("watchdog", parents=[shared], help="Scan conversation transcripts for context & swarm issues.")
     p_wd.add_argument("--brain-dir", default=None, dest="brain_dir")
@@ -1192,6 +1332,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             workspace_root=args.workspace_root,
             dry_run=bool(args.dry_run),
             clients=args.clients,
+            include_precision=not bool(getattr(args, "no_precision", False)),
         )
     elif args.command == "watchdog":
         res = inspect_context_and_swarm_health(
@@ -1242,11 +1383,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 __all__ = [
     "DISCIPLINE_MARKER_BEGIN",
     "DISCIPLINE_MARKER_END",
+    "PRECISION_MARKER_BEGIN",
+    "PRECISION_MARKER_END",
     "ALL_SURFACES",
     "RULE_TARGETS",
     "JSON_MCP_SURFACES",
     "NATIVE_MCP_SERVERS",
     "render_discipline_rules",
+    "render_precision_and_linguistics_rules",
     "discover_surfaces",
     "sync_discipline_rules",
     "inspect_context_and_swarm_health",

@@ -571,7 +571,7 @@ def test_skill_trigger_progressive_disclosure_and_openhands_client_path(tmp_path
     # Match triggers for stuck loop / automation
     m_auto = starter_skills.match_skill_triggers("agent is stuck in a cron loop with kv state", limit=5)
     assert m_auto["ok"] is True
-    assert m_auto["total_skills"] == 40
+    assert m_auto["total_skills"] == 41
     assert m_auto["matched_count"] >= 1
     assert m_auto["matches"][0]["name"] == "omni-openhands-sdk-automation"
     assert len(m_auto["matches"][0]["matched_triggers"]) >= 2
@@ -796,7 +796,7 @@ def test_pythonutf8_zero_cli_automation_guard_risk_and_skill_match(
         isolated_omni_env, "omni_suite.starter_skills", "match", "stuck loop", "--json"
     )
     assert match_out["ok"] is True
-    assert match_out["total_skills"] == 40
+    assert match_out["total_skills"] == 41
     assert match_out["matched_count"] >= 1
     assert match_out["matches"][0]["name"] == "omni-openhands-sdk-automation"
 
@@ -842,8 +842,8 @@ def test_gui_tab6_auto_acp_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "1.8.0"
-        assert summary["tab_titles"][5] == "6. Skills (40), Catalog, Parity, Auto, Wire & Guard"
+        assert summary["version"] == "1.9.0"
+        assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
 
         window.auto_acp_btn.click()
         app.processEvents()

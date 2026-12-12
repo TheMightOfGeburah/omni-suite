@@ -37,7 +37,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from . import configure_utf8_stdio, get_omni_home
+from . import configure_utf8_stdio, get_omni_home, interchange
 
 HARNESS_COMPONENTS: Tuple[str, ...] = (
     "system_prompt",
@@ -1879,6 +1879,20 @@ def propose_probe_compose(
     return result
 
 
+def format_structured_interchange(data: Any, fmt: str = "toon") -> str:
+    """Render structured data into a compact LLM-native interchange format."""
+    return interchange.render_interchange(data, fmt=fmt)
+
+
+def extract_symbol_map(
+    file_path: Union[str, Path],
+    *,
+    rel_to: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Extract canonical ``path :: symbol :: Lstart-Lend`` coordinates from a Python file."""
+    return interchange.extract_python_symbol_map(file_path, rel_to=rel_to)
+
+
 def _parse_json_arg(raw: Optional[str], arg_name: str) -> Any:
     if raw is None or not str(raw).strip():
         return None
@@ -1888,7 +1902,15 @@ def _parse_json_arg(raw: Optional[str], arg_name: str) -> Any:
         raise ValueError(f"Invalid JSON passed to {arg_name}: {exc}") from exc
 
 
-def _print_result(payload: Dict[str, Any], *, as_json: bool) -> None:
+def _print_result(
+    payload: Dict[str, Any],
+    *,
+    as_json: bool,
+    output_format: Optional[str] = None,
+) -> None:
+    if output_format:
+        print(interchange.render_interchange(payload, fmt=output_format))
+        return
     if as_json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return
@@ -1924,6 +1946,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="Emit machine-readable JSON output.",
     )
     sub_shared.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=argparse.SUPPRESS,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
+    sub_shared.add_argument(
         "--omni-home",
         default=argparse.SUPPRESS,
         dest="omni_home",
@@ -1935,6 +1964,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         description="Omni Recursive Harness^2 & Expert Prompt Synthesizer CLI.",
     )
     parser.add_argument("--json", action="store_true", default=False, dest="as_json", help="Emit machine-readable JSON output.")
+    parser.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=None,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
     parser.add_argument("--omni-home", default=None, dest="omni_home", help="Override OMNI_HOME state directory.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2003,6 +2039,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     args = parser.parse_args(argv)
     as_json = bool(getattr(args, "as_json", False))
+    output_format = getattr(args, "output_format", None)
     omni_home = getattr(args, "omni_home", None)
 
     try:
@@ -2086,13 +2123,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise ValueError(f"Unknown command '{args.command}'")
     except (ValueError, KeyError, FileNotFoundError) as exc:
         err_payload = {"ok": False, "error": str(exc)}
-        if as_json:
+        if output_format:
+            print(interchange.render_interchange(err_payload, fmt=output_format))
+        elif as_json:
             print(json.dumps(err_payload, indent=2, ensure_ascii=False))
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    _print_result(res, as_json=as_json)
+    _print_result(res, as_json=as_json, output_format=output_format)
     return 0
 
 
@@ -2110,6 +2149,8 @@ __all__ = [
     "propose_probe_compose",
     "reflect_and_update_library",
     "query_improvement_library",
+    "format_structured_interchange",
+    "extract_symbol_map",
     "main",
 ]
 

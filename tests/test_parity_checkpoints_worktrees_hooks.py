@@ -483,9 +483,9 @@ def test_compute_parity_matrix_17_capabilities_honest_classification(
 ) -> None:
     matrix = parity.compute_parity_matrix(omni_home=isolated_omni_env)
     assert matrix["ok"] is True
-    assert matrix["capability_count"] == 17
-    assert len(matrix["capabilities"]) == 17
-    assert matrix["tier_counts"]["native_omni"] == 16
+    assert matrix["capability_count"] == 18
+    assert len(matrix["capabilities"]) == 18
+    assert matrix["tier_counts"]["native_omni"] == 17
     assert matrix["tier_counts"]["cloud_only"] == 1
     assert matrix["tier_counts"]["peer_delegated"] == 0
     assert "openhands" in matrix["installed_clis"]
@@ -505,6 +505,7 @@ def test_compute_parity_matrix_17_capabilities_honest_classification(
         "acp_protocol_and_risk_rails",
         "cross_surface_auto_wiring_and_rules",
         "desktop_context_and_swarm_watchdog",
+        "anti_false_positive_guard_and_omni_linguistics",
     ):
         assert by_id[native_id]["status"] == "native_omni"
 
@@ -762,8 +763,8 @@ def test_mcp_harness_32_tools_omni_parity_workflow_stdio(
 
         mat = _call({"action": "parity_matrix"})
         assert mat["ok"] is True
-        assert mat["capability_count"] == 17
-        assert mat["tier_counts"]["native_omni"] == 16
+        assert mat["capability_count"] == 18
+        assert mat["tier_counts"]["native_omni"] == 17
         assert mat["tier_counts"]["cloud_only"] == 1
 
         cp_create = _call(
@@ -819,7 +820,7 @@ def test_pythonutf8_zero_cli_parity_and_guard_session_start(
     # 1. omni-parity matrix
     mat = _run_cli("omni_suite.parity", ["matrix", "--json"])
     assert mat["ok"] is True
-    assert mat["capability_count"] == 17
+    assert mat["capability_count"] == 18
 
     # 2. omni-parity checkpoint create & list
     cp_c = _run_cli(
@@ -883,8 +884,8 @@ def test_gui_tab6_parity_matrix_button_offscreen(
         app.processEvents()
         payload = json.loads(window.prompts_output.toPlainText())
         assert payload["ok"] is True
-        assert payload["capability_count"] == 17
-        assert payload["tier_counts"]["native_omni"] == 16
+        assert payload["capability_count"] == 18
+        assert payload["tier_counts"]["native_omni"] == 17
         assert payload["tier_counts"]["cloud_only"] == 1
         assert "Parity Matrix ready" in window.prompts_status_lbl.text()
 

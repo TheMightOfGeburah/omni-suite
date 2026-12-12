@@ -56,6 +56,7 @@ jobs:
           omni-skills verify --json
           omni-skills match "stuck loop" --json
           omni-guard --list-rules --json
+          omni-guard --test-command "echo 'Set OPENAI_API_KEY in .env.example'" --json
           omni-guard --analyze-risk "git status" --json
           echo '{}' | omni-guard --event SessionStart --json
           echo '{}' | omni-guard --harness antigravity --event Stop
@@ -71,6 +72,7 @@ jobs:
           omni-handoff compact-threshold presets --json
           omni-handoff compact-threshold get --json
           omni-prompt patterns --json
+          omni-prompt patterns --format toon
           omni-prompt expert-rewrite --request "Design resilient API" --json
           omni-prompt verify-constraints --text '{"ok": true}' --must-be-json --json
           omni-prompt recurse --task "Improve MCP latency" --mode parallel --k 2 --dry-run --json

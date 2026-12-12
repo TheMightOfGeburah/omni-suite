@@ -482,11 +482,14 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "omni_recursive_harness",
         "description": (
-            "Omni Recursive Harness^2 & Expert Prompt Synthesizer: inspect 12 practitioner prompt patterns, "
-            "rewrite tasks via top-professional gap audit, deterministically verify instruction constraints (IFEval), "
-            "validate channel/model IDs, manage 8-component harness snapshots, run parallel/sequential "
-            "Propose-Probe-Compose refinement, and update/query the BM25 Improvement Library "
-            "(patterns | expert_rewrite | verify_constraints | harness_init | recurse | reflect | library | validate_channel)."
+            "Omni Recursive Harness^2, Expert Prompt Synthesizer & Omni-Linguistics Interchange: "
+            "inspect 12 practitioner prompt patterns, rewrite tasks via top-professional gap audit, "
+            "deterministically verify instruction constraints (IFEval), validate channel/model IDs, "
+            "manage 8-component harness snapshots, run parallel/sequential Propose-Probe-Compose "
+            "refinement, update/query the BM25 Improvement Library, render compact TOON/YAML/Markdown "
+            "interchange payloads, and extract canonical AST symbol maps "
+            "(patterns | expert_rewrite | verify_constraints | harness_init | recurse | reflect | "
+            "library | validate_channel | encode_interchange | symbol_map)."
         ),
         "inputSchema": {
             "type": "object",
@@ -502,6 +505,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "reflect",
                         "library",
                         "validate_channel",
+                        "encode_interchange",
+                        "symbol_map",
                     ],
                     "default": "patterns",
                 },
@@ -542,6 +547,14 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "limit": {"type": "integer", "default": 10},
                 "channel": {"type": "string"},
                 "model": {"type": "string"},
+                "data": {},
+                "format": {
+                    "type": "string",
+                    "enum": ["json", "yaml", "markdown", "toon", "symbols"],
+                    "default": "toon",
+                },
+                "file_path": {"type": "string"},
+                "rel_to": {"type": "string"},
             },
         },
     },
@@ -550,7 +563,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": (
             "Cross-harness parity workflows: atomic workspace checkpoints & 3-mode rewind, "
             "isolated git worktrees, independent non-interactive diff review, durable cross-harness "
-            "sessions (fork/export/import/archive), and live honest 17-capability parity matrix "
+            "sessions (fork/export/import/archive), and live honest 18-capability parity matrix "
             "(checkpoint_create | checkpoint_list | checkpoint_diff | checkpoint_rewind | "
             "worktree_create | worktree_list | worktree_diff | worktree_remove | review_diff | "
             "session_create | session_list | session_fork | session_export | session_import | "
@@ -720,6 +733,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "include_mcp": {"type": "boolean", "default": True},
                 "include_hooks": {"type": "boolean", "default": True},
                 "include_rules": {"type": "boolean", "default": True},
+                "include_precision": {"type": "boolean", "default": True},
                 "include_skills": {"type": "boolean", "default": False},
                 "all_events": {"type": "boolean", "default": True},
                 "hook_command_override": {"type": "string"},
@@ -1269,6 +1283,27 @@ class OmniHarnessServer:
                     str(merged.get("model") or ""),
                 )
 
+            if action == "encode_interchange":
+                if "data" not in merged:
+                    return {"ok": False, "error": "data is required for action='encode_interchange'"}
+                fmt = str(merged.get("format") or merged.get("fmt") or "toon").strip().lower()
+                rendered = prompts_and_recursion.format_structured_interchange(merged.get("data"), fmt=fmt)
+                return {
+                    "ok": True,
+                    "format": fmt,
+                    "rendered": rendered,
+                    "bytes": len(rendered.encode("utf-8")),
+                }
+
+            if action == "symbol_map":
+                target_file = str(merged.get("file_path") or merged.get("path") or "").strip()
+                if not target_file:
+                    return {"ok": False, "error": "file_path is required for action='symbol_map'"}
+                return prompts_and_recursion.extract_symbol_map(
+                    target_file,
+                    rel_to=merged.get("rel_to"),
+                )
+
         except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -1639,6 +1674,7 @@ class OmniHarnessServer:
                     workspace_root=merged.get("workspace_root"),
                     dry_run=bool(merged.get("dry_run", False)),
                     clients=clients_val,
+                    include_precision=bool(merged.get("include_precision", True)),
                 )
 
             if action == "watchdog":

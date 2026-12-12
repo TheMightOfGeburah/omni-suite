@@ -27,7 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import configure_utf8_stdio, get_omni_home
+from . import configure_utf8_stdio, get_omni_home, interchange
 
 JOB_STATES: Tuple[str, ...] = ("RESERVED", "RUNNING", "DONE", "FAILED", "UNKNOWN")
 SUPPORTED_PEERS: Tuple[str, ...] = ("codex", "claude", "gemini", "agy", "opencode", "hermes")
@@ -1075,45 +1075,61 @@ def get_collab_status(db_path: Optional[Union[str, Path]] = None) -> Dict[str, A
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
+    fmt_shared = argparse.ArgumentParser(add_help=False)
+    fmt_shared.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=argparse.SUPPRESS,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
+
     parser = argparse.ArgumentParser(prog="omni-collab", description="Cross-agent collaborator & 10-provider API router")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=None,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
     sub = parser.add_subparsers(dest="command")
 
-    p_status = sub.add_parser("status", help="Show detected peers, router readiness, and queue status")
+    p_status = sub.add_parser("status", parents=[fmt_shared], help="Show detected peers, router readiness, and queue status")
     p_status.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_queue = sub.add_parser("queue", help="List or reconcile coordination jobs")
+    p_queue = sub.add_parser("queue", parents=[fmt_shared], help="List or reconcile coordination jobs")
     p_queue.add_argument("--limit", type=int, default=20)
     p_queue.add_argument("--status", default=None)
     p_queue.add_argument("--reconcile", action="store_true", help="Mark stale in-flight jobs UNKNOWN (fail-closed)")
     p_queue.add_argument("--stale-seconds", type=int, default=300)
     p_queue.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_ask = sub.add_parser("ask", help="Dispatch a bounded peer review request")
+    p_ask = sub.add_parser("ask", parents=[fmt_shared], help="Dispatch a bounded peer review request")
     p_ask.add_argument("peer", choices=list(SUPPORTED_PEERS))
     p_ask.add_argument("prompt")
     p_ask.add_argument("--timeout", type=int, default=60)
     p_ask.add_argument("--dry-run", action="store_true")
     p_ask.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_router = sub.add_parser("router-check", help="Check configured multi-provider router env vars")
+    p_router = sub.add_parser("router-check", parents=[fmt_shared], help="Check configured multi-provider router env vars")
     p_router.add_argument("--provider", default="auto", choices=["auto", *PROVIDER_PRIORITY])
     p_router.add_argument("--env-file", default=None, help="Optional override path for .env file")
     p_router.add_argument("--probe", action="store_true", help="Perform HTTP GET /models probe if base URL is set")
     p_router.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_providers = sub.add_parser("providers", help="Show masked status of all 10 provider presets")
+    p_providers = sub.add_parser("providers", parents=[fmt_shared], help="Show masked status of all 10 provider presets")
     p_providers.add_argument("--env-file", default=None, help="Optional override path for .env file")
     p_providers.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_keys = sub.add_parser("keys", help="Manage local gitignored $OMNI_HOME/.env API keys (never echoes raw keys)")
+    p_keys = sub.add_parser("keys", parents=[fmt_shared], help="Manage local gitignored $OMNI_HOME/.env API keys (never echoes raw keys)")
     p_keys.add_argument("action", choices=["list", "set", "unset"])
     p_keys.add_argument("--name", default=None, help="Environment variable name (e.g. GEMINI_API_KEY)")
     p_keys.add_argument("--stdin", action="store_true", help="Read secret value from stdin (for 'set')")
     p_keys.add_argument("--env-file", default=None, help="Optional override path for .env file")
     p_keys.add_argument("--json", action="store_true", dest="sub_json")
 
-    p_chat = sub.add_parser("chat", help="Send a chat completion via any of the 10 provider presets")
+    p_chat = sub.add_parser("chat", parents=[fmt_shared], help="Send a chat completion via any of the 10 provider presets")
     p_chat.add_argument("prompt", help="User prompt text")
     p_chat.add_argument("--provider", default="auto", choices=["auto", *PROVIDER_PRIORITY])
     p_chat.add_argument("--model", default=None, help="Optional model override")
@@ -1127,6 +1143,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     cmd = args.command or "status"
     as_json = bool(args.json or getattr(args, "sub_json", False))
+    output_format = getattr(args, "output_format", None)
 
     try:
         if cmd == "status":
@@ -1182,7 +1199,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except Exception as exc:
         result = {"ok": False, "error": str(exc)}
 
-    if as_json:
+    if output_format:
+        print(interchange.render_interchange(result, fmt=output_format))
+    elif as_json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         if cmd == "status":

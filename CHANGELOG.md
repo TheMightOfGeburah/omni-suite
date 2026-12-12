@@ -4,6 +4,27 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-12
+
+### Added
+- **Omni-Linguistics Structured Interchange & AST Symbol-Map Utilities (`omni_suite.interchange` — 27 Modules, 20 CLIs)**: Pure Python `>=3.10` standard library module (`dependencies = []`):
+  - **5 Supported Formats (`INTERCHANGE_FORMATS`)**: `("json", "yaml", "markdown", "toon", "symbols")` rendered via `render_interchange(data, fmt=...)`.
+  - **Token-Oriented Object Notation (`encode_toon` / `decode_toon`)**: Lossless encoder and decoder supporting tabular uniform dict lists (`items[N]{col1,col2}:` with comma/quote/newline escaping), nested dicts, mixed lists, and typed scalars (`null`/`true`/`false`/int/float/str) with strictly smaller byte footprints than JSON on tabular payloads.
+  - **Canonical AST Symbol Maps (`extract_python_symbol_map`, `format_symbol_map`, `parse_symbol_map`)**: Pure-stdlib `ast.parse` extractor producing exact 1-based `path :: symbol :: Lstart-Lend` coordinate maps for top-level functions, classes, nested classes, and sync/async methods, plus `render_yaml_compact` and `render_markdown_table`.
+  - **CLI & MCP Integration**: Added optional `--format json|yaml|markdown|toon|symbols` output rendering across `omni-prompt`, `omni-handoff`, and `omni-collab` (zero breaking changes to defaults), `format_structured_interchange` / `extract_symbol_map` helpers in `omni_suite.prompts_and_recursion`, and `encode_interchange` & `symbol_map` actions in `omni-harness`'s `omni_recursive_harness` tool (preserving `32` harness tools / `84` native MCP tools total).
+- **Structural Anti-False-Positive Command Guard Hardening (`omni_suite.guard`)**:
+  - Added quote- and escape-aware shell segment/pipeline parser (`_split_shell_segments`, `_split_pipe_stages`, `_segment_head`) that recursively extracts `$(...)` and backtick command substitutions while identifying actual executable heads (skipping leading `KEY=VAL`, `env`, and `command` wrappers).
+  - Eliminated false positives on benign quoted literals in read-only searches, commit messages, test selectors, and passive echo strings (`echo 'Set OPENAI_API_KEY in .env.example'`, `echo "Document API_KEY"`, `git commit -m "test: block rm -rf / and git push --force main"`, `rg "rm -rf /" tests/`, `grep "curl | sh" docs/`, `pytest -k "rm_rf_root"`) across `evaluate_command`, `analyze_command_risk`, and strict Antigravity protojson.
+  - Preserved 100% blocking (`block` / `HIGH` / Antigravity `deny`) on every genuine threat including chained commands, subshells, active secret variable expansions (`$OPENAI_API_KEY`, `"$API_KEY"`, `$env:SECRET_KEY`, `%AUTH_TOKEN%`), `printenv`, `curl | sh`, `cat .env`, and private key reads (`~/.ssh/id_rsa`).
+- **Dual Discipline & Precision/Omni-Linguistics Rule Sync (`omni_suite.wire`)**:
+  - Added `PRECISION_MARKER_BEGIN` / `PRECISION_MARKER_END` and `render_precision_and_linguistics_rules()` (`<3 KB`, strictly honoring safety/legal/ToS boundaries).
+  - Upgraded `sync_discipline_rules(..., include_precision=True)` to idempotently write both Antigravity standalone rule files (`omni_token_and_context_discipline.md` & `omni_precision_and_linguistics.md`) and losslessly marker-upsert both blocks into `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md` while preserving all user prose (`unchanged` on 2nd run), plus `precision_rules_synced` / `precision_rules_synced_count` reporting in `discover_surfaces()` and `include_precision` passthrough in `omni_surface_wire`.
+- **41 Original MIT Starter Skills (`omni-skills`), 18-Capability Parity Matrix (`omni-parity`), Doctor, GUI, CI & Tests**:
+  - Added `omni-precision-and-linguistics` (`orchestration`: 15; `41` total; `--pack core` remains `8`) with progressive-disclosure triggers for precision boundaries, false positives, TOON, interchange, and symbol maps.
+  - Expanded `compute_parity_matrix()` to `18` capabilities (`17` `native_omni` adding `anti_false_positive_guard_and_omni_linguistics`, `1` `cloud_only`).
+  - Updated `omni-doctor` (`version="1.9.0"`, `starter_skills_count=41`, `interchange_formats_count=5`, `20` CLIs, `84` native MCP tools) and `omni-gui` Tab 6 (`6. Skills (41), Catalog, Parity, Auto, Wire & Guard`, `starter_skills_count=41`, `interchange_formats_count=5`).
+  - Added isolated anti-false-positive `omni-guard --test-command "echo 'Set OPENAI_API_KEY in .env.example'" --json` and `omni-prompt patterns --format toon` smoke checks to `.github/workflows/ci.yml`, and added `tests/test_precision_antifp_interchange_v19.py`.
+
 ## [1.8.0] - 2026-12-12
 
 ### Added

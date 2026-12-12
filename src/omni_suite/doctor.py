@@ -78,6 +78,18 @@ def _count_starter_skills() -> int:
     return 0
 
 
+def _count_interchange_formats() -> int:
+    try:
+        from . import interchange
+
+        fmts = getattr(interchange, "INTERCHANGE_FORMATS", None)
+        if isinstance(fmts, (list, tuple, set)) and len(fmts) > 0:
+            return len(fmts)
+    except Exception:
+        pass
+    return 5
+
+
 def _count_guard_rules() -> int:
     try:
         from . import guard
@@ -385,6 +397,7 @@ def run_doctor(
     profile_status = mcp_profiles.get_profile_status(config_path=config_path)
     telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
     starter_skills_count = _count_starter_skills()
+    interchange_formats_count = _count_interchange_formats()
     guard_rules_count = _count_guard_rules()
     hook_clients_count = _count_hook_clients()
     lifecycle_hook_events_count = _count_lifecycle_hook_events()
@@ -477,6 +490,7 @@ def run_doctor(
             "db_path": telemetry["db_path"],
         },
         "starter_skills_count": starter_skills_count,
+        "interchange_formats_count": interchange_formats_count,
         "guard_rules_count": guard_rules_count,
         "hook_clients_count": hook_clients_count,
         "lifecycle_hook_events_count": lifecycle_hook_events_count,
@@ -566,6 +580,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"Surfaces: {report['surfaces_discovered_count']} (watchdog_ready={report['watchdog_ready']}) | "
             f"ACP agents: {report['acp_agents_count']} (auto_ready={report['automation_engine_ready']}) | "
             f"{report['prompt_patterns_count']} prompt patterns | "
+            f"{report['interchange_formats_count']} interchange formats | "
             f"{report['improvement_library_lessons']} library lessons | "
             f"Providers: {ps['configured_count']}/{ps['total_providers']} configured "
             f"(active={ps['active_provider']})"

@@ -11,7 +11,7 @@ Pure Python >=3.10 standard library only (zero third-party runtime dependencies)
 4. Durable Cross-Harness Sessions (``session_create``, ``session_list``, ``session_fork``,
    ``session_export``, ``session_import``, ``session_archive``) with secret-redacted bundles.
 5. Live Honest Capability Parity Matrix (``compute_parity_matrix``) reporting installed
-   harnesses (including OpenHands / Agent Canvas) and 17 capability tiers honestly labeled
+   harnesses (including OpenHands / Agent Canvas) and 18 capability tiers honestly labeled
    ``native_omni``, ``peer_delegated``, or ``cloud_only``.
 """
 
@@ -1407,7 +1407,7 @@ def session_archive(
 
 
 def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
-    """Detect installed peer CLIs and report Omni Suite's 17 capabilities honestly."""
+    """Detect installed peer CLIs and report Omni Suite's 18 capabilities honestly."""
     resolved_home = _resolve_omni_home(omni_home)
     installed_clis: Dict[str, Optional[str]] = {}
     for cli in _DETECTED_HARNESS_CLIS:
@@ -1536,6 +1536,13 @@ def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Di
             "available": True,
             "module": "omni_suite.wire + omni_suite.guard + omni_suite.handoff",
             "summary": "Bounded 64 KB tail-scan context (>150K warn / >180K critical), runaway swarm_monitor/polling detector, cold-cache stale alert, and debounced Antigravity PreInvocation watchdog.",
+        },
+        {
+            "id": "anti_false_positive_guard_and_omni_linguistics",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.guard + omni_suite.interchange + omni_suite.wire",
+            "summary": "Structural shell-segment anti-false-positive command guard (zero bypasses on real threats), dual precision/linguistics rule sync, and compact TOON/YAML/Markdown/AST symbol-map interchange.",
         },
         {
             "id": "cloud_hosted_voice_and_vm",

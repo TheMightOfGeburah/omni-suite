@@ -715,10 +715,10 @@ def test_windows_opencode_config_path_prefers_dotconfig_with_appdata_fallback(
 def test_parity_matrix_17_capabilities_v18(isolated_omni_env: Path) -> None:
     matrix = parity.compute_parity_matrix(omni_home=isolated_omni_env)
     assert matrix["ok"] is True
-    assert matrix["capability_count"] == 17
-    assert len(matrix["capabilities"]) == 17
+    assert matrix["capability_count"] == 18
+    assert len(matrix["capabilities"]) == 18
     assert matrix["tier_counts"] == {
-        "native_omni": 16,
+        "native_omni": 17,
         "peer_delegated": 0,
         "cloud_only": 1,
     }
@@ -853,13 +853,14 @@ def test_doctor_v18_fields_and_surface_wiring_skill_match(tmp_path: Path) -> Non
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "1.8.0"
+    assert report["version"] == "1.9.0"
     assert len(report["omni_clis"]) == 20
     assert "omni-wire" in report["omni_clis"]
     assert report["surfaces_discovered_count"] == 9
     assert report["watchdog_ready"] is True
     assert report["hook_clients_count"] == 5
-    assert report["starter_skills_count"] == 40
+    assert report["starter_skills_count"] == 41
+    assert report["interchange_formats_count"] == 5
     assert report["harness_tools_count"] == 32
     assert report["total_native_mcp_tools"] == 84
 
@@ -867,7 +868,7 @@ def test_doctor_v18_fields_and_surface_wiring_skill_match(tmp_path: Path) -> Non
         "wire antigravity protojson hooks watchdog discipline rules", limit=5
     )
     assert matched["ok"] is True
-    assert matched["total_skills"] == 40
+    assert matched["total_skills"] == 41
     assert matched["matched_count"] >= 1
     assert matched["matches"][0]["name"] == "omni-surface-auto-wiring"
 
@@ -897,9 +898,10 @@ def test_gui_tab6_wire_watchdog_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "1.8.0"
-        assert summary["tab_titles"][5] == "6. Skills (40), Catalog, Parity, Auto, Wire & Guard"
-        assert summary["starter_skills_count"] == 40
+        assert summary["version"] == "1.9.0"
+        assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
+        assert summary["starter_skills_count"] == 41
+        assert summary["interchange_formats_count"] == 5
         assert summary["hook_clients_count"] == 5
         assert summary["harness_tools_count"] == 32
         assert summary["errors"] == []

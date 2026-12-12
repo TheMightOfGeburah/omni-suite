@@ -195,8 +195,8 @@ _RISK_RAIL_SPECS: Tuple[Tuple[str, str, re.Pattern[str], str], ...] = (
 
 _SAFE_READONLY_RE = re.compile(
     r"(?i)^\s*(?:"
-    r"(?:ls|dir|pwd|echo|printf|cat|type|head|tail|wc|sort|uniq|rg|grep|findstr|select-string|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
-    r"|git\s+(?:status|log|diff|show|branch|tag|rev-parse|ls-files|remote\s+-v)\b"
+    r"(?:ls|dir|pwd|echo|printf|write-output|write-host|cat|type|head|tail|wc|sort|uniq|rg|ripgrep|grep|egrep|fgrep|findstr|select-string|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
+    r"|git\s+(?:status|log|diff|show|branch|tag|rev-parse|ls-files|remote\s+-v|grep)\b"
     r"|python[0-9.]*\s+(?:--version|-V|-m\s+(?:py_compile|pytest|unittest))\b"
     r"|pytest\b"
     r"|(?:node|npm|cargo|go|rustc)\s+--version\b"
@@ -206,6 +206,636 @@ _SHELL_MUTATION_RE = re.compile(
     r"(?:>>?|\b(?:mv|cp|mkdir|touch|tee|sed\s+-i|git\s+(?:commit|checkout|merge|rebase|stash|add)|set-content|out-file|new-item)\b)",
     re.IGNORECASE,
 )
+
+_DEFAULT_RULE_PATTERNS: Dict[str, str] = {str(r["id"]): str(r["pattern"]) for r in DEFAULT_RULES}
+
+_BENIGN_QUOTED_HEADS = frozenset(
+    {
+        "rg",
+        "ripgrep",
+        "grep",
+        "egrep",
+        "fgrep",
+        "findstr",
+        "select-string",
+        "git log",
+        "git show",
+        "git diff",
+        "git grep",
+        "git commit",
+        "pytest",
+    }
+)
+
+_ECHO_HEADS = frozenset({"echo", "printf", "write-output", "write-host"})
+_NET_EXFIL_HEADS = frozenset({"curl", "wget", "nc", "ncat"})
+
+_QUOTE_SANITIZED_RULE_IDS = frozenset(
+    {
+        "no-destructive-rm-root",
+        "no-force-push-main",
+        "no-hard-reset-blind",
+        "no-pipe-curl-sh",
+        "no-tls-disable-global",
+    }
+)
+
+_QUOTE_SANITIZED_RAIL_NAMES = frozenset(
+    {
+        "pipe_to_shell",
+        "destructive_fs",
+        "privilege_escalation",
+        "obfuscated_exec",
+        "network_egress",
+    }
+)
+
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SECRET_VAR_SUFFIX = (
+    r"[A-Za-z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET|PASSWORD|PASSWD)"
+)
+_DOLLAR_SECRET_RE = re.compile(
+    rf"(?i)^\$(?:\{{(?:env:)?{_SECRET_VAR_SUFFIX}(?:[^}}]*)\}}|(?:env:)?{_SECRET_VAR_SUFFIX}\b)"
+)
+_PCT_SECRET_RE = re.compile(rf"(?i)%{_SECRET_VAR_SUFFIX}%")
+_CRED_FILE_TARGET_RE = re.compile(
+    r"(?i)(?:(?:^|[\s/\\'\"@=])\.env(?!\.example\b)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b)"
+)
+_NON_ECHO_SECRET_EXFIL_RE = re.compile(
+    r"(?i)(?:\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
+    r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
+    r"|\b(?:cat|type|head|tail|more|less|get-content|gc|scp)\b[^\n;|&]*"
+    r"(?:(?:^|[\s/\\'\"])\.env(?!\.example\b)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
+)
+_GIT_FLAGS_WITH_ARG = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"})
+_ENV_FLAGS_WITH_ARG = frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
+
+
+def _scan_subshell_paren(text: str, start: int) -> Tuple[str, int]:
+    """Given ``start`` pointing at ``$(``, return ``(inner_text, end_index_after_rparen)``."""
+    n = len(text)
+    i = start + 2
+    depth = 1
+    in_single = False
+    in_double = False
+    while i < n and depth > 0:
+        ch = text[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and text[i + 1] == "(":
+                depth += 1
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+        if ch == "(":
+            depth += 1
+            i += 1
+            continue
+        if ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start + 2 : i], i + 1
+            i += 1
+            continue
+        i += 1
+    return text[start + 2 :], n
+
+
+def _scan_backtick(text: str, start: int) -> Tuple[str, int]:
+    """Given ``start`` pointing at `` ` ``, return ``(inner_text, end_index_after_backtick)``."""
+    n = len(text)
+    i = start + 1
+    buf: List[str] = []
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] in ("`", "\\", "$"):
+            buf.append(text[i + 1])
+            i += 2
+            continue
+        if ch == "`":
+            return "".join(buf), i + 1
+        buf.append(ch)
+        i += 1
+    return "".join(buf), n
+
+
+def _split_shell_segments(command: str) -> List[str]:
+    """Split a shell command into executable segments and extracted ``$(...)`` / backtick sub-segments.
+
+    Respects single quotes, double quotes, and backslash escapes; splits on unquoted
+    ``;``, ``&&``, ``||``, and newlines; extracts ``$(...)`` and `` `...` `` (both unquoted
+    and inside double quotes) recursively as executable sub-segments.
+    """
+    text = str(command or "")
+    if not text.strip():
+        return []
+
+    segments: List[str] = []
+    subshells: List[str] = []
+    buf: List[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(text)
+
+    def _flush() -> None:
+        seg = "".join(buf).strip()
+        buf.clear()
+        if seg:
+            segments.append(seg)
+
+    while i < n:
+        ch = text[i]
+        if in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+
+        if in_double:
+            if ch == "\\" and i + 1 < n and text[i + 1] in ('"', "\\", "$", "`"):
+                buf.append(ch)
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and text[i + 1] == "(":
+                inner, end_idx = _scan_subshell_paren(text, i)
+                buf.append(text[i:end_idx])
+                if inner.strip():
+                    subshells.append(inner)
+                i = end_idx
+                continue
+            if ch == "`":
+                inner, end_idx = _scan_backtick(text, i)
+                buf.append(text[i:end_idx])
+                if inner.strip():
+                    subshells.append(inner)
+                i = end_idx
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+
+        # Unquoted context
+        if ch == "\\" and i + 1 < n and text[i + 1] in ("'", '"', "\\", ";", "&", "|", "$", "`", "\n"):
+            buf.append(ch)
+            buf.append(text[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and text[i + 1] == "(":
+            inner, end_idx = _scan_subshell_paren(text, i)
+            buf.append(text[i:end_idx])
+            if inner.strip():
+                subshells.append(inner)
+            i = end_idx
+            continue
+        if ch == "`":
+            inner, end_idx = _scan_backtick(text, i)
+            buf.append(text[i:end_idx])
+            if inner.strip():
+                subshells.append(inner)
+            i = end_idx
+            continue
+        if ch in (";", "\n", "\r"):
+            _flush()
+            i += 1
+            continue
+        if ch == "&" and i + 1 < n and text[i + 1] == "&":
+            _flush()
+            i += 2
+            continue
+        if ch == "|" and i + 1 < n and text[i + 1] == "|":
+            _flush()
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+
+    _flush()
+
+    for sub in subshells:
+        segments.extend(_split_shell_segments(sub))
+
+    return segments
+
+
+def _split_pipe_stages(segment: str) -> List[str]:
+    """Split a single command segment into unquoted pipeline stages (splitting on ``|`` / ``|&``)."""
+    stages: List[str] = []
+    buf: List[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(segment)
+
+    def _flush() -> None:
+        st = "".join(buf).strip()
+        buf.clear()
+        if st:
+            stages.append(st)
+
+    while i < n:
+        ch = segment[i]
+        if in_single:
+            buf.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n and segment[i + 1] in ('"', "\\", "$", "`"):
+                buf.append(ch)
+                buf.append(segment[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and segment[i + 1] == "(":
+                _inner, end_idx = _scan_subshell_paren(segment, i)
+                buf.append(segment[i:end_idx])
+                i = end_idx
+                continue
+            if ch == "`":
+                _inner, end_idx = _scan_backtick(segment, i)
+                buf.append(segment[i:end_idx])
+                i = end_idx
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+
+        if ch == "\\" and i + 1 < n and segment[i + 1] in ("'", '"', "\\", "|", "$", "`"):
+            buf.append(ch)
+            buf.append(segment[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and segment[i + 1] == "(":
+            _inner, end_idx = _scan_subshell_paren(segment, i)
+            buf.append(segment[i:end_idx])
+            i = end_idx
+            continue
+        if ch == "`":
+            _inner, end_idx = _scan_backtick(segment, i)
+            buf.append(segment[i:end_idx])
+            i = end_idx
+            continue
+        if ch == "|":
+            if i + 1 < n and segment[i + 1] == "|":
+                buf.append("||")
+                i += 2
+                continue
+            _flush()
+            if i + 1 < n and segment[i + 1] == "&":
+                i += 2
+            else:
+                i += 1
+            continue
+        buf.append(ch)
+        i += 1
+
+    _flush()
+    return stages
+
+
+def _tokenize_leading_words(stage: str, max_tokens: int = 16) -> List[Tuple[str, int]]:
+    """Return ``[(token_text, start_offset), ...]`` for leading shell words of ``stage``."""
+    tokens: List[Tuple[str, int]] = []
+    n = len(stage)
+    i = 0
+    while i < n and len(tokens) < max_tokens:
+        while i < n and stage[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        start = i
+        buf: List[str] = []
+        in_single = False
+        in_double = False
+        while i < n:
+            ch = stage[i]
+            if in_single:
+                if ch == "'":
+                    in_single = False
+                else:
+                    buf.append(ch)
+                i += 1
+                continue
+            if in_double:
+                if ch == "\\" and i + 1 < n and stage[i + 1] in ('"', "\\", "$", "`"):
+                    buf.append(stage[i + 1])
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_double = False
+                    i += 1
+                    continue
+                buf.append(ch)
+                i += 1
+                continue
+            if ch.isspace():
+                break
+            if ch == "'":
+                in_single = True
+                i += 1
+                continue
+            if ch == '"':
+                in_double = True
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n and stage[i + 1] in ("'", '"', " ", "\\"):
+                buf.append(stage[i + 1])
+                i += 2
+                continue
+            buf.append(ch)
+            i += 1
+        tokens.append(("".join(buf), start))
+    return tokens
+
+
+def _normalize_exe_name(token: str) -> str:
+    cleaned = token.strip().strip("'\"")
+    if not cleaned:
+        return ""
+    # Split on both POSIX and Windows path separators
+    base = cleaned.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for ext in (".exe", ".cmd", ".bat", ".ps1"):
+        if base.endswith(ext):
+            base = base[: -len(ext)]
+            break
+    return base
+
+
+def _locate_effective_command(stage: str) -> Tuple[str, int]:
+    """Return ``(canonical_head, start_offset_of_command)`` skipping ``KEY=VAL``, ``env``, ``command``."""
+    tokens = _tokenize_leading_words(stage)
+    if not tokens:
+        return "", 0
+
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        tok, _pos = tokens[idx]
+        if _ENV_ASSIGN_RE.match(tok):
+            idx += 1
+            continue
+        exe = _normalize_exe_name(tok)
+        if exe == "env":
+            idx += 1
+            while idx < n:
+                sub_tok, _ = tokens[idx]
+                if sub_tok in _ENV_FLAGS_WITH_ARG:
+                    idx += 2
+                    continue
+                if sub_tok.startswith("-") or _ENV_ASSIGN_RE.match(sub_tok):
+                    idx += 1
+                    continue
+                break
+            continue
+        if exe == "command":
+            idx += 1
+            while idx < n and tokens[idx][0].startswith("-"):
+                idx += 1
+            continue
+        break
+
+    if idx >= n:
+        return "", 0
+
+    cmd_tok, cmd_pos = tokens[idx]
+    exe = _normalize_exe_name(cmd_tok)
+    if exe == "git":
+        j = idx + 1
+        while j < n:
+            gtok = tokens[j][0]
+            if gtok in _GIT_FLAGS_WITH_ARG:
+                j += 2
+                continue
+            if gtok.startswith("-"):
+                j += 1
+                continue
+            return f"git {gtok.lower()}", cmd_pos
+        return "git", cmd_pos
+
+    if exe.startswith("python") and idx + 2 < n and tokens[idx + 1][0] == "-m":
+        mod = tokens[idx + 2][0].lower()
+        if mod == "pytest":
+            return "pytest", cmd_pos
+
+    return exe, cmd_pos
+
+
+def _segment_head(segment: str) -> str:
+    """Identify the canonical executable head for a shell segment/stage."""
+    head, _offset = _locate_effective_command(segment)
+    return head
+
+
+def _strip_safe_quoted_literals(stage: str) -> str:
+    """Strip quoted string literals containing NO live shell expansion (``$(...)`` or backticks)."""
+    out: List[str] = []
+    i = 0
+    n = len(stage)
+    while i < n:
+        ch = stage[i]
+        if ch == "\\" and i + 1 < n and stage[i + 1] in ("'", '"', "\\"):
+            out.append(ch)
+            out.append(stage[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            end = stage.find("'", i + 1)
+            if end == -1:
+                out.append("''")
+                break
+            out.append("''")
+            i = end + 1
+            continue
+        if ch == '"':
+            j = i + 1
+            has_live_exec = False
+            while j < n:
+                c2 = stage[j]
+                if c2 == "\\" and j + 1 < n and stage[j + 1] in ('"', "\\", "$", "`"):
+                    j += 2
+                    continue
+                if c2 == '"':
+                    break
+                if c2 == "$" and j + 1 < n and stage[j + 1] == "(":
+                    has_live_exec = True
+                elif c2 == "`":
+                    has_live_exec = True
+                j += 1
+            if j >= n:
+                if has_live_exec:
+                    out.append(stage[i:])
+                else:
+                    out.append('""')
+                break
+            if has_live_exec:
+                out.append(stage[i : j + 1])
+            else:
+                out.append('""')
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _stage_has_active_secret_var(stage: str) -> Optional[str]:
+    """Detect active secret environment variable expansion (not passive literal mentions)."""
+    pct = _PCT_SECRET_RE.search(stage)
+    if pct:
+        return pct.group(0)
+
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(stage)
+    while i < n:
+        ch = stage[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n and stage[i + 1] in ('"', "\\", "$", "`"):
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+                i += 1
+                continue
+            if ch == "$":
+                m = _DOLLAR_SECRET_RE.match(stage[i:])
+                if m:
+                    return m.group(0)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n and stage[i + 1] in ("'", '"', "\\", "$", "`"):
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            i += 1
+            continue
+        if ch == "$":
+            m = _DOLLAR_SECRET_RE.match(stage[i:])
+            if m:
+                return m.group(0)
+        i += 1
+    return None
+
+
+def _match_secret_exfil_stage(
+    stage: str,
+    sanitized_stage: str,
+    head: str,
+    *,
+    include_net_exfil: bool = True,
+) -> Optional[str]:
+    """Precision detector for secret printing / credential exfiltration on a single pipe stage."""
+    if head in _ECHO_HEADS:
+        return _stage_has_active_secret_var(stage)
+    if include_net_exfil and head in _NET_EXFIL_HEADS:
+        active = _stage_has_active_secret_var(stage)
+        if active:
+            return active
+        file_hit = _CRED_FILE_TARGET_RE.search(stage)
+        if file_hit:
+            return file_hit.group(0).strip()
+        return None
+    m = _NON_ECHO_SECRET_EXFIL_RE.search(sanitized_stage)
+    if m:
+        return m.group(0).strip()
+    return None
+
+
+def _prepare_command_views(command: str) -> List[Dict[str, Any]]:
+    """Parse ``command`` into structured segment/stage views with selective benign literal stripping."""
+    views: List[Dict[str, Any]] = []
+    for seg in _split_shell_segments(command):
+        raw_stages = _split_pipe_stages(seg)
+        stage_entries: List[Dict[str, Any]] = []
+        sanitized_parts: List[str] = []
+        for st in raw_stages:
+            head, offset = _locate_effective_command(st)
+            sanitized = _strip_safe_quoted_literals(st) if head in _BENIGN_QUOTED_HEADS else st
+            eff_sanitized = sanitized[offset:].lstrip() if offset < len(sanitized) else sanitized
+            stage_entries.append(
+                {
+                    "raw": st,
+                    "head": head,
+                    "sanitized": sanitized,
+                    "effective_sanitized": eff_sanitized,
+                }
+            )
+            sanitized_parts.append(sanitized)
+        views.append(
+            {
+                "raw": seg,
+                "sanitized": " | ".join(sanitized_parts),
+                "stages": stage_entries,
+            }
+        )
+    return views
 
 LIFECYCLE_EVENTS: Tuple[str, ...] = (
     "PreToolUse",
@@ -478,6 +1108,7 @@ def evaluate_command(
     matches: List[Dict[str, Any]] = []
 
     if cmd_text.strip():
+        views = _prepare_command_views(cmd_text)
         for rule in active_rules:
             if not isinstance(rule, dict):
                 continue
@@ -486,20 +1117,59 @@ def evaluate_command(
             pattern = str(rule.get("pattern") or "")
             if not pattern:
                 continue
-            try:
-                found = re.search(pattern, cmd_text)
-            except re.error:
-                continue
-            if found:
+            rid = str(rule.get("id") or "custom-rule")
+            is_builtin_pattern = rid in _DEFAULT_RULE_PATTERNS and pattern == _DEFAULT_RULE_PATTERNS[rid]
+
+            matched_text: Optional[str] = None
+            if is_builtin_pattern and rid == "no-secret-echo":
+                for view in views:
+                    for st in view["stages"]:
+                        hit = _match_secret_exfil_stage(
+                            st["raw"],
+                            st["sanitized"],
+                            st["head"],
+                            include_net_exfil=True,
+                        )
+                        if hit:
+                            matched_text = hit
+                            break
+                    if matched_text:
+                        break
+            elif is_builtin_pattern and rid in _QUOTE_SANITIZED_RULE_IDS:
+                try:
+                    compiled = re.compile(pattern)
+                except re.error:
+                    continue
+                for view in views:
+                    found = compiled.search(view["sanitized"])
+                    if found:
+                        matched_text = found.group(0)
+                        break
+                    for st in view["stages"]:
+                        found = compiled.search(st["sanitized"])
+                        if found:
+                            matched_text = found.group(0)
+                            break
+                    if matched_text:
+                        break
+            else:
+                try:
+                    found = re.search(pattern, cmd_text)
+                except re.error:
+                    continue
+                if found:
+                    matched_text = found.group(0)
+
+            if matched_text is not None:
                 action = str(rule.get("action") or "block").strip().lower()
                 if action not in ("block", "warn"):
                     action = "block"
                 matches.append(
                     {
-                        "id": str(rule.get("id") or "custom-rule"),
+                        "id": rid,
                         "action": action,
                         "message": str(rule.get("message") or "Matched safety rule."),
-                        "match": found.group(0)[:120],
+                        "match": matched_text[:120],
                     }
                 )
 
@@ -548,20 +1218,55 @@ def analyze_command_risk(
         risk = "LOW"
         reasons.append("Empty command has no side effects.")
     else:
+        views = _prepare_command_views(cmd_text)
         for rail_name, rail_level, pattern, description in _RISK_RAIL_SPECS:
-            if pattern.search(cmd_text):
+            hit = False
+            if rail_name == "credential_exfil":
+                for view in views:
+                    for st in view["stages"]:
+                        if _match_secret_exfil_stage(
+                            st["raw"],
+                            st["sanitized"],
+                            st["head"],
+                            include_net_exfil=True,
+                        ):
+                            hit = True
+                            break
+                    if hit:
+                        break
+            elif rail_name in _QUOTE_SANITIZED_RAIL_NAMES:
+                for view in views:
+                    if pattern.search(view["sanitized"]):
+                        hit = True
+                        break
+                    for st in view["stages"]:
+                        if pattern.search(st["sanitized"]):
+                            hit = True
+                            break
+                    if hit:
+                        break
+            else:
+                hit = bool(pattern.search(cmd_text))
+
+            if hit:
                 rail_hits.append(rail_name)
                 reasons.append(f"{rail_name}: {description}")
                 highest_rank = max(highest_rank, _RISK_RANK[rail_level])
+
+        all_stages = [st for view in views for st in view["stages"]]
+        has_mutation = any(_SHELL_MUTATION_RE.search(view["sanitized"]) for view in views)
+        all_readonly = bool(all_stages) and all(
+            bool(_SAFE_READONLY_RE.search(st["effective_sanitized"])) for st in all_stages
+        )
 
         if highest_rank >= _RISK_RANK["HIGH"]:
             risk = "HIGH"
         elif highest_rank >= _RISK_RANK["MEDIUM"]:
             risk = "MEDIUM"
-        elif _SHELL_MUTATION_RE.search(cmd_text):
+        elif has_mutation:
             risk = "MEDIUM"
             reasons.append("Command performs local state mutation or file output redirection.")
-        elif _SAFE_READONLY_RE.search(cmd_text):
+        elif all_readonly:
             risk = "LOW"
             rail_hits.append("safe_readonly")
             reasons.append("safe_readonly: Matches known read-only inspection command.")

@@ -1,4 +1,4 @@
-"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.8.0."""
+"""Adversarial regression, encoding, schema, fuzz, and interactive GUI invariant tests for Omni Suite v1.9.0."""
 
 from __future__ import annotations
 
@@ -100,11 +100,11 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     skills_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.starter_skills", "list", "--json")
     assert skills_res["ok"] is True
-    assert skills_res["count"] == 40
+    assert skills_res["count"] == 41
 
     doctor_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.doctor", "--json")
     assert doctor_res["version"] == __version__
-    assert doctor_res["starter_skills_count"] == 40
+    assert doctor_res["starter_skills_count"] == 41
     assert doctor_res["hook_clients_count"] == 5
     assert doctor_res["lifecycle_hook_events_count"] == 6
     assert doctor_res["risk_tiers_count"] == 4
@@ -504,7 +504,7 @@ def test_path_traversal_rejections_and_corrupt_missing_files(tmp_path: Path) -> 
 
 def test_zero_syntax_warnings_across_package_source() -> None:
     py_files = sorted((SRC_DIR / "omni_suite").rglob("*.py"))
-    assert len(py_files) >= 26
+    assert len(py_files) >= 27
     for py_file in py_files:
         source = py_file.read_text(encoding="utf-8")
         with warnings.catch_warnings():

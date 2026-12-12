@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from . import __version__, configure_utf8_stdio
+from . import __version__, configure_utf8_stdio, interchange
 
 DEFAULT_COMPACT_ENV_VAR = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 CLAUDE_COMPACT_ENV_VAR = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
@@ -1521,13 +1521,29 @@ def validate_handoff_file(path: Union[str, Path]) -> Dict[str, Any]:
 
 
 def _build_cli_parser() -> argparse.ArgumentParser:
+    fmt_shared = argparse.ArgumentParser(add_help=False)
+    fmt_shared.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=argparse.SUPPRESS,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
+
     parser = argparse.ArgumentParser(
         prog="omni-handoff",
         description=f"Omni Suite v{__version__} Phase Handoff Generator, Cache-TTL Quota Governor & Auto-Compact CLI",
     )
+    parser.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=None,
+        dest="output_format",
+        help="Emit output in structured interchange format (json, yaml, markdown, toon, symbols).",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_create = sub.add_parser("create", help="Generate an immutable <=500-word 6-section phase handoff.")
+    p_create = sub.add_parser("create", parents=[fmt_shared], help="Generate an immutable <=500-word 6-section phase handoff.")
     p_create.add_argument("--goal", required=True, help="Core objective of the phase.")
     p_create.add_argument("--workspace", default=None, help="Primary workspace path (defaults to cwd).")
     p_create.add_argument("--extra-repo", action="append", default=[], dest="extra_repos", help="Additional repo path.")
@@ -1551,7 +1567,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--dry-run", action="store_true", dest="dry_run")
     p_create.add_argument("--json", action="store_true", dest="as_json")
 
-    p_gov = sub.add_parser("governor", help="Evaluate cache-TTL & token-cap quota governor recommendation.")
+    p_gov = sub.add_parser("governor", parents=[fmt_shared], help="Evaluate cache-TTL & token-cap quota governor recommendation.")
     p_gov.add_argument("--preset", default=None, choices=list(COMPACT_PRESETS.keys()), dest="preset")
     p_gov.add_argument("--current-tokens", "--tokens", type=int, default=0, dest="current_tokens")
     p_gov.add_argument("--seconds-since-last-turn", "--elapsed-sec", type=int, default=0, dest="seconds_since_last_turn")
@@ -1564,7 +1580,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_gov.add_argument("--per-prompt-compact", action="store_true", dest="per_prompt_compact")
     p_gov.add_argument("--json", action="store_true", dest="as_json")
 
-    p_ct = sub.add_parser("compact-threshold", help="Get, set, unset, or apply multi-harness auto-compact presets.")
+    p_ct = sub.add_parser("compact-threshold", parents=[fmt_shared], help="Get, set, unset, or apply multi-harness auto-compact presets.")
     p_ct.add_argument("ct_action", choices=["get", "set", "unset", "preset", "presets"], nargs="?", default="get")
     p_ct.add_argument(
         "value",
@@ -1577,11 +1593,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_ct.add_argument("--env-path", default=None, dest="env_path")
     p_ct.add_argument("--json", action="store_true", dest="as_json")
 
-    p_val = sub.add_parser("validate", help="Validate an existing handoff Markdown file.")
+    p_val = sub.add_parser("validate", parents=[fmt_shared], help="Validate an existing handoff Markdown file.")
     p_val.add_argument("path", help="Path to handoff Markdown file.")
     p_val.add_argument("--json", action="store_true", dest="as_json")
 
-    p_adp = sub.add_parser("adaptive", help="Compute provider/window/quota-adaptive compaction & handoff policy.")
+    p_adp = sub.add_parser("adaptive", parents=[fmt_shared], help="Compute provider/window/quota-adaptive compaction & handoff policy.")
     p_adp.add_argument("--model", default="auto", help="Model name or family (gemini, claude, gpt-5, codex, deepseek, auto).")
     p_adp.add_argument("--context-window", "--window", type=int, default=None, dest="window", help="Explicit context window override.")
     p_adp.add_argument(
@@ -1615,6 +1631,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     parser = _build_cli_parser()
     args = parser.parse_args(argv)
+    output_format = getattr(args, "output_format", None)
 
     try:
         if args.command == "create":
@@ -1641,7 +1658,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 dry_run=args.dry_run,
                 max_words=args.max_words,
             )
-            if args.as_json:
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
                 print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 mode_lbl = "DRY-RUN" if result["dry_run"] else "WRITTEN"
@@ -1663,7 +1682,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 per_prompt_compact=args.per_prompt_compact,
                 preset=args.preset,
             )
-            if args.as_json:
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
                 print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 print(
@@ -1687,7 +1708,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     "presets_available": list(COMPACT_PRESETS.keys()),
                     "presets": {k: dict(v) for k, v in COMPACT_PRESETS.items()},
                 }
-                if args.as_json:
+                if output_format:
+                    print(interchange.render_interchange(payload, fmt=output_format))
+                elif args.as_json:
                     print(json.dumps(payload, indent=2, ensure_ascii=True))
                 else:
                     print(f"[omni-handoff compact-threshold presets] default={DEFAULT_COMPACT_PRESET}")
@@ -1729,7 +1752,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     context_window=args.context_window,
                     env_path=args.env_path,
                 )
-            if args.as_json:
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
                 print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 print(
@@ -1744,7 +1769,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         if args.command == "validate":
             result = validate_handoff_file(args.path)
-            if args.as_json:
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
                 print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 status = "VALID" if result["valid"] else "INVALID"
@@ -1772,7 +1799,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 is_subagent=args.subagent,
                 per_prompt_compact=args.per_prompt_compact,
             )
-            if args.as_json:
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
                 print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 lim = result["computed_limits"]
@@ -1791,7 +1820,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
     except (ValueError, FileExistsError, FileNotFoundError) as exc:
-        if getattr(args, "as_json", False):
+        if output_format:
+            print(interchange.render_interchange({"ok": False, "error": str(exc)}, fmt=output_format))
+        elif getattr(args, "as_json", False):
             print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=True))
         else:
             print(f"[omni-handoff] ERROR: {exc}", file=sys.stderr)

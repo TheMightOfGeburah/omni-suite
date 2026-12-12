@@ -12,7 +12,7 @@ Once you have reviewed the repository and committed your release branch (`main`)
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.8.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.9.0 -> create GitHub Release
 .\publish.ps1 -RepoName omni-suite -Visibility public
 ```
 
@@ -22,12 +22,12 @@ gh auth login --web --git-protocol https
 # 1. Authenticate GitHub CLI interactively
 gh auth login --web --git-protocol https
 
-# 2. Run audit -> pytest -> create/push repo -> push main & v1.8.0 -> create GitHub Release
+# 2. Run audit -> pytest -> create/push repo -> push main & v1.9.0 -> create GitHub Release
 chmod +x publish.sh
 ./publish.sh --repo-name omni-suite --visibility public
 ```
 
-The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.8.0`), or you can override it with `-Version` / `--version`.
+The publish scripts automatically read the version tag from `pyproject.toml` (for example `v1.9.0`), or you can override it with `-Version` / `--version`.
 
 ## Dry-Run Verification (No GitHub Auth Required)
 
@@ -50,7 +50,7 @@ Dry-run mode executes every local gate and prints the exact `gh` and `git` comma
 ## Pre-Release Checklist
 
 - `python scripts/audit_public_release.py --json` reports `"finding_count": 0`.
-- `pytest -q` passes 100% across all test suites (including `omni-wire` 9-surface discovery / `<4 KB` marker-synced discipline rules / bounded `<=64 KB` context & swarm watchdog / `omni-setup --wire-all`, strict Antigravity camelCase protojson & 5-client 6-event `omni-guard` hooks, Windows OpenCode `.config` discovery, `omni-auto` stuck-loop detection / atomic event-view condensing / 5-field cron & event-filter automations / scoped SQLite KV & 409 phase reporting / critic refinement / 8-agent ACP registry & extension manifest validation, 4-tier `omni-guard` shell risk rails, `omni-skills` progressive trigger disclosure & `openhands` client path, `omni-parity` checkpoints/rewind / Git worktrees / independent diff review / durable sessions / 17-capability parity matrix, full streaming `.asar` inspector, `omni-prompt` 12 prompt patterns / top-expert gap rewrite / IFEval deterministic verifier / Harness² recursion, decoupled harnesses, `omni-handoff` Omni-Adaptive Policy Engine / quota governor / immutable phase handoffs, `omni-senses`, `omni-commander`, `omni-bridge`, 32-tool `omni-harness`, 40 starter skills, 45-entry catalog, 10-provider `.env` routing, and optional 6-tab GUI / CUA / audio tests when extras are installed) with zero leaked host paths or raw keys.
+- `pytest -q` passes 100% across all test suites (including `omni_suite.interchange` 5-format TOON/YAML/Markdown/AST symbol maps & `--format` CLIs, structural anti-false-positive `omni-guard` hardening with zero bypasses on real threats, dual discipline & precision/Omni-Linguistics rule sync in `omni-wire`, 9-surface discovery / bounded `<=64 KB` context & swarm watchdog / `omni-setup --wire-all`, strict Antigravity camelCase protojson & 5-client 6-event `omni-guard` hooks, Windows OpenCode `.config` discovery, `omni-auto` stuck-loop detection / atomic event-view condensing / 5-field cron & event-filter automations / scoped SQLite KV & 409 phase reporting / critic refinement / 8-agent ACP registry & extension manifest validation, 4-tier `omni-guard` shell risk rails, `omni-skills` progressive trigger disclosure & `openhands` client path, `omni-parity` checkpoints/rewind / Git worktrees / independent diff review / durable sessions / 18-capability parity matrix, full streaming `.asar` inspector, `omni-prompt` 12 prompt patterns / top-expert gap rewrite / IFEval deterministic verifier / Harness² recursion, decoupled harnesses, `omni-handoff` Omni-Adaptive Policy Engine / quota governor / immutable phase handoffs, `omni-senses`, `omni-commander`, `omni-bridge`, 32-tool `omni-harness`, 41 starter skills, 45-entry catalog, 10-provider `.env` routing, and optional 6-tab GUI / CUA / audio tests when extras are installed) with zero leaked host paths or raw keys.
 - All 20 CLIs (`omni-setup`, `omni-doctor`, `omni-mcp-profile`, `omni-gateway`, `omni-run`, `omni-tokens`, `omni-harness`, `omni-senses`, `omni-commander`, `omni-bridge`, `omni-collab`, `omni-skills`, `omni-guard`, `omni-catalog`, `omni-handoff`, `omni-prompt`, `omni-parity`, `omni-auto`, `omni-wire`, `omni-gui`) are registered in `pyproject.toml` and pass CI smoke checks on Ubuntu, macOS, and Windows.
 - `git status --short` is clean on branch `main`.
 - Git commit author uses a public or noreply identity (for example `Omni Suite Maintainers <maintainers@example.com>` or your GitHub `users.noreply.github.com` address).

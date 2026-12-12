@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (40), Catalog, Parity, Auto, Wire & Guard",
+    "6. Skills (41), Catalog, Parity, Auto, Wire & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -717,6 +717,18 @@ def _safe_risk_tiers_count() -> int:
     return 4
 
 
+def _safe_interchange_formats_count() -> int:
+    try:
+        from . import interchange
+
+        fmts = getattr(interchange, "INTERCHANGE_FORMATS", None)
+        if isinstance(fmts, (list, tuple, set)) and len(fmts) > 0:
+            return len(fmts)
+    except Exception:
+        pass
+    return 5
+
+
 def _safe_inspect_surface_wiring_watchdog() -> Dict[str, Any]:
     try:
         from . import wire
@@ -974,7 +986,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 40 Skills, Parity, Auto, Wire & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 41 Skills, Parity, Auto, Wire & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1772,19 +1784,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (40), Catalog, Parity, Auto, Wire & Guard
+        # Tab 6: Skills (41), Catalog, Parity, Auto, Wire & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (40 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (41 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 40 skills...")
+            self.skills_search_input.setPlaceholderText("Search 41 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -2102,8 +2114,10 @@ def _build_control_center_class() -> type:
             )
             patterns_count = _safe_prompt_patterns_count()
             lessons_count = _safe_improvement_library_lessons()
+            interchange_formats_count = _safe_interchange_formats_count()
             self._last_state["prompt_patterns_count"] = patterns_count
             self._last_state["improvement_library_lessons"] = lessons_count
+            self._last_state["interchange_formats_count"] = interchange_formats_count
             self.prompts_status_lbl.setText(
                 f"Prompt patterns: {patterns_count}  |  Improvement Library lessons: {lessons_count}"
             )
@@ -2144,6 +2158,7 @@ def _build_control_center_class() -> type:
                 "providers_configured": self._last_state.get("providers_configured", 0),
                 "active_provider": self._last_state.get("active_provider"),
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
+                "interchange_formats_count": self._last_state.get("interchange_formats_count", 5),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
                 "hook_clients_count": self._last_state.get("hook_clients_count", 0),
                 "lifecycle_hook_events_count": self._last_state.get("lifecycle_hook_events_count", 0),

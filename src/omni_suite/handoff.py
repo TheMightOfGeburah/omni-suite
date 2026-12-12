@@ -1605,6 +1605,13 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
     parser = _build_cli_parser()
     args = parser.parse_args(argv)
 
@@ -1634,7 +1641,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 max_words=args.max_words,
             )
             if args.as_json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 mode_lbl = "DRY-RUN" if result["dry_run"] else "WRITTEN"
                 print(f"[omni-handoff] {mode_lbl}: {result['handoff_path']} ({result['word_count']}/{result['max_words']} words)")
@@ -1656,7 +1663,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 preset=args.preset,
             )
             if args.as_json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 print(
                     f"[omni-handoff governor] action={result['action']} "
@@ -1680,7 +1687,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     "presets": {k: dict(v) for k, v in COMPACT_PRESETS.items()},
                 }
                 if args.as_json:
-                    print(json.dumps(payload, indent=2, ensure_ascii=False))
+                    print(json.dumps(payload, indent=2, ensure_ascii=True))
                 else:
                     print(f"[omni-handoff compact-threshold presets] default={DEFAULT_COMPACT_PRESET}")
                     for name, cfg in COMPACT_PRESETS.items():
@@ -1722,7 +1729,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     env_path=args.env_path,
                 )
             if args.as_json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 print(
                     f"[omni-handoff compact-threshold] preset={result['preset'] or '(custom/unset)'} "
@@ -1737,7 +1744,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "validate":
             result = validate_handoff_file(args.path)
             if args.as_json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 status = "VALID" if result["valid"] else "INVALID"
                 print(
@@ -1765,7 +1772,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 per_prompt_compact=args.per_prompt_compact,
             )
             if args.as_json:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2, ensure_ascii=True))
             else:
                 lim = result["computed_limits"]
                 prof = result["model_profile"]
@@ -1784,7 +1791,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     except (ValueError, FileExistsError, FileNotFoundError) as exc:
         if getattr(args, "as_json", False):
-            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=True))
         else:
             print(f"[omni-handoff] ERROR: {exc}", file=sys.stderr)
         return 1

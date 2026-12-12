@@ -285,7 +285,7 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
 
     report = json.loads(raw)
     assert report["ok"] is True
-    assert report["version"] == "1.4.0"
+    assert report["version"] == "1.4.1"
     assert report["starter_skills_count"] == 32
     assert report["guard_rules_count"] == 6
     assert report["catalog_entries_count"] == 35
@@ -351,7 +351,7 @@ def test_gui_pyside6_offscreen_smoke_test(
 
     summary = json.loads(raw)
     assert summary["ok"] is True
-    assert summary["version"] == "1.4.0"
+    assert summary["version"] == "1.4.1"
     assert summary["tabs"] == 6
     assert summary["providers_total"] == 10
     assert summary["starter_skills_count"] == 32

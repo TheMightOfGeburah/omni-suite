@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from . import __version__, collaboration, mcp_profiles, token_reducer, token_telemetry
+from . import __version__, collaboration, configure_utf8_stdio, mcp_profiles, token_reducer, token_telemetry
 
 PYSIDE6_INSTALL_HINT = 'Install optional GUI support with: pip install "omni-suite[gui]"'
 
@@ -1725,6 +1725,7 @@ def create_control_center(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         prog="omni-gui",
         description="Optional dark-themed 6-tab PySide6 Control Center for Omni Suite",

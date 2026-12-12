@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import get_omni_home
+from . import configure_utf8_stdio, get_omni_home
 
 DEFAULT_RULES: List[Dict[str, Any]] = [
     {
@@ -606,6 +606,7 @@ def _build_main_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
 
     # Support subcommand `install-hooks` cleanly whether `--json` appears before or after it.

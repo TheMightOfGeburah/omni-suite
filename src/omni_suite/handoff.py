@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import math
 import os
 import re
 import secrets
@@ -27,6 +28,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+from . import __version__, configure_utf8_stdio
 
 DEFAULT_COMPACT_ENV_VAR = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
 CLAUDE_COMPACT_ENV_VAR = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
@@ -613,7 +616,10 @@ def compute_adaptive_policy(
     model_str = str(model or "auto").strip() or "auto"
     model_low = model_str.lower()
     tier = str(plan_tier or "pro").strip().lower()
-    quota_pct = max(0.0, min(100.0, float(remaining_quota_pct)))
+    raw_quota = float(remaining_quota_pct)
+    if math.isnan(raw_quota):
+        raw_quota = 100.0
+    quota_pct = max(0.0, min(100.0, raw_quota))
     cur_tok = max(0, int(current_tokens))
     avg_turn = max(0, int(avg_turn_tokens))
     idle_sec = max(0, int(seconds_since_last_turn))
@@ -1517,7 +1523,7 @@ def validate_handoff_file(path: Union[str, Path]) -> Dict[str, Any]:
 def _build_cli_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="omni-handoff",
-        description="Omni Suite v1.4.0 Phase Handoff Generator, Cache-TTL Quota Governor & Auto-Compact CLI",
+        description=f"Omni Suite v{__version__} Phase Handoff Generator, Cache-TTL Quota Governor & Auto-Compact CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1547,14 +1553,14 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 
     p_gov = sub.add_parser("governor", help="Evaluate cache-TTL & token-cap quota governor recommendation.")
     p_gov.add_argument("--preset", default=None, choices=list(COMPACT_PRESETS.keys()), dest="preset")
-    p_gov.add_argument("--current-tokens", type=int, default=0, dest="current_tokens")
-    p_gov.add_argument("--seconds-since-last-turn", type=int, default=0, dest="seconds_since_last_turn")
-    p_gov.add_argument("--files-in-task", type=int, default=0, dest="files_in_task")
-    p_gov.add_argument("--consecutive-retries", type=int, default=0, dest="consecutive_retries")
-    p_gov.add_argument("--compact-threshold", default=None, dest="compact_threshold")
-    p_gov.add_argument("--target-convo-cap", default=None, dest="target_convo_cap")
+    p_gov.add_argument("--current-tokens", "--tokens", type=int, default=0, dest="current_tokens")
+    p_gov.add_argument("--seconds-since-last-turn", "--elapsed-sec", type=int, default=0, dest="seconds_since_last_turn")
+    p_gov.add_argument("--files-in-task", "--files", type=int, default=0, dest="files_in_task")
+    p_gov.add_argument("--consecutive-retries", "--retries", type=int, default=0, dest="consecutive_retries")
+    p_gov.add_argument("--compact-threshold", "--threshold", default=None, dest="compact_threshold")
+    p_gov.add_argument("--target-convo-cap", "--cap", default=None, dest="target_convo_cap")
     p_gov.add_argument("--cache-ttl-seconds", type=int, default=None, dest="cache_ttl_seconds")
-    p_gov.add_argument("--context-window", type=int, default=1_000_000, dest="context_window")
+    p_gov.add_argument("--context-window", "--window", type=int, default=1_000_000, dest="context_window")
     p_gov.add_argument("--per-prompt-compact", action="store_true", dest="per_prompt_compact")
     p_gov.add_argument("--json", action="store_true", dest="as_json")
 
@@ -1577,7 +1583,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 
     p_adp = sub.add_parser("adaptive", help="Compute provider/window/quota-adaptive compaction & handoff policy.")
     p_adp.add_argument("--model", default="auto", help="Model name or family (gemini, claude, gpt-5, codex, deepseek, auto).")
-    p_adp.add_argument("--window", type=int, default=None, dest="window", help="Explicit context window override.")
+    p_adp.add_argument("--context-window", "--window", type=int, default=None, dest="window", help="Explicit context window override.")
     p_adp.add_argument(
         "--tier",
         choices=["pro", "ultra", "max", "api", "free", "local"],
@@ -1591,11 +1597,11 @@ def _build_cli_parser() -> argparse.ArgumentParser:
         default="coding",
         dest="task",
     )
-    p_adp.add_argument("--tokens", type=int, default=0, dest="tokens")
+    p_adp.add_argument("--current-tokens", "--tokens", type=int, default=0, dest="tokens")
     p_adp.add_argument("--avg-turn", type=int, default=8_000, dest="avg_turn")
-    p_adp.add_argument("--elapsed-sec", type=int, default=0, dest="elapsed_sec")
-    p_adp.add_argument("--files", type=int, default=0, dest="files")
-    p_adp.add_argument("--retries", type=int, default=0, dest="retries")
+    p_adp.add_argument("--seconds-since-last-turn", "--elapsed-sec", type=int, default=0, dest="elapsed_sec")
+    p_adp.add_argument("--files-in-task", "--files", type=int, default=0, dest="files")
+    p_adp.add_argument("--consecutive-retries", "--retries", type=int, default=0, dest="retries")
     p_adp.add_argument("--cache-ttl-seconds", type=int, default=None, dest="cache_ttl_seconds")
     p_adp.add_argument("--subagent", action="store_true", dest="subagent")
     p_adp.add_argument("--per-prompt-compact", action="store_true", dest="per_prompt_compact")
@@ -1605,12 +1611,7 @@ def _build_cli_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    for _stream in (sys.stdout, sys.stderr):
-        if hasattr(_stream, "reconfigure"):
-            try:
-                _stream.reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
-                pass
+    configure_utf8_stdio()
 
     parser = _build_cli_parser()
     args = parser.parse_args(argv)

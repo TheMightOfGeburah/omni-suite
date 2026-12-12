@@ -288,7 +288,14 @@ class SensoryEngine:
             # Native CLI fallback when Pillow is absent
             if IS_MAC and shutil.which("screencapture"):
                 cmd = ["screencapture", "-x", str(out_path)]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=10,
+                )
                 if proc.returncode == 0 and out_path.is_file():
                     raw_bytes = out_path.read_bytes()
                     res: Dict[str, Any] = {
@@ -1340,9 +1347,25 @@ class SensoryEngine:
         # 2. Native OS CLI fallbacks
         if IS_MAC and shutil.which("pbcopy") and shutil.which("pbpaste"):
             if is_write:
-                subprocess.run(["pbcopy"], input=val, text=True, check=True, timeout=5)
+                subprocess.run(
+                    ["pbcopy"],
+                    input=val,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=True,
+                    timeout=5,
+                )
                 return {"ok": True, "available": True, "backend": "pbcopy", "action": act, "length": len(val)}
-            out = subprocess.run(["pbpaste"], capture_output=True, text=True, check=True, timeout=5).stdout
+            out = subprocess.run(
+                ["pbpaste"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+                timeout=5,
+            ).stdout
             return {"ok": True, "available": True, "backend": "pbpaste", "action": act, "text": out, "length": len(out)}
 
         if IS_WINDOWS and shutil.which("powershell.exe"):
@@ -1352,6 +1375,8 @@ class SensoryEngine:
                         ["powershell.exe", "-NoProfile", "-Command", "Set-Clipboard -Value ([Console]::In.ReadToEnd())"],
                         input=val,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         check=True,
                         timeout=5,
                     )
@@ -1379,9 +1404,25 @@ class SensoryEngine:
                 if shutil.which(read_cmd[0]) and shutil.which(write_cmd[0]):
                     try:
                         if is_write:
-                            subprocess.run(write_cmd, input=val, text=True, check=True, timeout=5)
+                            subprocess.run(
+                                write_cmd,
+                                input=val,
+                                text=True,
+                                encoding="utf-8",
+                                errors="replace",
+                                check=True,
+                                timeout=5,
+                            )
                             return {"ok": True, "available": True, "backend": write_cmd[0], "action": act, "length": len(val)}
-                        out = subprocess.run(read_cmd, capture_output=True, text=True, check=True, timeout=5).stdout
+                        out = subprocess.run(
+                            read_cmd,
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            check=True,
+                            timeout=5,
+                        ).stdout
                         return {"ok": True, "available": True, "backend": read_cmd[0], "action": act, "text": out, "length": len(out)}
                     except Exception:
                         continue

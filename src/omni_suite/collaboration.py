@@ -27,7 +27,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import get_omni_home
+from . import configure_utf8_stdio, get_omni_home
 
 JOB_STATES: Tuple[str, ...] = ("RESERVED", "RUNNING", "DONE", "FAILED", "UNKNOWN")
 SUPPORTED_PEERS: Tuple[str, ...] = ("codex", "claude", "gemini", "agy", "opencode", "hermes")
@@ -1074,6 +1074,7 @@ def get_collab_status(db_path: Optional[Union[str, Path]] = None) -> Dict[str, A
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-collab", description="Cross-agent collaborator & 10-provider API router")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="command")

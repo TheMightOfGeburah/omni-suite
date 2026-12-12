@@ -1,6 +1,6 @@
 # Architecture
 
-Omni Suite v1.4.0 is a pure-Python (`>=3.10`, zero third-party runtime dependencies in core) package structured around **22 focused modules** under `src/omni_suite/`, bundled package data under `src/omni_suite/data/` (`32` MIT `SKILL.md` skills and `35` catalog entries), **5 native MCP servers (`80` native tools)**, **16 console CLIs**, and strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`). Every module resolves state dynamically from `OMNI_HOME` (default: `~/.omni-suite`) and runs cleanly on Windows, macOS, and Linux.
+Omni Suite v1.4.1 is a pure-Python (`>=3.10`, zero third-party runtime dependencies in core) package structured around **22 focused modules** under `src/omni_suite/`, bundled package data under `src/omni_suite/data/` (`32` MIT `SKILL.md` skills and `35` catalog entries), **5 native MCP servers (`80` native tools)**, **16 console CLIs**, and strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`). Every module resolves state dynamically from `OMNI_HOME` (default: `~/.omni-suite`) and runs cleanly on Windows, macOS, and Linux.
 
 ## System Topology
 
@@ -106,7 +106,7 @@ flowchart TD
 
 | Module | Entrypoint | Core Responsibilities |
 | --- | --- | --- |
-| `omni_suite/__init__.py` | — | Package `__version__` (`1.4.0`), `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
+| `omni_suite/__init__.py` | — | Package `__version__` (`1.4.1`), `configure_utf8_stdio()`, `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
 | `omni_suite/token_telemetry.py` | — | Thread-safe SQLite WAL ledger (`OMNI_TOKEN_TELEMETRY_DB`), atomic JSON summary mirror, rotating raw command log archive (`OMNI_CMD_LOG_DIR`, default `max_keep=200`), `record_savings`, `get_summary`, `reset_telemetry`. |
 | `omni_suite/token_reducer.py` | — | `estimate_tokens`, `compress_cli_output`, `compress_cli_delta`, `compress_code_ast` (Python AST + TS/JS/Rust/Go), `caveman_terse`, `ponytail_audit`, and 16-mode `run_token_optimizer`. |
 | `omni_suite/context_guard.py` | — | `OmniContextGuard` (EMA-calibrated pessimistic token estimator, tool-pair-safe context trimming, LRU branch memory), `OmniDialectTranslator` (OpenAI <-> Anthropic message translation), and `msg_tokens`. |

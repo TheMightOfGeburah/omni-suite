@@ -25,7 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import __version__, collaboration, get_omni_home
+from . import __version__, collaboration, configure_utf8_stdio, get_omni_home
 from .harness_engine import _atomic_write_text, detect_local_harnesses
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -850,6 +850,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     as_json = bool(getattr(args, "as_json", False))

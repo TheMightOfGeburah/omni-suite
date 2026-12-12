@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import ensure_omni_dirs, get_omni_home, mcp_profiles
+from . import configure_utf8_stdio, ensure_omni_dirs, get_omni_home, mcp_profiles
 
 SUPPORTED_CLIENTS: Tuple[str, ...] = (
     "antigravity",
@@ -422,6 +422,7 @@ def run_setup(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-setup", description="Cross-platform Omni Suite setup wizard")
     parser.add_argument("--clients", default="auto", help="Target clients: auto, all, or comma-separated list")
     parser.add_argument(

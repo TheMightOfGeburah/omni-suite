@@ -49,6 +49,7 @@ def _init_temp_git_repo(repo_dir: Path) -> str:
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             check=True,
             env=env,
         )
@@ -666,6 +667,7 @@ def test_cli_python_m_omni_suite_handoff_all_subcommands(
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             check=True,
         )
         return json.loads(proc.stdout)

@@ -4,6 +4,24 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-12
+
+### Fixed & Hardened
+- **Systemic Windows `cp1252` / UTF-8 Stdio & Subprocess Hardening**:
+  - Added `configure_utf8_stdio()` in `omni_suite.__init__` (safely reconfiguring `sys.stdout` and `sys.stderr` to `encoding="utf-8", errors="replace"` while swallowing `OSError`/`ValueError`/`AttributeError` on redirected/mocked streams) and wired it at the entry of all 15 CLI/MCP modules (`handoff`, `setup_wizard`, `doctor`, `mcp_profiles`, `meta_gateway`, `run_compressed` `main_run`/`main_tokens`, `mcp_server`, `senses_mcp`, `commander`, `peer_bridge`, `collaboration`, `starter_skills`, `guard`, `catalog`, `gui`) plus `scripts/audit_public_release.py`. Fixes Windows `cp1252` byte `0x97` (`—`) `UnicodeDecodeError` when `PYTHONUTF8` is unset.
+  - Added explicit `encoding="utf-8", errors="replace"` to all remaining `subprocess.run(..., text=True)` calls in `omni_suite.sensory` (macOS `screencapture`/`pbcopy`/`pbpaste`, Windows `Set-Clipboard`, Linux `wl-copy`/`wl-paste`/`xclip`/`xsel`) and test helpers.
+- **`omni-handoff` CLI Flag Symmetry & Numeric Clamping (`omni_suite.handoff`)**:
+  - Added symmetrical aliases across both `governor` and `adaptive` subcommands (`--current-tokens`/`--tokens`, `--seconds-since-last-turn`/`--elapsed-sec`, `--files-in-task`/`--files`, `--consecutive-retries`/`--retries`, `--context-window`/`--window`, plus `--compact-threshold`/`--threshold` and `--target-convo-cap`/`--cap` on `governor`).
+  - Hardened `compute_adaptive_policy` against `NaN`/`±inf` and out-of-range numeric inputs alongside existing `>= 0` and `[0.0, 100.0]` clamping.
+- **80-Tool MCP Schema & Error-Handling Hardening (`omni_suite.mcp_server`, `omni_suite.harness_engine`)**:
+  - Updated `omni_long_horizon_loop` description and `inputSchema` enum to include `adaptive` (`status|list|plan|act|verify|compact|handoff|governor|adaptive`).
+  - Wrapped `omni_long_horizon_loop`, `omni_rea_deconstruct`, and `omni_pixelworld_peap` dispatches in clean `{"ok": False, "error": ...}` error handling for invalid/missing paths and parameters.
+  - Guarded `OmniHarnessEngine.write_file` (backing both `omni_write_file` and `fs_write_cas`) against empty paths and directory targets prior to temp-file creation.
+  - Hardened `decoupled.rea_deconstruct` so corrupt/truncated `.asar` files record a structured `asar_inspection` parse error inside the static REA evidence bundle instead of aborting triage with an uncaught `ValueError`.
+- **CI Modernization & Adversarial Regression Suite**:
+  - Upgraded `.github/workflows/ci.yml` to `actions/checkout@v7` and `actions/setup-python@v7` (eliminating Node 20 deprecation warnings).
+  - Added `tests/test_edge_cases_and_invariants.py` covering `PYTHONUTF8=0` Windows `cp1252` subprocess regressions, 80-tool MCP schema & OpenAPI 3.1 invariants, symmetrical CLI flags, adversarial fuzzing, zero-`SyntaxWarning` compilation, and interactive offscreen PySide6 Tab 3 button verification.
+
 ## [1.4.0] - 2026-12-12
 
 ### Added

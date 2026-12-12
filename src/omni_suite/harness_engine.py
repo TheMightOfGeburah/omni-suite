@@ -231,7 +231,11 @@ class OmniHarnessEngine:
         expected_sha256: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Atomically write a file with optional SHA-256 compare-and-swap (CAS) protection."""
+        if not str(path).strip():
+            return {"ok": False, "error": "path is required and cannot be empty"}
         target = self._resolve_path(path)
+        if target.is_dir():
+            return {"ok": False, "error": f"Path is a directory, not a file: {target}"}
         if expected_sha256 is not None:
             if target.is_file():
                 current_sha = _sha256_text(target.read_text(encoding="utf-8", errors="replace"))

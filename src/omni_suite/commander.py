@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
-from . import __version__, get_omni_home
+from . import __version__, configure_utf8_stdio, get_omni_home
 from .harness_engine import OmniHarnessEngine, _SKIP_DIRS, _atomic_write_text, _sha256_text
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -2199,6 +2199,7 @@ def create_http_server(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         prog="omni-commander",
         description="Omni Commander 24-tool MCP stdio and OpenAPI 3.1.0 HTTP server.",

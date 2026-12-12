@@ -28,6 +28,8 @@ def test_public_repo_passes_audit_zero_findings() -> None:
         [sys.executable, str(AUDIT_SCRIPT), "--root", str(REPO_ROOT), "--json"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert proc.returncode == 0, f"Audit failed:\n{proc.stdout}\n{proc.stderr}"

@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import __version__, get_omni_home
+from . import __version__, configure_utf8_stdio, get_omni_home
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -544,6 +544,7 @@ class OmniMetaGateway:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-gateway", description="Omni Suite stdio JSON-RPC 2.0 MCP gateway")
     parser.add_argument("--registry", default=None, help="Path to registry.json (default: $OMNI_HOME/registry.json)")
     parser.add_argument("--mode", choices=["gateway", "delta", "full"], default=None, help="Exposure mode")

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 from urllib.parse import urlparse
 
-from . import __version__
+from . import __version__, configure_utf8_stdio
 from .context_guard import OmniContextGuard, OmniDialectTranslator
 from .harness_engine import OmniHarnessEngine, _atomic_write_text, detect_local_harnesses
 from .token_reducer import OPTIMIZER_MODES, run_token_optimizer
@@ -289,11 +289,15 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_long_horizon_loop",
-        "description": "Manage persistent plan-act-verify-compact-handoff-governor long-horizon execution ledgers under $OMNI_HOME/state/long_horizon/.",
+        "description": "Manage persistent plan-act-verify-compact-handoff-governor-adaptive long-horizon execution ledgers under $OMNI_HOME/state/long_horizon/ (status|list|plan|act|verify|compact|handoff|governor|adaptive).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "default": "status"},
+                "action": {
+                    "type": "string",
+                    "enum": ["status", "list", "plan", "act", "verify", "compact", "handoff", "governor", "adaptive"],
+                    "default": "status",
+                },
                 "params": {"type": "object", "default": {}},
                 "workspace_root": {"type": "string"},
             },
@@ -1063,24 +1067,33 @@ class OmniHarnessServer:
             ws = args.get("workspace_root") or str(self.engine.workspace)
             action = str(args.get("action", "status"))
             params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
-            return decoupled.long_horizon_loop(ws, action=action, params=params, omni_home=self.engine.omni_home)
+            try:
+                return decoupled.long_horizon_loop(ws, action=action, params=params, omni_home=self.engine.omni_home)
+            except (ValueError, FileNotFoundError, FileExistsError) as exc:
+                return {"ok": False, "error": str(exc)}
         if name == "omni_rea_deconstruct":
             from . import decoupled
 
-            return decoupled.rea_deconstruct(
-                target_path=str(args.get("target_path", "")),
-                action=str(args.get("action", "deconstruct")),
-                max_files=int(args.get("max_files", 500)),
-                query=str(args.get("query", "")),
-                symptom=str(args.get("symptom", "")),
-                limit=int(args.get("limit", 20)),
-            )
+            try:
+                return decoupled.rea_deconstruct(
+                    target_path=str(args.get("target_path", "")),
+                    action=str(args.get("action", "deconstruct")),
+                    max_files=int(args.get("max_files", 500)),
+                    query=str(args.get("query", "")),
+                    symptom=str(args.get("symptom", "")),
+                    limit=int(args.get("limit", 20)),
+                )
+            except (ValueError, FileNotFoundError) as exc:
+                return {"ok": False, "error": str(exc)}
         if name == "omni_pixelworld_peap":
             from . import decoupled
 
             action = str(args.get("action", "status"))
             params = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
-            return decoupled.pixelworld_peap(action=action, params=params, omni_home=self.engine.omni_home)
+            try:
+                return decoupled.pixelworld_peap(action=action, params=params, omni_home=self.engine.omni_home)
+            except (ValueError, FileNotFoundError) as exc:
+                return {"ok": False, "error": str(exc)}
         if name == "omni_universal_bridge":
             return self._handle_universal_bridge(args)
         if name == "omni_skill_manage":
@@ -1298,6 +1311,7 @@ class OmniHarnessServer:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-harness", description="Omni Suite MCP & HTTP OpenAPI Harness Server")
     parser.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")

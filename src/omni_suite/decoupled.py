@@ -1517,18 +1517,29 @@ def rea_deconstruct(
             }
         )
         if magic_format == "ASAR":
-            asar_info = inspect_asar(path, list_only=True, max_entries=cap)
-            extra["asar_inspection"] = asar_info
-            records.append(
-                {
-                    "id": "rec-asar-toc",
-                    "kind": "static_observation",
-                    "artifact_id": "art-primary-file",
-                    "file_count": asar_info["file_count"],
-                    "directory_count": asar_info["directory_count"],
-                    "total_indexed_bytes": asar_info["total_indexed_bytes"],
-                }
-            )
+            try:
+                asar_info = inspect_asar(path, list_only=True, max_entries=cap)
+                extra["asar_inspection"] = asar_info
+                records.append(
+                    {
+                        "id": "rec-asar-toc",
+                        "kind": "static_observation",
+                        "artifact_id": "art-primary-file",
+                        "file_count": asar_info["file_count"],
+                        "directory_count": asar_info["directory_count"],
+                        "total_indexed_bytes": asar_info["total_indexed_bytes"],
+                    }
+                )
+            except ValueError as exc:
+                extra["asar_inspection"] = {"ok": False, "error": str(exc)}
+                records.append(
+                    {
+                        "id": "rec-asar-error",
+                        "kind": "static_observation",
+                        "artifact_id": "art-primary-file",
+                        "parse_error": str(exc),
+                    }
+                )
     else:
         raise ValueError(f"Target must be a regular file or directory: {target_path}")
 

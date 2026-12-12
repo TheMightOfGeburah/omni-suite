@@ -20,7 +20,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import get_omni_home
+from . import configure_utf8_stdio, get_omni_home
 
 CLIENT_SKILL_RELPATHS: Dict[str, Tuple[str, ...]] = {
     "gemini-cli": (".gemini", "skills"),
@@ -748,6 +748,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = _build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     as_json = bool(getattr(args, "as_json", False))

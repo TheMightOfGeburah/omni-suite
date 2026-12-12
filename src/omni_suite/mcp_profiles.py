@@ -32,7 +32,7 @@ try:
 except ImportError:  # Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
-from . import __version__, get_omni_home
+from . import __version__, configure_utf8_stdio, get_omni_home
 from .token_reducer import estimate_tokens
 
 META_GATEWAY_CORE_TOOLS: Tuple[str, ...] = (
@@ -1420,6 +1420,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = _build_parser()
     args = parser.parse_args(argv)
     cmd = args.command or "status"

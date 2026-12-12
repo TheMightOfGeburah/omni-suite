@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Union
 
-from . import __version__, get_omni_home
+from . import __version__, configure_utf8_stdio, get_omni_home
 from .decoupled import lcu_computer_use
 from .sensory import SensoryEngine, UniversalAdapter
 
@@ -511,6 +511,7 @@ class OmniSensesServer:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         prog="omni-senses",
         description="Omni Suite Multi-Sensory & Universal Adapter MCP Server",

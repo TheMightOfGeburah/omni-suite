@@ -14,18 +14,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import mcp_profiles, token_reducer, token_telemetry
+from . import configure_utf8_stdio, mcp_profiles, token_reducer, token_telemetry
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def _configure_stdio() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            if hasattr(stream, "reconfigure"):
-                stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
+    configure_utf8_stdio()
 
 
 def _parse_run_args(argv: Sequence[str]) -> Tuple[Dict[str, Any], List[str], bool]:
@@ -101,7 +96,7 @@ def _exec_target(cmd_args: List[str]) -> subprocess.CompletedProcess[str]:
 
 def main_run(argv: Optional[Sequence[str]] = None) -> int:
     """Entrypoint for ``omni-run``."""
-    _configure_stdio()
+    configure_utf8_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
         opts, cmd_args, show_help = _parse_run_args(raw_argv)
@@ -287,7 +282,7 @@ def run_isolated_benchmark() -> Dict[str, Any]:
 
 def main_tokens(argv: Optional[Sequence[str]] = None) -> int:
     """Entrypoint for ``omni-tokens``."""
-    _configure_stdio()
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-tokens", description="Token telemetry, audits, profiles, and benchmarks")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="command")

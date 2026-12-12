@@ -7,10 +7,26 @@ All paths are resolved dynamically via ``OMNI_HOME`` or ``Path.home() / ".omni-s
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import Dict, Optional
 
-__version__ = "1.4.0"
+__version__ = "1.4.1"
+
+
+def configure_utf8_stdio() -> None:
+    """Reconfigure ``sys.stdout`` and ``sys.stderr`` to UTF-8 with replacement error handling.
+
+    Safe to call at the entry of every CLI / MCP command on fresh Windows hosts
+    where ``PYTHONUTF8`` is unset and the default console/pipe encoding is ``cp1252``.
+    Swallows ``OSError``, ``ValueError``, and ``AttributeError`` on redirected or mocked streams.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError, AttributeError):
+                pass
 
 
 def get_omni_home() -> Path:
@@ -41,4 +57,4 @@ def ensure_omni_dirs(omni_home: Optional[Path] = None) -> Dict[str, Path]:
     return dirs
 
 
-__all__ = ["__version__", "get_omni_home", "ensure_omni_dirs"]
+__all__ = ["__version__", "configure_utf8_stdio", "get_omni_home", "ensure_omni_dirs"]

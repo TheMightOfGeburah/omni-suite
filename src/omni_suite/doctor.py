@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import __version__, get_omni_home, mcp_profiles, token_telemetry
+from . import __version__, configure_utf8_stdio, get_omni_home, mcp_profiles, token_telemetry
 from .collaboration import detect_peers, list_providers
 
 DIAGNOSTIC_RUNTIMES: Tuple[str, ...] = (
@@ -316,6 +316,7 @@ def run_doctor(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="omni-doctor", description="Omni Suite cross-platform environment diagnostics")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--home", default=None, help="Optional home directory override for client detection")

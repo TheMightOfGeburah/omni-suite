@@ -715,7 +715,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_install.add_argument(
         "--pack",
         default="full",
-        help="Skill pack to install: full (all 32), core (original 8), or a category name (orchestration, engineering, creative, science).",
+        help="Skill pack to install: full (all 35), core (original 8), or a category name (orchestration, engineering, creative, science).",
     )
     p_install.add_argument(
         "--clients",

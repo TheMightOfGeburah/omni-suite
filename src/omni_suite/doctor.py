@@ -45,6 +45,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-guard",
     "omni-catalog",
     "omni-handoff",
+    "omni-prompt",
     "omni-gui",
 )
 
@@ -115,6 +116,45 @@ def _count_module_tools(module_name: str, fallback: int = 0) -> int:
     except Exception:
         return fallback
     return fallback
+
+
+def _count_prompt_patterns() -> int:
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "list_prompt_patterns", None)
+        if callable(fn):
+            res = fn()
+            if isinstance(res, dict):
+                if "count" in res and res["count"] is not None:
+                    return int(res["count"])
+                if isinstance(res.get("patterns"), list):
+                    return len(res["patterns"])
+        patterns = getattr(prompts_and_recursion, "OMNI_PROMPT_PATTERNS", None)
+        if isinstance(patterns, (list, tuple)):
+            return len(patterns)
+    except Exception:
+        return 0
+    return 0
+
+
+def _count_improvement_library_lessons() -> int:
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "query_improvement_library", None)
+        if callable(fn):
+            res = fn(query="", limit=1000)
+            if isinstance(res, dict):
+                for key in ("total_lessons", "total_matches", "count"):
+                    if key in res and res[key] is not None:
+                        return int(res[key])
+                for key in ("lessons", "results"):
+                    if isinstance(res.get(key), list):
+                        return len(res[key])
+    except Exception:
+        return 0
+    return 0
 
 
 def _detect_optional_extras() -> Dict[str, bool]:
@@ -214,6 +254,8 @@ def run_doctor(
     starter_skills_count = _count_starter_skills()
     guard_rules_count = _count_guard_rules()
     catalog_entries_count = _count_catalog_entries()
+    prompt_patterns_count = _count_prompt_patterns()
+    improvement_library_lessons = _count_improvement_library_lessons()
     harness_tools_count = _count_module_tools("mcp_server")
     senses_tools_count = _count_module_tools("senses_mcp")
     commander_tools_count = _count_module_tools("commander")
@@ -299,6 +341,8 @@ def run_doctor(
         "starter_skills_count": starter_skills_count,
         "guard_rules_count": guard_rules_count,
         "catalog_entries_count": catalog_entries_count,
+        "prompt_patterns_count": prompt_patterns_count,
+        "improvement_library_lessons": improvement_library_lessons,
         "harness_tools_count": harness_tools_count,
         "senses_tools_count": senses_tools_count,
         "commander_tools_count": commander_tools_count,
@@ -372,6 +416,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             f"Ecosystem: {report['starter_skills_count']} starter skills | "
             f"{report['guard_rules_count']} guard rules | "
             f"{report['catalog_entries_count']} catalog entries | "
+            f"{report['prompt_patterns_count']} prompt patterns | "
+            f"{report['improvement_library_lessons']} library lessons | "
             f"Providers: {ps['configured_count']}/{ps['total_providers']} configured "
             f"(active={ps['active_provider']})"
         )

@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v1.4.1 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v1.5.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -18,7 +18,7 @@ omni-doctor
 omni-doctor
 ```
 
-`omni-doctor` reports your Python version, detected developer CLIs, all **16 Omni CLIs**, all **80 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 32 bundled starter skills, 6 safety guard rules, 35 catalog entries, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
+`omni-doctor` reports your Python version, detected developer CLIs, all **17 Omni CLIs**, all **81 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 35 bundled starter skills, 6 safety guard rules, 41 catalog entries, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
 
 ## 2. Configure Your AI Clients with `omni-setup`
 
@@ -43,21 +43,21 @@ What `omni-setup` guarantees:
 
 Ready-to-copy templates for supported clients live in [examples/](examples/).
 
-## 3. Install, Verify & Create Starter Skills (`omni-skills`, 32 Bundled)
+## 3. Install, Verify & Create Starter Skills (`omni-skills`, 35 Bundled)
 
-Omni Suite ships **32 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 8 including `omni-quota-cache-discipline` and `omni-session-handoff`, `engineering`: 10, `creative`: 5, `science`: 1):
+Omni Suite ships **35 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 10 including `omni-expert-prompting`, `omni-recursive-harness`, `omni-quota-cache-discipline`, and `omni-session-handoff`, `engineering`: 10, `creative`: 5, `science`: 2 including `omni-google-research-patterns`):
 
 ```bash
-# List all 32 skills or filter by category
+# List all 35 skills or filter by category
 omni-skills list --json
 omni-skills list --category core --json
 omni-skills verify --json
 
 # Search skills by topic and read one
-omni-skills search "quota cache" --json
-omni-skills read omni-quota-cache-discipline
+omni-skills search "recursive harness" --json
+omni-skills read omni-expert-prompting
 
-# Install all 32 (--pack full), original 8 (--pack core), or one category
+# Install all 35 (--pack full), original 8 (--pack core), or one category
 omni-skills install --pack core --dry-run --json
 omni-skills install --pack full --clients gemini-cli,claude-code,codex
 
@@ -77,9 +77,9 @@ omni-guard install-hooks --dry-run --json
 omni-guard install-hooks --clients auto
 ```
 
-## 5. Discover & Wire Official Upstream & Native MCP Servers (`omni-catalog`, 35 Entries)
+## 5. Discover & Wire Official Upstream & Native MCP Servers (`omni-catalog`, 41 Entries)
 
-Browse 35 curated official upstream MCP servers, native Omni Suite MCP servers, and standards:
+Browse 41 curated official upstream MCP servers, native Omni Suite MCP servers, and Google Research standards (`harness2`, `paper-orchestra`, `google-research-monorepo`, `google-tuning-playbook`, `timesfm`, `tabfm`):
 
 ```bash
 omni-catalog list --json
@@ -110,12 +110,12 @@ In your AI client config, register `omni-gateway` with compact mode enabled:
 
 In `gateway` mode, `omni-gateway` exposes exactly **5 lazy meta-tools** over stdio JSON-RPC 2.0 (`omni_status`, `omni_refresh`, `omni_search_tools`, `omni_describe_tool`, `omni_call_tool`).
 
-## 7. Run the 28-Tool Unified Harness (`omni-harness`)
+## 7. Run the 29-Tool Unified Harness (`omni-harness`)
 
 Start `omni-harness` over stdio MCP or HTTP OpenAPI:
 
 ```bash
-# Inspect all 28 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA, PEAP, bridge, skills, session handoff)
+# Inspect all 29 tools (core CAS/memory/tokens + PTY, V4A patch, LCU/senses, browser DOM, long-horizon, REA, PEAP, bridge, skills, session handoff, recursive harness)
 omni-harness --list-tools --json
 
 # Stdio MCP transport
@@ -213,7 +213,34 @@ omni-handoff create --goal "Complete phase 2 verification" --next-step "Run pyte
 omni-handoff validate /path/to/handoff.md --json
 ```
 
-## 13. Optional 6-Tab Desktop Control Center (`omni-gui`)
+## 13. Expert Prompting, Harness² Two-Level Recursion & Deterministic Verifier (`omni-prompt`)
+
+Use `omni-prompt` (clean-room MIT patterns inspired by [Google Research](https://github.com/google-research), [google-research/google-research](https://github.com/google-research/google-research), and [google-research/harness2](https://github.com/google-research/harness2) arXiv:2610.14224 Apache-2.0) to surface missing professional checks before coding, run parallel/sequential Propose-Probe-Compose harness refinement, and deterministically check instruction constraints:
+
+```bash
+# Browse all 12 Omni Prompt Patterns or fetch one by ID
+omni-prompt patterns --json
+omni-prompt patterns --id expert-gap-audit --json
+
+# Rewrite any request with a top-professional gap audit & anti-Goodhart guardrails
+omni-prompt expert-rewrite --request "Design resilient API" --json
+
+# Deterministically verify structural, lexical, JSON, and zero-secret constraints (IFEval)
+omni-prompt verify-constraints --text '{"ok": true}' --must-be-json --json
+
+# Validate channel-specific model IDs across 6 supported channels
+omni-prompt validate-channel --channel opencode --model openai/gpt-5.3-codex --json
+
+# Initialize an 8-component harness snapshot & run Propose -> Probe -> Compose
+omni-prompt harness-init --name core-agent --json
+omni-prompt recurse --task "Improve MCP latency" --mode parallel --k 2 --dry-run --json
+
+# Persist evidence-backed lessons and search the BM25 Improvement Library
+omni-prompt reflect --task "MCP hardening" --lesson "Enforce UTF-8 stdio pipes under PYTHONUTF8=0" --json
+omni-prompt library --query "UTF-8 stdio" --json
+```
+
+## 14. Optional 6-Tab Desktop Control Center (`omni-gui`)
 
 Install the optional PySide6 extra (or `[all]` for GUI + CUA + Audio extras) and launch the 6-tab dark-themed desktop GUI:
 
@@ -232,4 +259,4 @@ The 6 tabs provide interactive control over:
 3. **Token Telemetry & Compressor** — Review token savings ledger, run live CLI/AST compression, apply multi-harness Auto-Compact Presets (`AGY_CLI_AUTO_COMPACT_OVERRIDE`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE <= 83%`, Codex TOML, Gemini JSON), and run **`Omni-Adaptive Auto-Tune`**
 4. **Providers, Keys & Peer Bridge** — Manage 10-provider `.env` keys, inspect peer CLIs, run dry-run consults, and sync workspace instructions
 5. **Computer Use, LCU & Senses** — Inspect `omni-senses` capabilities, scale coordinates, test DOM distillation, and review native tool counts
-6. **Skills (32), Catalog & Guard** — Browse/filter/verify/install the 32 skills, search/wire the 35 catalog entries, and test/install safety guard hooks
+6. **Skills (35), Catalog, Prompts & Guard** — Browse/filter/verify/install the 35 skills, search/wire the 41 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`** & **`Recursive Harness² Dry-Run`**, and test/install safety guard hooks

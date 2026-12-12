@@ -4,6 +4,21 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-12
+
+### Added
+- **Omni Recursive Harness² & Expert Prompt Synthesizer (`omni_suite.prompts_and_recursion`, `omni-prompt` — 17 CLIs, 23 Modules)**: Clean-room MIT module inspired by [Google Research](https://github.com/google-research), [google-research/google-research](https://github.com/google-research/google-research), and [google-research/harness2](https://github.com/google-research/harness2) (arXiv:2610.14224, Apache-2.0) with zero vendored code:
+  - **12 Omni Prompt Patterns (`OMNI_PROMPT_PATTERNS`)**: Structured practitioner templates (`list_prompt_patterns`, `get_prompt_pattern`) covering `expert-gap-audit`, `propose-probe-compose`, `experience-reflector`, `first-principles-architect`, `adversarial-red-team`, `root-cause-debugger`, `curator-handoff-loop`, `multi-model-deliberation`, `reverse-engineer-triage`, `spec-to-tdd-ship`, `paper-orchestra-research`, and `scientific-tuning-playbook`.
+  - **Top-Professional Gap Audit & Request Rewriter (`rewrite_as_top_expert`)**: Surfaces unprompted top-professional engineering checks, `<5`-file plans with `Re-plan if` triggers, concrete done criteria, component mapping across all 8 `HARNESS_COMPONENTS`, and anti-Goodhart proxy-metric warnings (`score`, `leaderboard`, `grader`, `rubric`, `benchmark`, `evaluation`).
+  - **Deterministic IFEval Constraint Verifier (`verify_instruction_constraints`)**: Verifies `max_words`, `min_words`, `required_sections`, `required_keywords`, `forbidden_keywords`, `must_be_json`, `max_bullets`, `require_code_block`, and `no_secrets` (reusing `handoff.redact_sensitive_text`, with `--allow-secrets` override) via CLI (`omni-prompt verify-constraints --text|--file`) and MCP without subjective LLM judges.
+  - **Harness² Two-Level Recursion & BM25 Improvement Library (`init_harness_snapshot`, `propose_probe_compose`, `reflect_and_update_library`, `query_improvement_library`)**: Manages atomic SHA-256 snapshots across all 8 harness components (`system_prompt`, `guardrails`, `memory`, `skills`, `tool_guidance`, `scripts`, `subagents`, `plugins`), runs ground-truth-free Propose -> Probe -> Compose contrastive refinement in `parallel` (`2*k` candidates) and `sequential` (`k` steps) modes with `--dry-run`, and persists deduplicated BM25-searchable lessons under `$OMNI_HOME/state/harness2/`.
+  - **Cross-Channel Model Validation (`validate_channel_model`)**: Enforces channel-specific model ID formatting across `antigravity`, `claude_cli`, `codex`, `opencode` (`provider/model`), `gemini_cli`, and `router`.
+- **81 Native MCP Tools Across 5 Servers (`omni-harness` expanded to 29 tools)**: Added `omni_recursive_harness` to `omni-harness` supporting all 8 actions (`patterns`, `expert_rewrite`, `verify_constraints`, `harness_init`, `recurse`, `reflect`, `library`, `validate_channel`) with structured `{ok, error}` envelopes.
+- **35 Original MIT Starter Skills (`omni-skills`)**: Added `omni-expert-prompting` and `omni-recursive-harness` (`orchestration`: 10) plus `omni-google-research-patterns` (`science`: 2) bringing total bundled MIT skills to `35` while keeping `--pack core` at `8`.
+- **41 Curated Catalog Entries (`omni-catalog`)**: Added 6 official Google Research entries (`harness2`, `paper-orchestra`, `google-research-monorepo`, `google-tuning-playbook`, `timesfm`, `tabfm`) to `data/catalog.json` (`41` total).
+- **Tab 6 Interactive Prompts & Harness² Controls (`omni-gui`)**: Upgraded Tab 6 (`6. Skills (35), Catalog, Prompts & Guard`) with interactive `Ask What I'm Missing (Expert Rewrite)` (`expert_rewrite_btn`) and `Recursive Harness² Dry-Run` (`harness2_recurse_btn`) controls and live prompt-pattern / Improvement Library counters.
+- **Expanded Doctor, CI Matrix & Test Coverage**: Updated `omni-doctor` (`17` CLIs, `81` native MCP tools, `29` harness tools, `35` skills, `41` catalog entries, `12` prompt patterns, Improvement Library lesson count), added isolated `omni-prompt` smoke checks across all 6 OS × Python CI matrix jobs, and added `tests/test_prompts_and_recursion.py`.
+
 ## [1.4.1] - 2026-12-12
 
 ### Fixed & Hardened

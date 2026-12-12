@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (32), Catalog & Guard",
+    "6. Skills (35), Catalog, Prompts & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -598,6 +598,88 @@ def _safe_generate_phase_handoff_preview(
     return {"ok": False, "error": "handoff unavailable"}
 
 
+def _safe_prompt_patterns_count() -> int:
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "list_prompt_patterns", None)
+        if callable(fn):
+            res = fn()
+            if isinstance(res, dict):
+                if "count" in res and res["count"] is not None:
+                    return int(res["count"])
+                if isinstance(res.get("patterns"), list):
+                    return len(res["patterns"])
+        patterns = getattr(prompts_and_recursion, "OMNI_PROMPT_PATTERNS", None)
+        if isinstance(patterns, (list, tuple)):
+            return len(patterns)
+    except Exception:
+        return 0
+    return 0
+
+
+def _safe_improvement_library_lessons() -> int:
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "query_improvement_library", None)
+        if callable(fn):
+            res = fn(query="", limit=1000)
+            if isinstance(res, dict):
+                for key in ("total_lessons", "total_matches", "count"):
+                    if key in res and res[key] is not None:
+                        return int(res[key])
+                for key in ("lessons", "results"):
+                    if isinstance(res.get(key), list):
+                        return len(res[key])
+    except Exception:
+        return 0
+    return 0
+
+
+def _safe_expert_rewrite(
+    request: str,
+    *,
+    role: str = "principal systems engineer",
+    domain: str = "software engineering",
+) -> Dict[str, Any]:
+    cleaned = str(request or "").strip() or "Harden cross-platform MCP gateway with deterministic verification"
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "rewrite_as_top_expert", None)
+        if fn is None:
+            return {"ok": False, "error": "prompts_and_recursion.rewrite_as_top_expert unavailable"}
+        res = fn(cleaned, role=role, domain=domain)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": f"expert prompt rewriter unavailable: {exc}"}
+    return {"ok": False, "error": "prompts_and_recursion unavailable"}
+
+
+def _safe_harness2_recurse(
+    task: str,
+    *,
+    mode: str = "parallel",
+    k: int = 2,
+    dry_run: bool = True,
+) -> Dict[str, Any]:
+    cleaned = str(task or "").strip() or "Harden cross-platform MCP gateway and guardrails"
+    try:
+        from . import prompts_and_recursion
+
+        fn = getattr(prompts_and_recursion, "propose_probe_compose", None)
+        if fn is None:
+            return {"ok": False, "error": "prompts_and_recursion.propose_probe_compose unavailable"}
+        res = fn(task=cleaned, mode=mode, k=k, dry_run=dry_run)
+        if isinstance(res, dict):
+            return res
+    except Exception as exc:
+        return {"ok": False, "error": f"recursive harness2 engine unavailable: {exc}"}
+    return {"ok": False, "error": "prompts_and_recursion unavailable"}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -648,7 +730,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 32 Skills & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 35 Skills, Prompts & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1446,19 +1528,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (32), Catalog & Guard
+        # Tab 6: Skills (35), Catalog, Prompts & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (32 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (35 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 32 skills...")
+            self.skills_search_input.setPlaceholderText("Search 35 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1497,12 +1579,12 @@ def _build_control_center_class() -> type:
             skills_layout.addLayout(sk_actions)
             splitter.addWidget(skills_group)
 
-            # 2) Upstream Catalog pane (35 entries)
+            # 2) Upstream Catalog pane (41 entries)
             cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
             cat_layout = QVBoxLayout(cat_group)
             cat_bar = QHBoxLayout()
             self.catalog_search_input = QLineEdit()
-            self.catalog_search_input.setPlaceholderText("Filter 35 entries...")
+            self.catalog_search_input.setPlaceholderText("Filter 41 entries...")
             self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
             cat_bar.addWidget(self.catalog_search_input, 1)
 
@@ -1569,7 +1651,42 @@ def _build_control_center_class() -> type:
             guard_layout.addWidget(self.guard_result_box, 1)
             splitter.addWidget(guard_group)
 
-            layout.addWidget(splitter, 1)
+            layout.addWidget(splitter, 3)
+
+            # 4) Expert Prompt Rewriter & Recursive Harness2 pane
+            prompts_group = QGroupBox("Expert Prompt Rewriter & Recursive Harness2")
+            prompts_layout = QVBoxLayout(prompts_group)
+
+            prompts_bar = QHBoxLayout()
+            prompts_bar.addWidget(QLabel("Request / Task:"))
+            self.prompt_request_input = QLineEdit()
+            self.prompt_request_input.setPlaceholderText(
+                "Describe a big task (e.g. Harden cross-OS MCP gateway with deterministic tests)..."
+            )
+            self.prompt_request_input.returnPressed.connect(self._on_expert_rewrite)
+            prompts_bar.addWidget(self.prompt_request_input, 1)
+
+            self.expert_rewrite_btn = QPushButton("Ask What I'm Missing (Expert Rewrite)")
+            self.expert_rewrite_btn.clicked.connect(self._on_expert_rewrite)
+            prompts_bar.addWidget(self.expert_rewrite_btn)
+
+            self.harness2_recurse_btn = QPushButton("Recursive Harness² Dry-Run")
+            self.harness2_recurse_btn.clicked.connect(self._on_harness2_recurse)
+            prompts_bar.addWidget(self.harness2_recurse_btn)
+            prompts_layout.addLayout(prompts_bar)
+
+            self.prompts_status_lbl = QLabel("Prompt patterns: 0  |  Improvement Library lessons: 0")
+            self.prompts_status_lbl.setWordWrap(True)
+            prompts_layout.addWidget(self.prompts_status_lbl)
+
+            self.prompts_output = QPlainTextEdit()
+            self.prompts_output.setReadOnly(True)
+            self.prompts_output.setMaximumHeight(130)
+            self.prompts_output.setPlaceholderText(
+                "Expert-gap rewritten prompt or Harness² Propose-Probe-Compose dry-run output..."
+            )
+            prompts_layout.addWidget(self.prompts_output, 1)
+            layout.addWidget(prompts_group, 2)
             return widget
 
         def _refresh_skills(self) -> None:
@@ -1641,12 +1758,46 @@ def _build_control_center_class() -> type:
             res = _safe_install_guard_hooks(dry_run=dry_run)
             self.guard_result_box.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
+        def _on_expert_rewrite(self) -> None:
+            req = self.prompt_request_input.text().strip()
+            res = _safe_expert_rewrite(req)
+            self.prompts_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                checks = len(res.get("missing_professional_checks") or [])
+                warns = len(res.get("goodhart_warnings") or [])
+                self.prompts_status_lbl.setText(
+                    f"Expert Rewrite ready | role={res.get('role', 'principal systems engineer')} | "
+                    f"unprompted checks={checks} | goodhart_warnings={warns}"
+                )
+            else:
+                self.prompts_status_lbl.setText(f"Expert Rewrite: {res.get('error', 'unavailable')}")
+
+        def _on_harness2_recurse(self) -> None:
+            task = self.prompt_request_input.text().strip()
+            res = _safe_harness2_recurse(task, mode="parallel", k=2, dry_run=True)
+            self.prompts_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.prompts_status_lbl.setText(
+                    f"Harness² Dry-Run ready | mode={res.get('mode', 'parallel')} | "
+                    f"candidates={res.get('candidates_count', 0)} | "
+                    f"v{res.get('base_version', 0)} -> v{res.get('composed_version', 0)}"
+                )
+            else:
+                self.prompts_status_lbl.setText(f"Harness² Dry-Run: {res.get('error', 'unavailable')}")
+
         def refresh_tab_skills_catalog_guard(self) -> None:
             self._refresh_skills()
             self._refresh_catalog()
             rules = _safe_load_guard_rules()
             self._last_state["guard_rules_count"] = len(rules)
             self.guard_lbl.setText(f"Active safety guard rules: {len(rules)}")
+            patterns_count = _safe_prompt_patterns_count()
+            lessons_count = _safe_improvement_library_lessons()
+            self._last_state["prompt_patterns_count"] = patterns_count
+            self._last_state["improvement_library_lessons"] = lessons_count
+            self.prompts_status_lbl.setText(
+                f"Prompt patterns: {patterns_count}  |  Improvement Library lessons: {lessons_count}"
+            )
 
         def refresh_tab_ecosystem(self) -> None:
             """Backward-compatible helper refreshing Tabs 4 and 6."""
@@ -1686,6 +1837,8 @@ def _build_control_center_class() -> type:
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),
+                "prompt_patterns_count": self._last_state.get("prompt_patterns_count", 0),
+                "improvement_library_lessons": self._last_state.get("improvement_library_lessons", 0),
                 "harness_tools_count": self._last_state.get("harness_tools_count", 0),
                 "senses_tools_count": self._last_state.get("senses_tools_count", 0),
                 "commander_tools_count": self._last_state.get("commander_tools_count", 0),

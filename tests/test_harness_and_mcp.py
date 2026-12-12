@@ -93,7 +93,7 @@ def test_mcp_server_stdio_jsonrpc_and_http_openapi(
 ) -> None:
     server = OmniHarnessServer(workspace=str(tmp_path), omni_home=str(isolated_omni_env))
 
-    assert len(TOOL_DEFINITIONS) == 28
+    assert len(TOOL_DEFINITIONS) == 29
 
     init_resp = server.handle_jsonrpc(
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
@@ -105,7 +105,7 @@ def test_mcp_server_stdio_jsonrpc_and_http_openapi(
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
     )
     assert list_resp is not None
-    assert len(list_resp["result"]["tools"]) == 28
+    assert len(list_resp["result"]["tools"]) == 29
 
     call_resp = server.handle_jsonrpc(
         {
@@ -117,10 +117,10 @@ def test_mcp_server_stdio_jsonrpc_and_http_openapi(
     )
     assert call_resp is not None
     status_payload = json.loads(call_resp["result"]["content"][0]["text"])
-    assert status_payload["version"] == "1.4.1"
-    assert status_payload["tool_count"] == 28
+    assert status_payload["version"] == "1.5.0"
+    assert status_payload["tool_count"] == 29
 
-    # Verify omni_token_optimizer exposes all 16 modes within the 28-tool harness
+    # Verify omni_token_optimizer exposes all 16 modes within the 29-tool harness
     opt_def = next(t for t in TOOL_DEFINITIONS if t["name"] == "omni_token_optimizer")
     opt_modes = opt_def["inputSchema"]["properties"]["mode"]["enum"]
     assert len(opt_modes) == 16

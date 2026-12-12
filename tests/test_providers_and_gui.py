@@ -1,5 +1,5 @@
 """Tests for 10-provider API key routing, $OMNI_HOME/.env key management,
-omni-setup skills/hooks flags, omni-doctor v1.4.0 fields, and optional PySide6 omni-gui.
+omni-setup skills/hooks flags, omni-doctor v1.5.0 fields, and optional PySide6 omni-gui.
 """
 
 from __future__ import annotations
@@ -285,17 +285,18 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
 
     report = json.loads(raw)
     assert report["ok"] is True
-    assert report["version"] == "1.4.1"
-    assert report["starter_skills_count"] == 32
+    assert report["version"] == "1.5.0"
+    assert report["starter_skills_count"] == 35
     assert report["guard_rules_count"] == 6
-    assert report["catalog_entries_count"] == 35
-    assert report["harness_tools_count"] == 28
+    assert report["catalog_entries_count"] == 41
+    assert report["prompt_patterns_count"] == 12
+    assert report["harness_tools_count"] == 29
     assert report["senses_tools_count"] == 19
     assert report["commander_tools_count"] == 24
     assert report["bridge_tools_count"] == 4
     assert report["gateway_tools_count"] == 5
-    assert report["total_native_mcp_tools"] == 80
-    assert len(report["omni_clis"]) == 16
+    assert report["total_native_mcp_tools"] == 81
+    assert len(report["omni_clis"]) == 17
     for cli_name in (
         "omni-senses",
         "omni-commander",
@@ -304,6 +305,7 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
         "omni-guard",
         "omni-catalog",
         "omni-handoff",
+        "omni-prompt",
         "omni-gui",
     ):
         assert cli_name in report["omni_clis"]
@@ -351,13 +353,15 @@ def test_gui_pyside6_offscreen_smoke_test(
 
     summary = json.loads(raw)
     assert summary["ok"] is True
-    assert summary["version"] == "1.4.1"
+    assert summary["version"] == "1.5.0"
     assert summary["tabs"] == 6
+    assert summary["tab_titles"][5] == "6. Skills (35), Catalog, Prompts & Guard"
     assert summary["providers_total"] == 10
-    assert summary["starter_skills_count"] == 32
+    assert summary["starter_skills_count"] == 35
     assert summary["guard_rules_count"] == 6
-    assert summary["catalog_entries_count"] == 35
-    assert summary["harness_tools_count"] == 28
+    assert summary["catalog_entries_count"] == 41
+    assert summary["prompt_patterns_count"] == 12
+    assert summary["harness_tools_count"] == 29
     assert summary["senses_tools_count"] == 19
     assert summary["commander_tools_count"] == 24
     assert summary["bridge_tools_count"] == 4

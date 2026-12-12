@@ -65,5 +65,9 @@ jobs:
           omni-handoff governor --current-tokens 120000 --seconds-since-last-turn 180 --json
           omni-handoff compact-threshold presets --json
           omni-handoff compact-threshold get --json
+          omni-prompt patterns --json
+          omni-prompt expert-rewrite --request "Design resilient API" --json
+          omni-prompt verify-constraints --text '{"ok": true}' --must-be-json --json
+          omni-prompt recurse --task "Improve MCP latency" --mode parallel --k 2 --dry-run --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

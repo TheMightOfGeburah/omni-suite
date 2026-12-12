@@ -1,5 +1,5 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 28 focused agent-engineering tools.
+(``omni-harness``) exposing 29 focused agent-engineering tools.
 """
 
 from __future__ import annotations
@@ -479,6 +479,72 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "omni_recursive_harness",
+        "description": (
+            "Omni Recursive Harness^2 & Expert Prompt Synthesizer: inspect 12 practitioner prompt patterns, "
+            "rewrite tasks via top-professional gap audit, deterministically verify instruction constraints (IFEval), "
+            "validate channel/model IDs, manage 8-component harness snapshots, run parallel/sequential "
+            "Propose-Probe-Compose refinement, and update/query the BM25 Improvement Library "
+            "(patterns | expert_rewrite | verify_constraints | harness_init | recurse | reflect | library | validate_channel)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "patterns",
+                        "expert_rewrite",
+                        "verify_constraints",
+                        "harness_init",
+                        "recurse",
+                        "reflect",
+                        "library",
+                        "validate_channel",
+                    ],
+                    "default": "patterns",
+                },
+                "params": {"type": "object", "default": {}},
+                "pattern_id": {"type": "string"},
+                "category": {"type": "string"},
+                "request": {"type": "string"},
+                "role": {"type": "string", "default": "principal systems engineer"},
+                "domain": {"type": "string", "default": "software engineering"},
+                "constraints": {"type": "array", "items": {"type": "string"}},
+                "include_gap_questions": {"type": "boolean", "default": True},
+                "anti_goodhart": {"type": "boolean", "default": True},
+                "text": {"type": "string"},
+                "max_words": {"type": "integer"},
+                "min_words": {"type": "integer"},
+                "required_sections": {"type": "array", "items": {"type": "string"}},
+                "required_keywords": {"type": "array", "items": {"type": "string"}},
+                "forbidden_keywords": {"type": "array", "items": {"type": "string"}},
+                "must_be_json": {"type": "boolean", "default": False},
+                "max_bullets": {"type": "integer"},
+                "require_code_block": {"type": "boolean", "default": False},
+                "no_secrets": {"type": "boolean", "default": True},
+                "name": {"type": "string", "default": "default"},
+                "components": {"type": "object"},
+                "overwrite": {"type": "boolean", "default": False},
+                "task": {"type": "string"},
+                "base_harness": {"type": "string", "default": "default"},
+                "mode": {"type": "string", "enum": ["parallel", "sequential"], "default": "parallel"},
+                "k": {"type": "integer", "default": 2},
+                "candidate_edits": {"type": "array", "items": {"type": "object"}},
+                "probe_observations": {"type": "array", "items": {"type": "object"}},
+                "dry_run": {"type": "boolean", "default": False},
+                "run_id": {"type": "string"},
+                "adopted_harness": {"type": "string"},
+                "lessons": {"type": "array"},
+                "evidence": {"type": "string"},
+                "query": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 10},
+                "channel": {"type": "string"},
+                "model": {"type": "string"},
+            },
+        },
+    },
 ]
 
 
@@ -926,6 +992,101 @@ class OmniHarnessServer:
 
         return {"ok": False, "error": f"Unknown omni_session_handoff action '{action}'"}
 
+    def _handle_recursive_harness(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import prompts_and_recursion
+
+        action = str(args.get("action", "patterns")).strip().lower()
+        merged = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        for k, v in args.items():
+            if k not in ("action", "params") and k not in merged:
+                merged[k] = v
+
+        omni_home = merged.get("omni_home") or self.engine.omni_home
+
+        try:
+            if action == "patterns":
+                pattern_id = merged.get("pattern_id") or merged.get("id")
+                if pattern_id:
+                    return prompts_and_recursion.get_prompt_pattern(str(pattern_id))
+                return prompts_and_recursion.list_prompt_patterns(category=merged.get("category"))
+
+            if action == "expert_rewrite":
+                return prompts_and_recursion.rewrite_as_top_expert(
+                    str(merged.get("request") or ""),
+                    role=str(merged.get("role") or "principal systems engineer"),
+                    domain=str(merged.get("domain") or "software engineering"),
+                    constraints=merged.get("constraints"),
+                    include_gap_questions=bool(merged.get("include_gap_questions", True)),
+                    anti_goodhart=bool(merged.get("anti_goodhart", True)),
+                )
+
+            if action == "verify_constraints":
+                if "text" not in merged or merged.get("text") is None:
+                    return {"ok": False, "error": "text is required for action='verify_constraints'"}
+                return prompts_and_recursion.verify_instruction_constraints(
+                    str(merged.get("text")),
+                    max_words=merged.get("max_words"),
+                    min_words=merged.get("min_words"),
+                    required_sections=merged.get("required_sections"),
+                    required_keywords=merged.get("required_keywords"),
+                    forbidden_keywords=merged.get("forbidden_keywords"),
+                    must_be_json=bool(merged.get("must_be_json", False)),
+                    max_bullets=merged.get("max_bullets"),
+                    require_code_block=bool(merged.get("require_code_block", False)),
+                    no_secrets=bool(merged.get("no_secrets", True)),
+                )
+
+            if action == "harness_init":
+                return prompts_and_recursion.init_harness_snapshot(
+                    name=str(merged.get("name") or "default"),
+                    components=merged.get("components"),
+                    omni_home=omni_home,
+                    overwrite=bool(merged.get("overwrite", False)),
+                )
+
+            if action == "recurse":
+                return prompts_and_recursion.propose_probe_compose(
+                    task=str(merged.get("task") or ""),
+                    base_harness=str(merged.get("base_harness") or "default"),
+                    mode=str(merged.get("mode") or "parallel"),
+                    k=merged.get("k", 2),
+                    candidate_edits=merged.get("candidate_edits"),
+                    probe_observations=merged.get("probe_observations"),
+                    domain=str(merged.get("domain") or ""),
+                    omni_home=omni_home,
+                    dry_run=bool(merged.get("dry_run", False)),
+                )
+
+            if action == "reflect":
+                return prompts_and_recursion.reflect_and_update_library(
+                    task=str(merged.get("task") or ""),
+                    run_id=str(merged.get("run_id") or ""),
+                    adopted_harness=str(merged.get("adopted_harness") or ""),
+                    lessons=merged.get("lessons"),
+                    evidence=str(merged.get("evidence") or ""),
+                    domain=str(merged.get("domain") or ""),
+                    omni_home=omni_home,
+                )
+
+            if action == "library":
+                return prompts_and_recursion.query_improvement_library(
+                    query=str(merged.get("query") or ""),
+                    domain=str(merged.get("domain") or ""),
+                    limit=int(merged.get("limit", 10)),
+                    omni_home=omni_home,
+                )
+
+            if action == "validate_channel":
+                return prompts_and_recursion.validate_channel_model(
+                    str(merged.get("channel") or ""),
+                    str(merged.get("model") or ""),
+                )
+
+        except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": f"Unknown omni_recursive_harness action '{action}'"}
+
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
 
@@ -1107,6 +1268,9 @@ class OmniHarnessServer:
         # --- v1.4.0 Session Handoff & Cache-TTL Quota Governor (Tool 28) ---
         if name == "omni_session_handoff":
             return self._handle_session_handoff(args)
+        # --- v1.5.0 Recursive Harness^2 & Expert Prompt Synthesizer (Tool 29) ---
+        if name == "omni_recursive_harness":
+            return self._handle_recursive_harness(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 

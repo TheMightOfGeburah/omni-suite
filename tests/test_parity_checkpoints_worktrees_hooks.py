@@ -478,14 +478,14 @@ def test_durable_sessions_create_list_fork_redacted_export_import_and_archive(
 # =============================================================================
 
 
-def test_compute_parity_matrix_15_capabilities_honest_classification(
+def test_compute_parity_matrix_17_capabilities_honest_classification(
     isolated_omni_env: Path,
 ) -> None:
     matrix = parity.compute_parity_matrix(omni_home=isolated_omni_env)
     assert matrix["ok"] is True
-    assert matrix["capability_count"] == 15
-    assert len(matrix["capabilities"]) == 15
-    assert matrix["tier_counts"]["native_omni"] == 14
+    assert matrix["capability_count"] == 17
+    assert len(matrix["capabilities"]) == 17
+    assert matrix["tier_counts"]["native_omni"] == 16
     assert matrix["tier_counts"]["cloud_only"] == 1
     assert matrix["tier_counts"]["peer_delegated"] == 0
     assert "openhands" in matrix["installed_clis"]
@@ -503,6 +503,8 @@ def test_compute_parity_matrix_15_capabilities_honest_classification(
         "stuck_detection_and_atomic_condenser",
         "automation_cron_kv_phase_and_critic",
         "acp_protocol_and_risk_rails",
+        "cross_surface_auto_wiring_and_rules",
+        "desktop_context_and_swarm_watchdog",
     ):
         assert by_id[native_id]["status"] == "native_omni"
 
@@ -719,18 +721,18 @@ def test_full_streaming_inspect_asar_metadata_and_capability_signals(tmp_path: P
 
 
 # =============================================================================
-# 8. MCP (31 tools), PYTHONUTF8=0 CLI Subprocesses, & Offscreen Tab 6 GUI
+# 8. MCP (32 tools), PYTHONUTF8=0 CLI Subprocesses, & Offscreen Tab 6 GUI
 # =============================================================================
 
 
-def test_mcp_harness_31_tools_omni_parity_workflow_stdio(
+def test_mcp_harness_32_tools_omni_parity_workflow_stdio(
     tmp_path: Path, isolated_omni_env: Path
 ) -> None:
-    ws = tmp_path / "mcp_v17_ws"
+    ws = tmp_path / "mcp_v18_ws"
     ws.mkdir()
     (ws / "sample.py").write_text("X = 1\n", encoding="utf-8")
 
-    assert len(mcp_server.TOOL_DEFINITIONS) == 31
+    assert len(mcp_server.TOOL_DEFINITIONS) == 32
     server = mcp_server.OmniHarnessServer(workspace=str(ws), omni_home=str(isolated_omni_env))
     try:
         req_lines = "\n".join(
@@ -743,7 +745,7 @@ def test_mcp_harness_31_tools_omni_parity_workflow_stdio(
         assert server.serve_stdio(in_stream=io.BytesIO(req_lines.encode("utf-8")), out_stream=out_buf) == 0
         responses = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
         tools = responses[1]["result"]["tools"]
-        assert len(tools) == 31
+        assert len(tools) == 32
         assert any(t["name"] == "omni_parity_workflow" for t in tools)
 
         def _call(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -760,8 +762,8 @@ def test_mcp_harness_31_tools_omni_parity_workflow_stdio(
 
         mat = _call({"action": "parity_matrix"})
         assert mat["ok"] is True
-        assert mat["capability_count"] == 15
-        assert mat["tier_counts"]["native_omni"] == 14
+        assert mat["capability_count"] == 17
+        assert mat["tier_counts"]["native_omni"] == 16
         assert mat["tier_counts"]["cloud_only"] == 1
 
         cp_create = _call(
@@ -817,7 +819,7 @@ def test_pythonutf8_zero_cli_parity_and_guard_session_start(
     # 1. omni-parity matrix
     mat = _run_cli("omni_suite.parity", ["matrix", "--json"])
     assert mat["ok"] is True
-    assert mat["capability_count"] == 15
+    assert mat["capability_count"] == 17
 
     # 2. omni-parity checkpoint create & list
     cp_c = _run_cli(
@@ -881,8 +883,8 @@ def test_gui_tab6_parity_matrix_button_offscreen(
         app.processEvents()
         payload = json.loads(window.prompts_output.toPlainText())
         assert payload["ok"] is True
-        assert payload["capability_count"] == 15
-        assert payload["tier_counts"]["native_omni"] == 14
+        assert payload["capability_count"] == 17
+        assert payload["tier_counts"]["native_omni"] == 16
         assert payload["tier_counts"]["cloud_only"] == 1
         assert "Parity Matrix ready" in window.prompts_status_lbl.text()
 

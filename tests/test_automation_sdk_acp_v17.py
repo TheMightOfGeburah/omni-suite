@@ -571,7 +571,7 @@ def test_skill_trigger_progressive_disclosure_and_openhands_client_path(tmp_path
     # Match triggers for stuck loop / automation
     m_auto = starter_skills.match_skill_triggers("agent is stuck in a cron loop with kv state", limit=5)
     assert m_auto["ok"] is True
-    assert m_auto["total_skills"] == 39
+    assert m_auto["total_skills"] == 40
     assert m_auto["matched_count"] >= 1
     assert m_auto["matches"][0]["name"] == "omni-openhands-sdk-automation"
     assert len(m_auto["matches"][0]["matched_triggers"]) >= 2
@@ -686,13 +686,13 @@ def test_universal_extension_manifest_validator_all_four_kinds(tmp_path: Path) -
 # =============================================================================
 
 
-def test_mcp_harness_31_tools_omni_automation_workflow_stdio(
+def test_mcp_harness_32_tools_omni_automation_workflow_stdio(
     tmp_path: Path, isolated_omni_env: Path
 ) -> None:
-    ws = tmp_path / "mcp_v17_ws"
+    ws = tmp_path / "mcp_v18_ws"
     ws.mkdir()
 
-    assert len(mcp_server.TOOL_DEFINITIONS) == 31
+    assert len(mcp_server.TOOL_DEFINITIONS) == 32
     server = mcp_server.OmniHarnessServer(workspace=str(ws), omni_home=str(isolated_omni_env))
     try:
         req_lines = "\n".join(
@@ -705,7 +705,7 @@ def test_mcp_harness_31_tools_omni_automation_workflow_stdio(
         assert server.serve_stdio(in_stream=io.BytesIO(req_lines.encode("utf-8")), out_stream=out_buf) == 0
         responses = [json.loads(ln) for ln in out_buf.getvalue().decode("utf-8").splitlines() if ln.strip()]
         tools = responses[1]["result"]["tools"]
-        assert len(tools) == 31
+        assert len(tools) == 32
         assert any(t["name"] == "omni_automation_workflow" for t in tools)
 
         def _call(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -796,7 +796,7 @@ def test_pythonutf8_zero_cli_automation_guard_risk_and_skill_match(
         isolated_omni_env, "omni_suite.starter_skills", "match", "stuck loop", "--json"
     )
     assert match_out["ok"] is True
-    assert match_out["total_skills"] == 39
+    assert match_out["total_skills"] == 40
     assert match_out["matched_count"] >= 1
     assert match_out["matches"][0]["name"] == "omni-openhands-sdk-automation"
 
@@ -842,8 +842,8 @@ def test_gui_tab6_auto_acp_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "1.7.0"
-        assert summary["tab_titles"][5] == "6. Skills (39), Catalog, Parity, Auto & Guard"
+        assert summary["version"] == "1.8.0"
+        assert summary["tab_titles"][5] == "6. Skills (40), Catalog, Parity, Auto, Wire & Guard"
 
         window.auto_acp_btn.click()
         app.processEvents()

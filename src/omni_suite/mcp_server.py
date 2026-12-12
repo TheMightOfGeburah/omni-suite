@@ -1,5 +1,5 @@
 """Portable stdio JSON-RPC 2.0 MCP server and stdlib ``http.server`` OpenAPI/REST server
-(``omni-harness``) exposing 31 focused agent-engineering tools.
+(``omni-harness``) exposing 32 focused agent-engineering tools.
 """
 
 from __future__ import annotations
@@ -550,7 +550,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "description": (
             "Cross-harness parity workflows: atomic workspace checkpoints & 3-mode rewind, "
             "isolated git worktrees, independent non-interactive diff review, durable cross-harness "
-            "sessions (fork/export/import/archive), and live honest 15-capability parity matrix "
+            "sessions (fork/export/import/archive), and live honest 17-capability parity matrix "
             "(checkpoint_create | checkpoint_list | checkpoint_diff | checkpoint_rewind | "
             "worktree_create | worktree_list | worktree_diff | worktree_remove | review_diff | "
             "session_create | session_list | session_fork | session_export | session_import | "
@@ -692,6 +692,43 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "manifest": {},
                 "kind": {"type": "string", "default": "auto"},
                 "omni_home": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "omni_surface_wire",
+        "description": (
+            "Cross-surface auto-wiring, 9-surface discovery, discipline rule sync, context/swarm "
+            "watchdog, and 5-client lifecycle hook installer "
+            "(discover | wire_all | sync_rules | watchdog | install_hooks)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["discover", "wire_all", "sync_rules", "watchdog", "install_hooks"],
+                    "default": "discover",
+                },
+                "params": {"type": "object", "default": {}},
+                "clients": {"type": ["string", "array"]},
+                "config_root": {"type": "string"},
+                "workspace_root": {"type": "string"},
+                "omni_home": {"type": "string"},
+                "profile": {"type": "string", "default": "core-coding"},
+                "dry_run": {"type": "boolean", "default": False},
+                "include_mcp": {"type": "boolean", "default": True},
+                "include_hooks": {"type": "boolean", "default": True},
+                "include_rules": {"type": "boolean", "default": True},
+                "include_skills": {"type": "boolean", "default": False},
+                "all_events": {"type": "boolean", "default": True},
+                "hook_command_override": {"type": "string"},
+                "brain_dir": {"type": "string"},
+                "context_warn_tokens": {"type": "integer", "default": 150000},
+                "context_critical_tokens": {"type": "integer", "default": 180000},
+                "monitor_turn_limit": {"type": "integer", "default": 50},
+                "stale_minutes": {"type": "integer", "default": 15},
+                "stage_handoff": {"type": "boolean", "default": False},
             },
         },
     },
@@ -1557,6 +1594,78 @@ class OmniHarnessServer:
 
         return {"ok": False, "error": f"Unknown omni_automation_workflow action '{action}'"}
 
+    def _handle_surface_wire(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        from . import guard, wire
+
+        action = str(args.get("action", "discover")).strip().lower()
+        merged = dict(args.get("params") or {}) if isinstance(args.get("params"), dict) else {}
+        for k, v in args.items():
+            if k not in ("action", "params") and k not in merged:
+                merged[k] = v
+
+        omni_home = merged.get("omni_home") or self.engine.omni_home
+        raw_clients = merged.get("clients", ("auto",))
+        if isinstance(raw_clients, str):
+            clients_val: Any = raw_clients
+        elif isinstance(raw_clients, (list, tuple)):
+            clients_val = tuple(str(c) for c in raw_clients)
+        else:
+            clients_val = ("auto",)
+
+        try:
+            if action == "discover":
+                return wire.discover_surfaces(
+                    config_root=merged.get("config_root"),
+                    workspace_root=merged.get("workspace_root"),
+                )
+
+            if action == "wire_all":
+                return wire.wire_all_surfaces(
+                    clients=clients_val,
+                    config_root=merged.get("config_root"),
+                    workspace_root=merged.get("workspace_root"),
+                    omni_home=omni_home,
+                    profile=str(merged.get("profile") or "core-coding"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    include_mcp=bool(merged.get("include_mcp", True)),
+                    include_hooks=bool(merged.get("include_hooks", True)),
+                    include_rules=bool(merged.get("include_rules", True)),
+                    include_skills=bool(merged.get("include_skills", False)),
+                )
+
+            if action == "sync_rules":
+                return wire.sync_discipline_rules(
+                    config_root=merged.get("config_root"),
+                    workspace_root=merged.get("workspace_root"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    clients=clients_val,
+                )
+
+            if action == "watchdog":
+                return wire.inspect_context_and_swarm_health(
+                    brain_dir=merged.get("brain_dir"),
+                    context_warn_tokens=int(merged.get("context_warn_tokens", 150000)),
+                    context_critical_tokens=int(merged.get("context_critical_tokens", 180000)),
+                    monitor_turn_limit=int(merged.get("monitor_turn_limit", 50)),
+                    stale_minutes=int(merged.get("stale_minutes", 15)),
+                    stage_handoff=bool(merged.get("stage_handoff", False)),
+                    omni_home=omni_home,
+                )
+
+            if action == "install_hooks":
+                hook_clients = (clients_val,) if isinstance(clients_val, str) else clients_val
+                return guard.install_guard_hooks(
+                    clients=hook_clients,
+                    config_root=merged.get("config_root"),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    all_events=bool(merged.get("all_events", True)),
+                    hook_command_override=merged.get("hook_command_override"),
+                )
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": f"Unknown omni_surface_wire action '{action}'"}
+
     def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         args = dict(arguments or {})
 
@@ -1747,6 +1856,9 @@ class OmniHarnessServer:
         # --- v1.7.0 Automation, Resilience & Protocol Core (Tool 31) ---
         if name == "omni_automation_workflow":
             return self._handle_automation_workflow(args)
+        # --- v1.8.0 Cross-Surface Auto-Wiring, Discipline Rules & Watchdog (Tool 32) ---
+        if name == "omni_surface_wire":
+            return self._handle_surface_wire(args)
 
         return {"ok": False, "error": f"Unknown tool '{name}'"}
 

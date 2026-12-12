@@ -221,11 +221,11 @@ def _run_optional_hooks_install(
         return {"ok": False, "available": False, "error": f"guard module unavailable: {exc}"}
 
     raw = (clients_arg or "auto").strip().lower()
-    supported_hook_keys = ("gemini_cli", "claude_code", "codex", "cursor")
+    supported_hook_keys = ("antigravity", "gemini_cli", "claude_code", "codex", "cursor")
     if raw == "auto":
         hook_clients: Tuple[str, ...] = ("auto",)
     elif raw == "all":
-        hook_clients = ("gemini-cli", "claude-code", "codex", "cursor")
+        hook_clients = ("antigravity", "gemini-cli", "claude-code", "codex", "cursor")
     else:
         filtered = [c.replace("_", "-") for c in target_clients if c in supported_hook_keys]
         hook_clients = tuple(filtered) if filtered else ("auto",)
@@ -251,6 +251,7 @@ def run_setup(
     install_hooks: bool = False,
     skills_pack: str = "full",
     sync_instructions: bool = False,
+    wire_all: bool = False,
     config_root: Optional[Union[str, Path]] = None,
     omni_home: Optional[Union[str, Path]] = None,
     workspace_root: Optional[Union[str, Path]] = None,
@@ -286,6 +287,54 @@ def run_setup(
                     "notes": "Native Omni Suite MCP servers pre-wired; add downstream stdio MCP servers here to expose them through omni-gateway.",
                 },
             )
+
+    if wire_all:
+        from . import wire
+
+        wire_result = wire.wire_all_surfaces(
+            clients=clients,
+            config_root=home_override,
+            workspace_root=workspace_root,
+            omni_home=resolved_omni_home,
+            profile=prof_key,
+            dry_run=dry_run,
+            include_mcp=True,
+            include_hooks=True,
+            include_rules=True,
+            include_skills=bool(install_skills),
+        )
+        instructions_result: Optional[Dict[str, Any]] = None
+        if sync_instructions:
+            if workspace_root is not None:
+                sync_root = Path(workspace_root).expanduser()
+            elif home_override is not None:
+                sync_root = home_override
+            else:
+                sync_root = Path.cwd()
+            instructions_result = _run_optional_sync_instructions(
+                workspace_root=sync_root,
+                dry_run=dry_run,
+            )
+        mcp_actions = (
+            list(wire_result.get("mcp", {}).get("actions", []))
+            if isinstance(wire_result.get("mcp"), dict)
+            else []
+        )
+        return {
+            "ok": bool(wire_result.get("ok", True)),
+            "dry_run": dry_run,
+            "profile": prof_key,
+            "skills_pack": resolved_pack,
+            "omni_home": str(resolved_omni_home),
+            "registry_path": str(registry_path),
+            "detected_clients": sorted(k for k, p in detected_paths.items() if p.is_file()),
+            "targeted_clients": target_clients,
+            "actions": mcp_actions,
+            "skills_install": wire_result.get("skills"),
+            "hooks_install": wire_result.get("hooks"),
+            "instructions_sync": instructions_result,
+            "wire_all": wire_result,
+        }
 
     for client_name in target_clients:
         cfg_path = detected_paths[client_name]
@@ -418,6 +467,7 @@ def run_setup(
         "skills_install": skills_result,
         "hooks_install": hooks_result,
         "instructions_sync": instructions_result,
+        "wire_all": None,
     }
 
 
@@ -449,6 +499,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Sync portable AGENTS.md / CLAUDE.md / GEMINI.md instructions via omni-bridge",
     )
+    parser.add_argument(
+        "--wire-all",
+        action="store_true",
+        help="One-command idempotent wiring of 6-event hooks, discipline rules, and native MCP servers via omni-wire",
+    )
     parser.add_argument("--config-root", default=None, help="Override home directory root (for isolated testing)")
     parser.add_argument("--workspace", default=None, help="Workspace directory for --sync-instructions")
 
@@ -464,6 +519,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             install_hooks=bool(args.install_hooks),
             skills_pack=args.skills_pack,
             sync_instructions=bool(args.sync_instructions),
+            wire_all=bool(args.wire_all),
             config_root=args.config_root,
             workspace_root=args.workspace,
         )
@@ -494,6 +550,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if result.get("instructions_sync") is not None:
             ins = result["instructions_sync"]
             print(f"Agent instructions sync: ok={ins.get('ok', False)}")
+        if result.get("wire_all") is not None:
+            wa = result["wire_all"]
+            disc = wa.get("discovery") or {}
+            print(
+                f"Cross-surface wire-all: ok={wa.get('ok', False)} "
+                f"(surfaces={disc.get('total_surfaces', 0)}, "
+                f"hooks={disc.get('hooks_wired_count', 0)}, "
+                f"rules={disc.get('rules_synced_count', 0)})"
+            )
 
     return 0 if result.get("ok", True) else 1
 

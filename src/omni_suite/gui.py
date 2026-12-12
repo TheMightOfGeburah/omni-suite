@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (39), Catalog, Parity, Auto & Guard",
+    "6. Skills (40), Catalog, Parity, Auto, Wire & Guard",
 )
 
 DARK_STYLESHEET = """
@@ -692,6 +692,18 @@ def _safe_lifecycle_hook_events_count() -> int:
     return 0
 
 
+def _safe_hook_clients_count() -> int:
+    try:
+        from . import guard
+
+        clients = getattr(guard, "SUPPORTED_HOOK_CLIENTS", None)
+        if isinstance(clients, (list, tuple, set)) and len(clients) > 0:
+            return len(clients)
+    except Exception:
+        pass
+    return 5
+
+
 def _safe_risk_tiers_count() -> int:
     try:
         from . import guard
@@ -703,6 +715,90 @@ def _safe_risk_tiers_count() -> int:
     except Exception:
         pass
     return 4
+
+
+def _safe_inspect_surface_wiring_watchdog() -> Dict[str, Any]:
+    try:
+        from . import wire
+    except ImportError as exc:
+        return {
+            "ok": False,
+            "available": False,
+            "total_surfaces": 0,
+            "installed_count": 0,
+            "hooks_wired_count": 0,
+            "rules_synced_count": 0,
+            "watchdog_ready": False,
+            "error": f"wire module unavailable: {exc}",
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "available": False,
+            "total_surfaces": 0,
+            "installed_count": 0,
+            "hooks_wired_count": 0,
+            "rules_synced_count": 0,
+            "watchdog_ready": False,
+            "error": f"wire module error: {exc}",
+        }
+
+    surfaces_res: Any = {}
+    watchdog_res: Any = {}
+    errors: List[str] = []
+
+    discover_fn = getattr(wire, "discover_surfaces", None)
+    if callable(discover_fn):
+        try:
+            surfaces_res = discover_fn()
+        except Exception as exc:
+            errors.append(f"discover_surfaces: {exc}")
+    else:
+        errors.append("wire.discover_surfaces unavailable")
+
+    inspect_fn = getattr(wire, "inspect_context_and_swarm_health", None)
+    if callable(inspect_fn):
+        try:
+            watchdog_res = inspect_fn()
+        except Exception as exc:
+            errors.append(f"inspect_context_and_swarm_health: {exc}")
+    else:
+        errors.append("wire.inspect_context_and_swarm_health unavailable")
+
+    total_surfaces = 0
+    installed_count = 0
+    hooks_wired_count = 0
+    rules_synced_count = 0
+    if isinstance(surfaces_res, dict):
+        if isinstance(surfaces_res.get("total_surfaces"), int):
+            total_surfaces = int(surfaces_res["total_surfaces"])
+        elif isinstance(surfaces_res.get("surfaces"), (list, dict)):
+            total_surfaces = len(surfaces_res["surfaces"])
+        if isinstance(surfaces_res.get("installed_count"), int):
+            installed_count = int(surfaces_res["installed_count"])
+        if isinstance(surfaces_res.get("hooks_wired_count"), int):
+            hooks_wired_count = int(surfaces_res["hooks_wired_count"])
+        if isinstance(surfaces_res.get("rules_synced_count"), int):
+            rules_synced_count = int(surfaces_res["rules_synced_count"])
+    elif isinstance(surfaces_res, list):
+        total_surfaces = len(surfaces_res)
+
+    watchdog_ready = bool(
+        not errors
+        and ((isinstance(watchdog_res, dict) and watchdog_res.get("ok", True)) or isinstance(watchdog_res, list))
+    )
+    return {
+        "ok": len(errors) == 0,
+        "available": True,
+        "total_surfaces": total_surfaces,
+        "installed_count": installed_count,
+        "hooks_wired_count": hooks_wired_count,
+        "rules_synced_count": rules_synced_count,
+        "watchdog_ready": watchdog_ready,
+        "surfaces": surfaces_res,
+        "watchdog": watchdog_res,
+        "errors": errors,
+    }
 
 
 def _safe_inspect_acp_automation() -> Dict[str, Any]:
@@ -878,7 +974,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 39 Skills, Parity, Auto & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 40 Skills, Parity, Auto, Wire & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1676,19 +1772,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (39), Catalog, Parity, Auto & Guard
+        # Tab 6: Skills (40), Catalog, Parity, Auto, Wire & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (39 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (40 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 39 skills...")
+            self.skills_search_input.setPlaceholderText("Search 40 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1801,8 +1897,10 @@ def _build_control_center_class() -> type:
 
             layout.addWidget(splitter, 3)
 
-            # 4) Expert Prompt Rewriter, Recursive Harness2, Parity Matrix & ACP/Automation pane
-            prompts_group = QGroupBox("Expert Prompt Rewriter, Recursive Harness², Parity Matrix & ACP/Automation")
+            # 4) Expert Prompt Rewriter, Recursive Harness2, Parity Matrix, ACP/Auto & Surface Wire/Watchdog pane
+            prompts_group = QGroupBox(
+                "Expert Prompt Rewriter, Recursive Harness², Parity Matrix, ACP/Auto & Surface Wire/Watchdog"
+            )
             prompts_layout = QVBoxLayout(prompts_group)
 
             prompts_bar = QHBoxLayout()
@@ -1829,6 +1927,10 @@ def _build_control_center_class() -> type:
             self.auto_acp_btn = QPushButton("Inspect ACP & Automation Engine")
             self.auto_acp_btn.clicked.connect(self._on_inspect_acp_automation)
             prompts_bar.addWidget(self.auto_acp_btn)
+
+            self.wire_watchdog_btn = QPushButton("Inspect Surface Wiring & Watchdog")
+            self.wire_watchdog_btn.clicked.connect(self._on_inspect_wire_watchdog)
+            prompts_bar.addWidget(self.wire_watchdog_btn)
             prompts_layout.addLayout(prompts_bar)
 
             self.prompts_status_lbl = QLabel("Prompt patterns: 0  |  Improvement Library lessons: 0")
@@ -1967,17 +2069,35 @@ def _build_control_center_class() -> type:
                 err = res.get("error") or "; ".join(res.get("errors") or []) or "unavailable"
                 self.prompts_status_lbl.setText(f"ACP & Automation Engine: {err}")
 
+        def _on_inspect_wire_watchdog(self) -> None:
+            res = _safe_inspect_surface_wiring_watchdog()
+            self.prompts_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.prompts_status_lbl.setText(
+                    f"Surface Wiring & Watchdog ready | surfaces={res.get('total_surfaces', 0)} | "
+                    f"installed={res.get('installed_count', 0)} | "
+                    f"hooks={res.get('hooks_wired_count', 0)} | "
+                    f"rules={res.get('rules_synced_count', 0)} | "
+                    f"watchdog_ready={res.get('watchdog_ready', False)}"
+                )
+            else:
+                err = res.get("error") or "; ".join(res.get("errors") or []) or "unavailable"
+                self.prompts_status_lbl.setText(f"Surface Wiring & Watchdog: {err}")
+
         def refresh_tab_skills_catalog_guard(self) -> None:
             self._refresh_skills()
             self._refresh_catalog()
             rules = _safe_load_guard_rules()
+            hook_clients_count = _safe_hook_clients_count()
             lifecycle_events_count = _safe_lifecycle_hook_events_count()
             risk_tiers_count = _safe_risk_tiers_count()
             self._last_state["guard_rules_count"] = len(rules)
+            self._last_state["hook_clients_count"] = hook_clients_count
             self._last_state["lifecycle_hook_events_count"] = lifecycle_events_count
             self._last_state["risk_tiers_count"] = risk_tiers_count
             self.guard_lbl.setText(
                 f"Active safety guard rules: {len(rules)} | "
+                f"Hook clients: {hook_clients_count} | "
                 f"Lifecycle events: {lifecycle_events_count} | Risk tiers: {risk_tiers_count}"
             )
             patterns_count = _safe_prompt_patterns_count()
@@ -2025,6 +2145,7 @@ def _build_control_center_class() -> type:
                 "active_provider": self._last_state.get("active_provider"),
                 "starter_skills_count": self._last_state.get("starter_skills_count", 0),
                 "guard_rules_count": self._last_state.get("guard_rules_count", 0),
+                "hook_clients_count": self._last_state.get("hook_clients_count", 0),
                 "lifecycle_hook_events_count": self._last_state.get("lifecycle_hook_events_count", 0),
                 "risk_tiers_count": self._last_state.get("risk_tiers_count", 4),
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),

@@ -227,7 +227,12 @@ def detect_client_config_paths(
         if home_dir is not None:
             appdata = home / "AppData" / "Roaming"
         claude_desktop = appdata / "Claude" / "claude_desktop_config.json"
-        opencode_cfg = appdata / "opencode" / "opencode.json"
+        dotconfig_opencode = home / ".config" / "opencode" / "opencode.json"
+        opencode_cfg = (
+            dotconfig_opencode
+            if dotconfig_opencode.exists()
+            else appdata / "opencode" / "opencode.json"
+        )
     elif plat == "darwin":
         claude_desktop = home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
         opencode_cfg = home / ".config" / "opencode" / "opencode.json"

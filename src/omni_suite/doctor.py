@@ -48,6 +48,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-prompt",
     "omni-parity",
     "omni-auto",
+    "omni-wire",
     "omni-gui",
 )
 
@@ -103,6 +104,18 @@ def _count_lifecycle_hook_events() -> int:
     return 0
 
 
+def _count_hook_clients() -> int:
+    try:
+        from . import guard
+
+        clients = getattr(guard, "SUPPORTED_HOOK_CLIENTS", None)
+        if isinstance(clients, (list, tuple, set)) and len(clients) > 0:
+            return len(clients)
+    except Exception:
+        pass
+    return 5
+
+
 def _count_risk_tiers() -> int:
     try:
         from . import guard
@@ -114,6 +127,57 @@ def _count_risk_tiers() -> int:
     except Exception:
         pass
     return 4
+
+
+def _inspect_surface_wiring_and_watchdog(
+    home_dir: Optional[Union[str, Path]] = None,
+) -> Tuple[int, bool]:
+    try:
+        from . import wire
+    except ImportError:
+        return 0, False
+    except Exception:
+        return 0, False
+
+    surfaces_count = 0
+    watchdog_ready = False
+    try:
+        discover_fn = getattr(wire, "discover_surfaces", None)
+        if callable(discover_fn):
+            try:
+                res = discover_fn(config_root=home_dir)
+            except TypeError:
+                res = discover_fn()
+            if isinstance(res, dict):
+                if isinstance(res.get("total_surfaces"), int):
+                    surfaces_count = int(res["total_surfaces"])
+                elif isinstance(res.get("surfaces"), (list, dict)):
+                    surfaces_count = len(res["surfaces"])
+                elif isinstance(res.get("installed_count"), int):
+                    surfaces_count = int(res["installed_count"])
+            elif isinstance(res, list):
+                surfaces_count = len(res)
+    except Exception:
+        surfaces_count = 0
+
+    try:
+        inspect_fn = getattr(wire, "inspect_context_and_swarm_health", None)
+        if callable(inspect_fn):
+            try:
+                kwargs: Dict[str, Any] = {}
+                if home_dir is not None:
+                    kwargs["brain_dir"] = Path(home_dir).expanduser() / ".gemini" / "antigravity" / "brain"
+                wd_res = inspect_fn(**kwargs)
+            except TypeError:
+                wd_res = inspect_fn()
+            if isinstance(wd_res, dict):
+                watchdog_ready = bool(wd_res.get("ok", True))
+            else:
+                watchdog_ready = True
+    except Exception:
+        watchdog_ready = False
+
+    return surfaces_count, watchdog_ready
 
 
 def _inspect_automation_and_acp() -> Tuple[int, bool]:
@@ -322,10 +386,12 @@ def run_doctor(
     telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
     starter_skills_count = _count_starter_skills()
     guard_rules_count = _count_guard_rules()
+    hook_clients_count = _count_hook_clients()
     lifecycle_hook_events_count = _count_lifecycle_hook_events()
     risk_tiers_count = _count_risk_tiers()
     catalog_entries_count = _count_catalog_entries()
     acp_agents_count, automation_engine_ready = _inspect_automation_and_acp()
+    surfaces_discovered_count, watchdog_ready = _inspect_surface_wiring_and_watchdog(home_dir=home_dir)
     prompt_patterns_count = _count_prompt_patterns()
     improvement_library_lessons = _count_improvement_library_lessons()
     harness_tools_count = _count_module_tools("mcp_server")
@@ -412,11 +478,14 @@ def run_doctor(
         },
         "starter_skills_count": starter_skills_count,
         "guard_rules_count": guard_rules_count,
+        "hook_clients_count": hook_clients_count,
         "lifecycle_hook_events_count": lifecycle_hook_events_count,
         "risk_tiers_count": risk_tiers_count,
         "catalog_entries_count": catalog_entries_count,
         "acp_agents_count": acp_agents_count,
         "automation_engine_ready": automation_engine_ready,
+        "surfaces_discovered_count": surfaces_discovered_count,
+        "watchdog_ready": watchdog_ready,
         "prompt_patterns_count": prompt_patterns_count,
         "improvement_library_lessons": improvement_library_lessons,
         "harness_tools_count": harness_tools_count,
@@ -490,9 +559,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ps = report["providers_summary"]
         print(
             f"Ecosystem: {report['starter_skills_count']} starter skills | "
-            f"{report['guard_rules_count']} guard rules ({report['lifecycle_hook_events_count']} hook events, "
+            f"{report['guard_rules_count']} guard rules ({report['hook_clients_count']} hook clients, "
+            f"{report['lifecycle_hook_events_count']} hook events, "
             f"{report['risk_tiers_count']} risk tiers) | "
             f"{report['catalog_entries_count']} catalog entries | "
+            f"Surfaces: {report['surfaces_discovered_count']} (watchdog_ready={report['watchdog_ready']}) | "
             f"ACP agents: {report['acp_agents_count']} (auto_ready={report['automation_engine_ready']}) | "
             f"{report['prompt_patterns_count']} prompt patterns | "
             f"{report['improvement_library_lessons']} library lessons | "

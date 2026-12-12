@@ -11,7 +11,7 @@ Pure Python >=3.10 standard library only (zero third-party runtime dependencies)
 4. Durable Cross-Harness Sessions (``session_create``, ``session_list``, ``session_fork``,
    ``session_export``, ``session_import``, ``session_archive``) with secret-redacted bundles.
 5. Live Honest Capability Parity Matrix (``compute_parity_matrix``) reporting installed
-   harnesses (including OpenHands / Agent Canvas) and 15 capability tiers honestly labeled
+   harnesses (including OpenHands / Agent Canvas) and 17 capability tiers honestly labeled
    ``native_omni``, ``peer_delegated``, or ``cloud_only``.
 """
 
@@ -1407,7 +1407,7 @@ def session_archive(
 
 
 def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
-    """Detect installed peer CLIs and report Omni Suite's 15 capabilities honestly."""
+    """Detect installed peer CLIs and report Omni Suite's 17 capabilities honestly."""
     resolved_home = _resolve_omni_home(omni_home)
     installed_clis: Dict[str, Optional[str]] = {}
     for cli in _DETECTED_HARNESS_CLIS:
@@ -1522,6 +1522,20 @@ def compute_parity_matrix(*, omni_home: Optional[Union[str, Path]] = None) -> Di
             "available": True,
             "module": "omni_suite.automation + omni_suite.guard",
             "summary": "ACP JSON-RPC 2.0 agent discovery/envelopes, 4-tier shell risk confirmation rails, trigger-based skill matching, and extension manifest validation.",
+        },
+        {
+            "id": "cross_surface_auto_wiring_and_rules",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.wire + omni_suite.guard",
+            "summary": "Idempotent 9-surface discovery, 5-client lifecycle hooks (including strict Antigravity protojson), synced token/context discipline rules, and unified native MCP wiring.",
+        },
+        {
+            "id": "desktop_context_and_swarm_watchdog",
+            "status": "native_omni",
+            "available": True,
+            "module": "omni_suite.wire + omni_suite.guard + omni_suite.handoff",
+            "summary": "Bounded 64 KB tail-scan context (>150K warn / >180K critical), runaway swarm_monitor/polling detector, cold-cache stale alert, and debounced Antigravity PreInvocation watchdog.",
         },
         {
             "id": "cloud_hosted_voice_and_vm",

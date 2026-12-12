@@ -99,7 +99,13 @@ DEFAULT_RULES: List[Dict[str, Any]] = [
     },
 ]
 
-SUPPORTED_HOOK_CLIENTS: Tuple[str, ...] = ("gemini-cli", "claude-code", "codex", "cursor")
+SUPPORTED_HOOK_CLIENTS: Tuple[str, ...] = (
+    "antigravity",
+    "gemini-cli",
+    "claude-code",
+    "codex",
+    "cursor",
+)
 
 SECURITY_RISK_LEVELS: Tuple[str, ...] = ("LOW", "MEDIUM", "HIGH", "UNKNOWN")
 CONFIRMATION_POLICIES: Tuple[str, ...] = ("never_confirm", "always_confirm", "confirm_risky")
@@ -222,14 +228,26 @@ _LIFECYCLE_EVENT_ALIASES: Dict[str, str] = {
     "after_tool": "PostToolUse",
     "precompact": "PreCompact",
     "pre_compact": "PreCompact",
+    "precompress": "PreCompact",
+    "pre_compress": "PreCompact",
     "userpromptsubmit": "UserPromptSubmit",
     "user_prompt_submit": "UserPromptSubmit",
+    "beforeagent": "UserPromptSubmit",
+    "before_agent": "UserPromptSubmit",
     "sessionstart": "SessionStart",
     "session_start": "SessionStart",
     "stop": "Stop",
+    "sessionend": "Stop",
+    "session_end": "Stop",
+    "preinvocation": "PreInvocation",
+    "pre_invocation": "PreInvocation",
+    "postinvocation": "PostInvocation",
+    "post_invocation": "PostInvocation",
 }
 
 _CLIENT_ALIASES: Dict[str, str] = {
+    "antigravity": "antigravity",
+    "agy": "antigravity",
     "gemini": "gemini-cli",
     "gemini-cli": "gemini-cli",
     "gemini_cli": "gemini-cli",
@@ -241,31 +259,89 @@ _CLIENT_ALIASES: Dict[str, str] = {
 }
 
 _HOOK_SPECS: Dict[str, Dict[str, Any]] = {
+    "antigravity": {
+        "relpath": (".gemini", "config", "hooks.json"),
+        "detect_paths": ((".gemini", "antigravity"), (".gemini", "config")),
+        "root_key": "omni-guard",
+        "event": "PreToolUse",
+        "matcher": "run_command",
+        "nested": True,
+        "flat_style": "typed",
+        "all_events": (
+            ("PreToolUse", "run_command", True),
+            ("PostToolUse", "write_file|edit_file", True),
+            ("SessionStart", None, False),
+            ("PreInvocation", None, False),
+            ("Stop", None, False),
+        ),
+    },
     "gemini-cli": {
         "relpath": (".gemini", "settings.json"),
+        "detect_paths": ((".gemini",),),
+        "root_key": "hooks",
         "event": "BeforeTool",
         "matcher": "run_shell_command",
         "nested": True,
+        "flat_style": "typed",
+        "all_events": (
+            ("BeforeTool", "run_shell_command", True),
+            ("AfterTool", "write_file|replace", True),
+            ("PreCompress", "", True),
+            ("BeforeAgent", "", True),
+            ("SessionStart", "", True),
+            ("SessionEnd", "", True),
+        ),
     },
     "claude-code": {
         "relpath": (".claude", "settings.json"),
+        "detect_paths": ((".claude",),),
+        "root_key": "hooks",
         "event": "PreToolUse",
         "matcher": "Bash",
         "nested": True,
+        "flat_style": "typed",
+        "all_events": (
+            ("PreToolUse", "Bash", True),
+            ("PostToolUse", "Edit|Write", True),
+            ("PreCompact", "", True),
+            ("UserPromptSubmit", "", True),
+            ("SessionStart", "", True),
+            ("Stop", "", True),
+        ),
     },
     "codex": {
         "relpath": (".codex", "hooks.json"),
+        "detect_paths": ((".codex",),),
+        "root_key": "hooks",
         "event": "PreToolUse",
         "matcher": "Bash",
         "nested": True,
+        "flat_style": "typed",
+        "all_events": (
+            ("PreToolUse", "Bash", True),
+            ("PostToolUse", "Edit|Write", True),
+            ("PreCompact", "", True),
+            ("UserPromptSubmit", "", True),
+            ("SessionStart", "", True),
+            ("Stop", "", True),
+        ),
     },
     "cursor": {
         "relpath": (".cursor", "hooks.json"),
-        "event": "beforeShellExecution",
+        "detect_paths": ((".cursor",),),
+        "root_key": "hooks",
+        "event": "preToolUse",
         "matcher": None,
         "nested": False,
+        "flat_style": "command_only",
+        "all_events": (
+            ("preToolUse", None, False),
+        ),
     },
 }
+
+_TRANSCRIPT_TAIL_MAX_BYTES = 65536
+_CONTEXT_BUCKET_SIZE = 50000
 
 
 def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
@@ -677,13 +753,268 @@ def _extract_prompt_from_payload(payload: Dict[str, Any]) -> str:
     return ""
 
 
+def _to_nonneg_int(val: Any) -> Optional[int]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val if val >= 0 else None
+    if isinstance(val, float) and val >= 0:
+        return int(val)
+    if isinstance(val, str) and val.strip().isdigit():
+        return int(val.strip())
+    return None
+
+
+def _extract_tokens_from_record(obj: Any, _depth: int = 0) -> Optional[int]:
+    """Extract active context token count (``input_tokens + cache_read_tokens`` or ``prompt_tokens``)."""
+    if _depth > 6 or not isinstance(obj, dict):
+        return None
+
+    inp = None
+    for k in ("input_tokens", "inputTokens"):
+        cand = _to_nonneg_int(obj.get(k))
+        if cand is not None:
+            inp = cand
+            break
+
+    cache_read = None
+    for k in (
+        "cache_read_tokens",
+        "cache_read_input_tokens",
+        "cacheReadTokens",
+        "cacheReadInputTokens",
+        "cached_tokens",
+        "cachedTokens",
+        "cachedContentTokenCount",
+    ):
+        cand = _to_nonneg_int(obj.get(k))
+        if cand is not None:
+            cache_read = cand
+            break
+
+    if inp is not None or cache_read is not None:
+        return (inp or 0) + (cache_read or 0)
+
+    for k in ("prompt_tokens", "promptTokens", "promptTokenCount"):
+        cand = _to_nonneg_int(obj.get(k))
+        if cand is not None:
+            return cand
+
+    for sub_key in (
+        "usage",
+        "usageMetadata",
+        "usage_metadata",
+        "token_usage",
+        "tokenUsage",
+        "message",
+        "response",
+        "metadata",
+        "stats",
+        "metrics",
+        "result",
+        "data",
+    ):
+        sub = obj.get(sub_key)
+        if isinstance(sub, dict):
+            found = _extract_tokens_from_record(sub, _depth + 1)
+            if found is not None:
+                return found
+
+    return None
+
+
+def _read_transcript_tail_tokens(
+    transcript_path: Union[str, Path],
+    *,
+    max_bytes: int = _TRANSCRIPT_TAIL_MAX_BYTES,
+) -> Optional[int]:
+    """Read at most ``max_bytes`` from the tail of a JSONL transcript and return latest token count."""
+    path = Path(transcript_path).expanduser()
+    if not path.is_file():
+        return None
+    cap = max(1, min(int(max_bytes), _TRANSCRIPT_TAIL_MAX_BYTES))
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            start = max(0, size - cap)
+            fh.seek(start)
+            raw = fh.read(cap)
+    except OSError:
+        return None
+
+    text = raw.decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if start > 0 and len(lines) > 1:
+        lines = lines[1:]
+
+    for line in reversed(lines):
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("{"):
+            continue
+        try:
+            rec = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        tok = _extract_tokens_from_record(rec)
+        if tok is not None:
+            return tok
+    return None
+
+
+def _resolve_warn_tokens(warn_tokens: int = 180000) -> int:
+    effective = int(warn_tokens)
+    env_raw = os.environ.get("OMNI_CONTEXT_WARN_TOKENS", "").strip()
+    if env_raw:
+        try:
+            parsed = int(env_raw)
+            if parsed > 0:
+                effective = parsed
+        except ValueError:
+            pass
+    return effective
+
+
 def _normalize_lifecycle_event(event: str) -> str:
     key = re.sub(r"[\s-]+", "", str(event or "").strip().lower())
     canonical = _LIFECYCLE_EVENT_ALIASES.get(key)
     if canonical is None:
         supported = ", ".join(LIFECYCLE_EVENTS)
-        raise ValueError(f"Unsupported lifecycle event {event!r}. Supported: {supported} (plus BeforeTool, AfterTool)")
+        raise ValueError(
+            f"Unsupported lifecycle event {event!r}. "
+            f"Supported: {supported} (plus BeforeTool, AfterTool, PreCompress, BeforeAgent, SessionEnd, PreInvocation, PostInvocation)"
+        )
     return canonical
+
+
+def format_antigravity_protojson(
+    event: str,
+    payload: Dict[str, Any],
+    *,
+    rules: Optional[Sequence[Dict[str, Any]]] = None,
+    warn_tokens: int = 180000,
+) -> Dict[str, Any]:
+    """Emit strict Antigravity camelCase protojson with ZERO unknown top-level keys.
+
+    - ``PreToolUse``: evaluates BOTH ``evaluate_command()`` and ``analyze_command_risk()`` ->
+      ``{"decision": "deny", "reason": ...}`` if blocked,
+      ``{"decision": "ask", "reason": ...}`` if high-risk unblocked confirm,
+      else ``{"decision": "allow"}``.
+    - ``PostToolUse`` / ``SessionStart`` / ``PostInvocation``: ``{}``.
+    - ``PreInvocation``: gates on ``invocationNum == 0``; tail-scans ``transcriptPath``
+      (``<= 65536`` bytes); debounces per ``conversationId`` and 50K token bucket in
+      ``<artifactDirectoryPath>/scratch/.omni_hook_state.json``; emits ONLY
+      ``{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}`` once per bucket, else ``{}``.
+    - ``Stop``: checks ``continuationActive`` (never loops) and emits ONLY ``{"decision": "allow"}``.
+    """
+    data = payload if isinstance(payload, dict) else {}
+    try:
+        canonical = _normalize_lifecycle_event(event)
+    except ValueError:
+        return {}
+
+    if canonical == "PreToolUse":
+        command = _extract_command_from_payload(data, harness="antigravity")
+        cmd_eval = evaluate_command(command, rules=rules)
+        if cmd_eval["action"] == "block":
+            reasons = [m["message"] for m in cmd_eval["matches"] if m.get("action") == "block"]
+            reason_text = "; ".join(reasons) or "Blocked by omni-guard safety rule."
+            return {"decision": "deny", "reason": reason_text}
+
+        if command.strip():
+            risk_eval = analyze_command_risk(
+                command,
+                policy="confirm_risky",
+                threshold="HIGH",
+                confirm_unknown=False,
+            )
+            if risk_eval.get("risk") == "HIGH" and risk_eval.get("decision") in ("confirm", "block"):
+                return {
+                    "decision": "ask",
+                    "reason": str(risk_eval.get("rationale") or "High-risk command requires confirmation."),
+                }
+
+        return {"decision": "allow"}
+
+    if canonical in ("PostToolUse", "SessionStart", "PostInvocation"):
+        return {}
+
+    if canonical == "PreInvocation":
+        try:
+            inv_num = int(data.get("invocationNum", 0))
+        except (TypeError, ValueError):
+            inv_num = 0
+        if inv_num != 0:
+            return {}
+
+        transcript_raw = data.get("transcriptPath") or data.get("transcript_path")
+        if not isinstance(transcript_raw, str) or not transcript_raw.strip():
+            return {}
+
+        tokens = _read_transcript_tail_tokens(transcript_raw, max_bytes=_TRANSCRIPT_TAIL_MAX_BYTES)
+        effective_warn = _resolve_warn_tokens(warn_tokens)
+        if tokens is None or tokens < effective_warn:
+            return {}
+
+        bucket = tokens // _CONTEXT_BUCKET_SIZE
+        convo_id = str(
+            data.get("conversationId")
+            or data.get("conversation_id")
+            or data.get("sessionId")
+            or "default"
+        ).strip() or "default"
+
+        artifact_raw = data.get("artifactDirectoryPath") or data.get("artifact_directory_path")
+        if isinstance(artifact_raw, str) and artifact_raw.strip():
+            state_path = Path(artifact_raw).expanduser() / "scratch" / ".omni_hook_state.json"
+        else:
+            state_path = get_omni_home() / "state" / ".omni_hook_state.json"
+
+        state: Dict[str, Any] = {}
+        if state_path.is_file():
+            try:
+                loaded = json.loads(state_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(loaded, dict):
+                    state = loaded
+            except Exception:
+                state = {}
+
+        conversations = state.get("conversations")
+        if not isinstance(conversations, dict):
+            conversations = {}
+            state["conversations"] = conversations
+
+        prev_entry = conversations.get(convo_id)
+        prev_bucket = prev_entry.get("last_bucket") if isinstance(prev_entry, dict) else None
+        if isinstance(prev_bucket, int) and prev_bucket >= bucket:
+            return {}
+
+        now_iso = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        conversations[convo_id] = {
+            "last_bucket": bucket,
+            "last_tokens": tokens,
+            "warn_tokens": effective_warn,
+            "updated_at": now_iso,
+        }
+        try:
+            _atomic_write_json(state_path, state)
+        except OSError:
+            pass
+
+        msg = (
+            f"[Omni Context Watchdog] Active context crossed {tokens:,} tokens "
+            f"(warn threshold: {effective_warn:,}; 50K bucket {bucket}). "
+            "Prepare a <=500-word Phase Handoff via omni-handoff and start a fresh conversation "
+            "to stay below the 200K+ long-context pricing cliff."
+        )
+        return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+
+    if canonical == "Stop":
+        # Inspect continuationActive explicitly and never initiate a continuation loop.
+        _ = bool(data.get("continuationActive", False))
+        return {"decision": "allow"}
+
+    return {}
 
 
 def evaluate_lifecycle_event(
@@ -694,10 +1025,12 @@ def evaluate_lifecycle_event(
     rules: Optional[Sequence[Dict[str, Any]]] = None,
     omni_home: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Evaluate a 6-event cross-harness lifecycle hook payload.
+    """Evaluate a cross-harness lifecycle hook payload.
 
     Supports ``PreToolUse`` (alias ``BeforeTool``), ``PostToolUse`` (alias ``AfterTool``),
-    ``PreCompact``, ``UserPromptSubmit``, ``SessionStart``, and ``Stop``.
+    ``PreCompact`` (alias ``PreCompress``), ``UserPromptSubmit`` (alias ``BeforeAgent``),
+    ``SessionStart``, ``Stop`` (alias ``SessionEnd``), plus Antigravity ``PreInvocation``
+    and ``PostInvocation``.
     """
     canonical = _normalize_lifecycle_event(event)
     data = payload if isinstance(payload, dict) else {}
@@ -851,7 +1184,40 @@ def evaluate_lifecycle_event(
             "reason": reason,
         }
 
-    # SessionStart / Stop
+    if canonical == "PreInvocation":
+        try:
+            inv_num = int(data.get("invocationNum", 0))
+        except (TypeError, ValueError):
+            inv_num = 0
+        transcript_raw = data.get("transcriptPath") or data.get("transcript_path")
+        latest_tokens = (
+            _read_transcript_tail_tokens(transcript_raw, max_bytes=_TRANSCRIPT_TAIL_MAX_BYTES)
+            if isinstance(transcript_raw, str) and transcript_raw.strip()
+            else None
+        )
+        effective_warn = _resolve_warn_tokens()
+        over_warn = latest_tokens is not None and latest_tokens >= effective_warn
+        action = "warn" if (inv_num == 0 and over_warn) else "allow"
+        reason = (
+            f"Active context crossed {latest_tokens:,} tokens (warn threshold {effective_warn:,})."
+            if action == "warn" and latest_tokens is not None
+            else "Recorded PreInvocation lifecycle event."
+        )
+        return {
+            "ok": True,
+            "event": canonical,
+            "harness": harness_name,
+            "allowed": True,
+            "action": action,
+            "decision": "allow",
+            "exit_code": 0,
+            "invocation_num": inv_num,
+            "latest_tokens": latest_tokens,
+            "warn_tokens": effective_warn,
+            "reason": reason,
+        }
+
+    # SessionStart / Stop / PostInvocation
     now_iso = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     session_id = str(data.get("session_id") or data.get("sessionId") or "")
     return {
@@ -869,7 +1235,15 @@ def evaluate_lifecycle_event(
     }
 
 
+def _client_dir_detected(client_name: str, home: Path) -> bool:
+    spec = _HOOK_SPECS[client_name]
+    detect_paths = spec.get("detect_paths") or ((spec["relpath"][0],),)
+    return any(home.joinpath(*parts).exists() for parts in detect_paths)
+
+
 def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
+    if isinstance(clients, str):
+        clients = (clients,)
     raw_items: List[str] = []
     for item in clients:
         for part in str(item).split(","):
@@ -878,12 +1252,8 @@ def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
                 raw_items.append(tok)
 
     if not raw_items or raw_items == ["auto"]:
-        detected = [
-            name
-            for name in SUPPORTED_HOOK_CLIENTS
-            if (home / _HOOK_SPECS[name]["relpath"][0]).exists()
-        ]
-        return detected if detected else ["claude-code", "gemini-cli"]
+        detected = [name for name in SUPPORTED_HOOK_CLIENTS if _client_dir_detected(name, home)]
+        return detected if detected else ["antigravity", "claude-code", "gemini-cli"]
 
     selected: List[str] = []
     for tok in raw_items:
@@ -894,7 +1264,7 @@ def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
             continue
         if tok == "auto":
             for name in SUPPORTED_HOOK_CLIENTS:
-                if (home / _HOOK_SPECS[name]["relpath"][0]).exists() and name not in selected:
+                if _client_dir_detected(name, home) and name not in selected:
                     selected.append(name)
             continue
         canonical = _CLIENT_ALIASES.get(tok)
@@ -907,33 +1277,53 @@ def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
     return selected
 
 
-def _build_hook_command(client_name: str) -> str:
-    return f'"{sys.executable}" -m omni_suite.guard --harness {client_name}'
+def _build_hook_command(
+    client_name: str,
+    event_name: Optional[str] = None,
+    override: Optional[str] = None,
+) -> str:
+    if override and str(override).strip():
+        base = str(override).strip()
+        if "--harness" not in base:
+            base = f"{base} --harness {client_name}"
+        if event_name and "--event" not in base:
+            base = f"{base} --event {event_name}"
+        return base
+    cmd = f'"{sys.executable}" -m omni_suite.guard --harness {client_name}'
+    if event_name:
+        cmd = f"{cmd} --event {event_name}"
+    return cmd
 
 
-def _entry_has_guard(entry: Any) -> bool:
+def _entry_has_guard(entry: Any, override: Optional[str] = None) -> bool:
     if isinstance(entry, dict):
         cmd = entry.get("command")
-        if isinstance(cmd, str) and "omni_suite.guard" in cmd:
-            return True
+        if isinstance(cmd, str):
+            if "omni_suite.guard" in cmd or "omni-guard" in cmd:
+                return True
+            if override and str(override).strip() and str(override).strip() in cmd:
+                return True
         sub_hooks = entry.get("hooks")
         if isinstance(sub_hooks, list):
-            return any(_entry_has_guard(sub) for sub in sub_hooks)
+            return any(_entry_has_guard(sub, override=override) for sub in sub_hooks)
     return False
 
 
 def _upsert_hook_entry(
     data: Dict[str, Any],
     *,
+    root_key: str = "hooks",
     event_name: str,
     matcher: Optional[str],
     nested: bool,
+    flat_style: str = "command_only",
     hook_command: str,
+    override: Optional[str] = None,
 ) -> str:
-    hooks_root = data.get("hooks")
+    hooks_root = data.get(root_key)
     if not isinstance(hooks_root, dict):
         hooks_root = {}
-        data["hooks"] = hooks_root
+        data[root_key] = hooks_root
 
     event_list = hooks_root.get(event_name)
     if not isinstance(event_list, list):
@@ -945,11 +1335,13 @@ def _upsert_hook_entry(
             "matcher": matcher or "",
             "hooks": [{"type": "command", "command": hook_command}],
         }
+    elif flat_style == "typed":
+        desired = {"type": "command", "command": hook_command}
     else:
         desired = {"command": hook_command}
 
     for idx, existing in enumerate(event_list):
-        if _entry_has_guard(existing):
+        if _entry_has_guard(existing, override=override):
             if existing == desired:
                 return "unchanged"
             event_list[idx] = desired
@@ -964,8 +1356,10 @@ def install_guard_hooks(
     *,
     config_root: Optional[Union[str, Path]] = None,
     dry_run: bool = False,
+    all_events: bool = True,
+    hook_command_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Install idempotent ``omni-guard`` pre-execution hooks into supported client configs.
+    """Install idempotent ``omni-guard`` lifecycle hooks into supported client configs.
 
     Creates a timestamped backup before editing any existing config file. Pass
     ``config_root`` to isolate installations during testing.
@@ -986,7 +1380,8 @@ def install_guard_hooks(
     for client_name in target_clients:
         spec = _HOOK_SPECS[client_name]
         cfg_path = home.joinpath(*spec["relpath"])
-        hook_cmd = _build_hook_command(client_name)
+        root_key = str(spec.get("root_key") or "hooks")
+        flat_style = str(spec.get("flat_style") or "command_only")
         existed = cfg_path.is_file()
 
         data: Dict[str, Any] = {}
@@ -998,14 +1393,37 @@ def install_guard_hooks(
             except Exception:
                 data = {}
 
+        if all_events:
+            event_specs = list(spec["all_events"])
+        else:
+            event_specs = [(spec["event"], spec["matcher"], bool(spec["nested"]))]
+
         updated_data = copy.deepcopy(data)
-        status = _upsert_hook_entry(
-            updated_data,
-            event_name=spec["event"],
-            matcher=spec["matcher"],
-            nested=bool(spec["nested"]),
-            hook_command=hook_cmd,
-        )
+        event_statuses: List[str] = []
+        wired_events: List[str] = []
+        primary_cmd = _build_hook_command(client_name, spec["event"], override=hook_command_override)
+
+        for ev_name, ev_matcher, ev_nested in event_specs:
+            ev_cmd = _build_hook_command(client_name, ev_name, override=hook_command_override)
+            ev_status = _upsert_hook_entry(
+                updated_data,
+                root_key=root_key,
+                event_name=ev_name,
+                matcher=ev_matcher,
+                nested=bool(ev_nested),
+                flat_style=flat_style,
+                hook_command=ev_cmd,
+                override=hook_command_override,
+            )
+            event_statuses.append(ev_status)
+            wired_events.append(ev_name)
+
+        if all(st == "unchanged" for st in event_statuses):
+            status = "unchanged"
+        elif any(st == "updated" for st in event_statuses):
+            status = "updated"
+        else:
+            status = "added"
 
         backup_path: Optional[str] = None
         if not dry_run and status != "unchanged":
@@ -1018,7 +1436,8 @@ def install_guard_hooks(
                 "client": client_name,
                 "config_path": str(cfg_path),
                 "event": spec["event"],
-                "command": hook_cmd,
+                "events": wired_events,
+                "command": primary_cmd,
                 "status": f"planned-{status}" if dry_run and status != "unchanged" else status,
                 "config_existed": existed,
                 "backup_path": backup_path,
@@ -1028,6 +1447,7 @@ def install_guard_hooks(
     return {
         "ok": True,
         "dry_run": bool(dry_run),
+        "all_events": bool(all_events),
         "config_root": str(home),
         "clients": target_clients,
         "actions": actions,
@@ -1044,7 +1464,7 @@ def _parse_install_hooks_args(argv: Sequence[str], inherited_json: bool = False)
         nargs="+",
         action="extend",
         default=[],
-        help="Target clients (auto, all, gemini-cli, claude-code, codex, cursor).",
+        help="Target clients (auto, all, antigravity, gemini-cli, claude-code, codex, cursor).",
     )
     parser.add_argument(
         "--config-root",
@@ -1053,6 +1473,18 @@ def _parse_install_hooks_args(argv: Sequence[str], inherited_json: bool = False)
         help="Override home directory root for isolated testing.",
     )
     parser.add_argument("--dry-run", action="store_true", help="Preview hook changes without writing files.")
+    parser.add_argument(
+        "--single-event",
+        action="store_true",
+        dest="single_event",
+        help="Install only the primary PreToolUse/BeforeTool/preToolUse hook instead of all lifecycle events.",
+    )
+    parser.add_argument(
+        "--hook-command",
+        default=None,
+        dest="hook_command_override",
+        help="Optional override base command for installed hook entries.",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     ns = parser.parse_args(list(argv))
     if inherited_json:
@@ -1068,12 +1500,12 @@ def _build_main_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--harness",
         default=None,
-        help="Read JSON hook payload from stdin for the specified harness (gemini-cli, claude-code, codex, cursor, generic). Exits 2 on block, 0 on allow/warn.",
+        help="Read JSON hook payload from stdin for the specified harness (antigravity, gemini-cli, claude-code, codex, cursor, generic). Antigravity emits strict protojson and exits 0; other harnesses exit 2 on block, 0 on allow/warn.",
     )
     parser.add_argument(
         "--event",
         default=None,
-        help="Optional lifecycle hook event (PreToolUse, PostToolUse, PreCompact, UserPromptSubmit, SessionStart, Stop, BeforeTool, AfterTool). Defaults to PreToolUse behavior when omitted.",
+        help="Optional lifecycle hook event (PreToolUse, PostToolUse, PreCompact, UserPromptSubmit, SessionStart, Stop, BeforeTool, AfterTool, PreCompress, BeforeAgent, SessionEnd, PreInvocation, PostInvocation). Defaults to PreToolUse behavior when omitted.",
     )
     parser.add_argument("--list-rules", action="store_true", help="List active safety rules.")
     parser.add_argument("--init-rules", action="store_true", help="Initialize $OMNI_HOME/guard_rules.json with default rules.")
@@ -1118,7 +1550,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         ns = _parse_install_hooks_args(suffix, inherited_json=inherited_json)
         clients = ns.clients if ns.clients else ["auto"]
-        res = install_guard_hooks(clients=clients, config_root=ns.config_root, dry_run=ns.dry_run)
+        res = install_guard_hooks(
+            clients=clients,
+            config_root=ns.config_root,
+            dry_run=ns.dry_run,
+            all_events=not ns.single_event,
+            hook_command_override=ns.hook_command_override,
+        )
         if ns.as_json:
             print(json.dumps(res, indent=2))
         elif res.get("ok"):
@@ -1183,12 +1621,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.harness is not None or args.event is not None:
         effective_harness = args.harness if args.harness is not None else "generic"
+        normalized_harness = _CLIENT_ALIASES.get(
+            effective_harness.strip().lower(),
+            effective_harness.strip().lower(),
+        )
         raw_stdin = sys.stdin.read()
         try:
             payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
             if not isinstance(payload, dict):
                 payload = {}
         except json.JSONDecodeError:
+            if normalized_harness == "antigravity":
+                ev_fallback = args.event or "PreToolUse"
+                try:
+                    ev_norm = _normalize_lifecycle_event(ev_fallback)
+                except ValueError:
+                    ev_norm = ""
+                proto_fallback = {"decision": "allow"} if ev_norm in ("PreToolUse", "Stop") else {}
+                print(json.dumps(proto_fallback, ensure_ascii=False))
+                return 0
             fallback = {
                 "harness": effective_harness,
                 "allowed": True,
@@ -1203,6 +1654,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         rules = load_rules(args.rules_path)
+        if normalized_harness == "antigravity":
+            effective_event = str(
+                args.event
+                or payload.get("hook_event_name")
+                or payload.get("hookEventName")
+                or payload.get("event")
+                or "PreToolUse"
+            )
+            proto = format_antigravity_protojson(effective_event, payload, rules=rules)
+            print(json.dumps(proto, ensure_ascii=False))
+            return 0
+
         if args.event is not None:
             try:
                 res = evaluate_lifecycle_event(
@@ -1236,6 +1699,7 @@ __all__ = [
     "evaluate_command",
     "analyze_command_risk",
     "evaluate_hook_payload",
+    "format_antigravity_protojson",
     "evaluate_lifecycle_event",
     "install_guard_hooks",
     "main",

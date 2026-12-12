@@ -108,6 +108,42 @@ if ($DryRun) {
     exit 0
 }
 
+function Invoke-NativeCheck {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][string[]]$ArgList
+    )
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @ArgList 2>&1 | Out-Null
+        return [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Invoke-NativeStrict {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [Parameter(Mandatory = $true)][string[]]$ArgList,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @ArgList
+        $code = [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($code -ne 0) {
+        throw "$Label failed with exit code $code"
+    }
+}
+
 Write-Host "[publish] Step 4/4: Checking GitHub CLI authentication..."
 $GhCmd = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $GhCmd) {
@@ -115,8 +151,7 @@ if (-not $GhCmd) {
     exit 1
 }
 
-& gh auth status 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) {
+if ((Invoke-NativeCheck -Exe "gh" -ArgList @("auth", "status")) -ne 0) {
     Write-Host "[publish] GitHub CLI is not authenticated."
     Write-Host "Run the following command to authenticate, then re-run .\publish.ps1:"
     Write-Host "  gh auth login --web --git-protocol https"
@@ -128,39 +163,43 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot ".git"))) {
         throw "Repository at '$RepoRoot' is not a git repository. Run 'git init -b main' and commit first."
     }
-    $status = & git status --porcelain
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $status = & git status --porcelain
+    }
+    finally {
+        $ErrorActionPreference = $prev
+    }
     if ($status) {
         throw "Working tree has uncommitted changes. Commit or stash before publishing."
     }
 
-    $hasOrigin = $true
-    & git remote get-url origin 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { $hasOrigin = $false }
+    $hasOrigin = (Invoke-NativeCheck -Exe "git" -ArgList @("remote", "get-url", "origin")) -eq 0
 
     if (-not $hasOrigin) {
         Write-Host "[publish] Creating GitHub repository '$RepoName' ($Visibility)..."
-        & gh repo create $RepoName $VisFlag --source $RepoRoot --remote origin --description $Description --push
-        if ($LASTEXITCODE -ne 0) { throw "gh repo create failed with exit code $LASTEXITCODE" }
+        Invoke-NativeStrict -Exe "gh" -ArgList @("repo", "create", $RepoName, $VisFlag, "--source", $RepoRoot, "--remote", "origin", "--description", $Description, "--push") -Label "gh repo create"
     }
     else {
         Write-Host "[publish] Pushing main branch to origin..."
-        & git push -u origin main
-        if ($LASTEXITCODE -ne 0) { throw "git push main failed with exit code $LASTEXITCODE" }
+        Invoke-NativeStrict -Exe "git" -ArgList @("push", "-u", "origin", "main") -Label "git push main"
     }
 
-    & git rev-parse -q --verify "refs/tags/$Version" 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        & git tag $Version
-        if ($LASTEXITCODE -ne 0) { throw "git tag failed with exit code $LASTEXITCODE" }
+    if ((Invoke-NativeCheck -Exe "git" -ArgList @("rev-parse", "-q", "--verify", "refs/tags/$Version")) -ne 0) {
+        Invoke-NativeStrict -Exe "git" -ArgList @("tag", $Version) -Label "git tag"
     }
 
     Write-Host "[publish] Pushing tag $Version..."
-    & git push origin $Version
-    if ($LASTEXITCODE -ne 0) { throw "git push tag failed with exit code $LASTEXITCODE" }
+    Invoke-NativeStrict -Exe "git" -ArgList @("push", "origin", $Version) -Label "git push tag"
 
-    Write-Host "[publish] Creating GitHub Release $Version..."
-    & gh release create $Version --title "Omni Suite $Version" --generate-notes
-    if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+    if ((Invoke-NativeCheck -Exe "gh" -ArgList @("release", "view", $Version)) -eq 0) {
+        Write-Host "[publish] GitHub Release $Version already exists; skipping create."
+    }
+    else {
+        Write-Host "[publish] Creating GitHub Release $Version..."
+        Invoke-NativeStrict -Exe "gh" -ArgList @("release", "create", $Version, "--title", "Omni Suite $Version", "--generate-notes") -Label "gh release create"
+    }
 
     Write-Host "[publish] Successfully published $RepoName ($Version)."
 }

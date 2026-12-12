@@ -1,0 +1,711 @@
+"""Portable pre-execution command safety guard and harness hook manager (``omni-guard``).
+
+Evaluates shell commands and agent hook JSON payloads (Gemini CLI, Claude Code,
+Codex, Cursor, and generic harnesses) against configurable regex safety rules.
+Supports isolated, timestamped-backup, idempotent hook installation across clients.
+
+Pure Python >=3.10 standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as _dt
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from . import get_omni_home
+
+DEFAULT_RULES: List[Dict[str, Any]] = [
+    {
+        "id": "no-destructive-rm-root",
+        "action": "block",
+        "pattern": (
+            r"(?i)(?:\brm\s+(?:(?:-[a-z]*r[a-z]*|-[a-z]*f[a-z]*|--recursive|--force|--no-preserve-root)\s+){1,4}"
+            r"(?:/\*(?:\s|$|[;&|])|/(?:\s|$|[;&|])|~(?:/\*|/?(?:\s|$|[;&|]))|\$HOME(?:/\*|/?(?:\s|$|[;&|])))"
+            r"|\b(?:rd|rmdir)\s+(?:/s\s+/q|/q\s+/s)\s+[a-z]:[\\/](?:\s|$|[;&|])"
+            r"|\bremove-item\b[^\n;|&]*-recurse[^\n;|&]*\s+[a-z]:[\\/](?:\s|$|[;&|]))"
+        ),
+        "message": "Blocked recursive forced deletion targeting root, home, or drive root directory.",
+    },
+    {
+        "id": "no-force-push-main",
+        "action": "block",
+        "pattern": (
+            r"(?i)\bgit\s+push\b(?:"
+            r"[^\n;|&]*\s(?:--force(?!-with-lease)|-f)\b[^\n;|&]*\b(?:main|master)\b"
+            r"|[^\n;|&]*\b(?:main|master)\b[^\n;|&]*\s(?:--force(?!-with-lease)|-f)\b"
+            r"|[^\n;|&]*\s\+(?:main|master)\b)"
+        ),
+        "message": "Blocked force-push to protected main/master branch.",
+    },
+    {
+        "id": "no-hard-reset-blind",
+        "action": "warn",
+        "pattern": (
+            r"(?i)\bgit\s+(?:reset\s+[^\n;|&]*--hard\b"
+            r"|clean\s+[^\n;|&]*-[a-z]*f[a-z]*d"
+            r"|clean\s+[^\n;|&]*-[a-z]*d[a-z]*f"
+            r"|checkout\s+--\s+\.\s*(?:$|[;&|]))"
+        ),
+        "message": "Warning: destructive git reset/clean discards uncommitted local changes.",
+    },
+    {
+        "id": "no-secret-echo",
+        "action": "block",
+        "pattern": (
+            r"(?i)(?:\b(?:echo|printf|write-output|write-host)\b[^\n;|&]*"
+            r"(?:\$(?:env:)?|%)?[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_KEY|CLIENT_SECRET|PASSWORD|PASSWD)\b"
+            r"|\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
+            r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
+            r"|\b(?:cat|type|head|tail|more|less|get-content|gc)\b[^\n;|&]*"
+            r"(?:(?:^|[\s/\\])\.env(?!\.example\b)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b))"
+        ),
+        "message": "Blocked command that prints secret environment variables or private credential files.",
+    },
+    {
+        "id": "no-tls-disable-global",
+        "action": "block",
+        "pattern": (
+            r"(?i)(?:\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*[\"']?0[\"']?"
+            r"|\bPYTHONHTTPSVERIFY\s*=\s*[\"']?0[\"']?"
+            r"|\bGIT_SSL_NO_VERIFY\s*=\s*[\"']?(?:1|true)[\"']?"
+            r"|\bcurl\b[^\n;|&]*(?:\s-k\b|\s--insecure\b)"
+            r"|\bwget\b[^\n;|&]*--no-check-certificate\b)"
+        ),
+        "message": "Blocked command that disables TLS/SSL certificate verification.",
+    },
+    {
+        "id": "no-pipe-curl-sh",
+        "action": "block",
+        "pattern": (
+            r"(?i)(?:\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|a)?sh\b"
+            r"|\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n|]*\|\s*(?:iex|invoke-expression)\b)"
+        ),
+        "message": "Blocked piping remote download directly into a shell interpreter.",
+    },
+]
+
+SUPPORTED_HOOK_CLIENTS: Tuple[str, ...] = ("gemini-cli", "claude-code", "codex", "cursor")
+
+_CLIENT_ALIASES: Dict[str, str] = {
+    "gemini": "gemini-cli",
+    "gemini-cli": "gemini-cli",
+    "gemini_cli": "gemini-cli",
+    "claude": "claude-code",
+    "claude-code": "claude-code",
+    "claude_code": "claude-code",
+    "codex": "codex",
+    "cursor": "cursor",
+}
+
+_HOOK_SPECS: Dict[str, Dict[str, Any]] = {
+    "gemini-cli": {
+        "relpath": (".gemini", "settings.json"),
+        "event": "BeforeTool",
+        "matcher": "run_shell_command",
+        "nested": True,
+    },
+    "claude-code": {
+        "relpath": (".claude", "settings.json"),
+        "event": "PreToolUse",
+        "matcher": "Bash",
+        "nested": True,
+    },
+    "codex": {
+        "relpath": (".codex", "hooks.json"),
+        "event": "PreToolUse",
+        "matcher": "Bash",
+        "nested": True,
+    },
+    "cursor": {
+        "relpath": (".cursor", "hooks.json"),
+        "event": "beforeShellExecution",
+        "matcher": None,
+        "nested": False,
+    },
+}
+
+
+def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _backup_file(path: Path, backup_dir: Path) -> Optional[str]:
+    if not path.is_file():
+        return None
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = backup_dir / f"{path.name}.{stamp}.bak"
+    shutil.copy2(path, dest)
+    return str(dest)
+
+
+def default_rules_path() -> Path:
+    """Return the default user rules file path (``$OMNI_HOME/guard_rules.json``)."""
+    return get_omni_home() / "guard_rules.json"
+
+
+def load_rules(rules_path: Optional[Union[str, Path]] = None) -> List[Dict[str, Any]]:
+    """Load default guard rules merged with optional custom rules from JSON."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for rule in DEFAULT_RULES:
+        rid = str(rule["id"])
+        merged[rid] = copy.deepcopy(rule)
+        order.append(rid)
+
+    path = Path(rules_path).expanduser() if rules_path is not None else default_rules_path()
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            raw = None
+
+        custom_list: List[Any] = []
+        if isinstance(raw, dict) and isinstance(raw.get("rules"), list):
+            custom_list = raw["rules"]
+        elif isinstance(raw, list):
+            custom_list = raw
+
+        for item in custom_list:
+            if not isinstance(item, dict):
+                continue
+            rid = str(item.get("id") or "").strip()
+            if not rid:
+                continue
+            if item.get("enabled") is False:
+                merged.pop(rid, None)
+                continue
+            pattern = str(item.get("pattern") or "").strip()
+            action = str(item.get("action") or "block").strip().lower()
+            if action not in ("block", "warn"):
+                action = "block"
+            message = str(item.get("message") or f"Matched safety rule '{rid}'.").strip()
+            if not pattern:
+                continue
+            try:
+                re.compile(pattern)
+            except re.error:
+                continue
+            merged[rid] = {
+                "id": rid,
+                "action": action,
+                "pattern": pattern,
+                "message": message,
+            }
+            if rid not in order:
+                order.append(rid)
+
+    return [merged[rid] for rid in order if rid in merged]
+
+
+def init_rules_file(
+    rules_path: Optional[Union[str, Path]] = None,
+    overwrite: bool = False,
+) -> Dict[str, Any]:
+    """Create a customizable ``guard_rules.json`` file with the default rules."""
+    dest = Path(rules_path).expanduser() if rules_path is not None else default_rules_path()
+    existed = dest.is_file()
+    if existed and not overwrite:
+        return {
+            "ok": True,
+            "path": str(dest),
+            "created": False,
+            "existed": True,
+            "overwritten": False,
+            "rule_count": len(load_rules(dest)),
+        }
+
+    payload = {
+        "version": "1.0",
+        "description": "Omni Guard command safety rules. Edit or add entries with action 'block' or 'warn'.",
+        "rules": copy.deepcopy(DEFAULT_RULES),
+    }
+    _atomic_write_json(dest, payload)
+    return {
+        "ok": True,
+        "path": str(dest),
+        "created": not existed,
+        "existed": existed,
+        "overwritten": existed,
+        "rule_count": len(DEFAULT_RULES),
+    }
+
+
+def evaluate_command(
+    command: str,
+    rules: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Evaluate a shell command string against safety rules.
+
+    Returns ``{"allowed": bool, "action": "allow"|"warn"|"block", "command": str, "matches": [...]}``.
+    """
+    cmd_text = str(command or "")
+    active_rules = list(rules) if rules is not None else load_rules()
+    matches: List[Dict[str, Any]] = []
+
+    if cmd_text.strip():
+        for rule in active_rules:
+            if not isinstance(rule, dict):
+                continue
+            if rule.get("enabled") is False:
+                continue
+            pattern = str(rule.get("pattern") or "")
+            if not pattern:
+                continue
+            try:
+                found = re.search(pattern, cmd_text)
+            except re.error:
+                continue
+            if found:
+                action = str(rule.get("action") or "block").strip().lower()
+                if action not in ("block", "warn"):
+                    action = "block"
+                matches.append(
+                    {
+                        "id": str(rule.get("id") or "custom-rule"),
+                        "action": action,
+                        "message": str(rule.get("message") or "Matched safety rule."),
+                        "match": found.group(0)[:120],
+                    }
+                )
+
+    if any(m["action"] == "block" for m in matches):
+        overall = "block"
+    elif any(m["action"] == "warn" for m in matches):
+        overall = "warn"
+    else:
+        overall = "allow"
+
+    return {
+        "allowed": overall != "block",
+        "action": overall,
+        "command": cmd_text,
+        "matches": matches,
+    }
+
+
+def _coerce_command_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list) and value and all(isinstance(x, (str, int, float)) for x in value):
+        return " ".join(str(x) for x in value).strip()
+    return ""
+
+
+def _extract_command_from_payload(payload: Dict[str, Any], harness: str = "generic") -> str:
+    if not isinstance(payload, dict):
+        return ""
+
+    # Direct top-level command keys (Cursor, generic, direct payloads)
+    for key in ("command", "cmd", "command_line", "commandLine", "shell_command"):
+        cmd = _coerce_command_value(payload.get(key))
+        if cmd:
+            return cmd
+
+    # Nested tool input / argument containers across Claude Code, Gemini CLI, Codex, Cursor
+    containers: List[Any] = [
+        payload.get("tool_input"),
+        payload.get("toolInput"),
+        payload.get("input"),
+        payload.get("arguments"),
+        payload.get("args"),
+        payload.get("parameters"),
+        payload.get("params"),
+    ]
+
+    func_call = payload.get("functionCall") or payload.get("function_call")
+    if isinstance(func_call, dict):
+        containers.append(func_call.get("args"))
+        containers.append(func_call.get("arguments"))
+
+    tool_call = payload.get("tool_call") or payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        containers.append(tool_call.get("input"))
+        containers.append(tool_call.get("arguments"))
+        containers.append(tool_call.get("args"))
+
+    for item in containers:
+        if isinstance(item, str):
+            stripped = item.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        item = parsed
+                except json.JSONDecodeError:
+                    pass
+        if isinstance(item, dict):
+            for key in ("command", "cmd", "CommandLine", "command_line", "commandLine", "script", "shell_command"):
+                cmd = _coerce_command_value(item.get(key))
+                if cmd:
+                    return cmd
+
+    return ""
+
+
+def evaluate_hook_payload(
+    payload: Dict[str, Any],
+    harness: str = "generic",
+    rules: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Evaluate a JSON hook payload from Gemini CLI, Codex, Claude Code, Cursor, or generic harnesses."""
+    harness_name = _CLIENT_ALIASES.get((harness or "generic").strip().lower(), (harness or "generic").strip().lower())
+    command = _extract_command_from_payload(payload if isinstance(payload, dict) else {}, harness=harness_name)
+    result = evaluate_command(command, rules=rules)
+
+    action = result["action"]
+    reasons = [m["message"] for m in result["matches"]]
+    reason_text = "; ".join(reasons)
+
+    decision = "deny" if action == "block" else "allow"
+    output: Dict[str, Any] = {
+        "harness": harness_name,
+        "allowed": result["allowed"],
+        "action": action,
+        "decision": decision,
+        "exit_code": 2 if action == "block" else 0,
+        "command": command,
+        "matches": result["matches"],
+        "reason": reason_text,
+    }
+    return output
+
+
+def _normalize_hook_clients(clients: Sequence[str], home: Path) -> List[str]:
+    raw_items: List[str] = []
+    for item in clients:
+        for part in str(item).split(","):
+            tok = part.strip().lower()
+            if tok:
+                raw_items.append(tok)
+
+    if not raw_items or raw_items == ["auto"]:
+        detected = [
+            name
+            for name in SUPPORTED_HOOK_CLIENTS
+            if (home / _HOOK_SPECS[name]["relpath"][0]).exists()
+        ]
+        return detected if detected else ["claude-code", "gemini-cli"]
+
+    selected: List[str] = []
+    for tok in raw_items:
+        if tok == "all":
+            for name in SUPPORTED_HOOK_CLIENTS:
+                if name not in selected:
+                    selected.append(name)
+            continue
+        if tok == "auto":
+            for name in SUPPORTED_HOOK_CLIENTS:
+                if (home / _HOOK_SPECS[name]["relpath"][0]).exists() and name not in selected:
+                    selected.append(name)
+            continue
+        canonical = _CLIENT_ALIASES.get(tok)
+        if canonical is None:
+            supported = ", ".join(SUPPORTED_HOOK_CLIENTS)
+            raise ValueError(f"Unknown hook client '{tok}'. Supported: {supported}, auto, all")
+        if canonical not in selected:
+            selected.append(canonical)
+
+    return selected
+
+
+def _build_hook_command(client_name: str) -> str:
+    return f'"{sys.executable}" -m omni_suite.guard --harness {client_name}'
+
+
+def _entry_has_guard(entry: Any) -> bool:
+    if isinstance(entry, dict):
+        cmd = entry.get("command")
+        if isinstance(cmd, str) and "omni_suite.guard" in cmd:
+            return True
+        sub_hooks = entry.get("hooks")
+        if isinstance(sub_hooks, list):
+            return any(_entry_has_guard(sub) for sub in sub_hooks)
+    return False
+
+
+def _upsert_hook_entry(
+    data: Dict[str, Any],
+    *,
+    event_name: str,
+    matcher: Optional[str],
+    nested: bool,
+    hook_command: str,
+) -> str:
+    hooks_root = data.get("hooks")
+    if not isinstance(hooks_root, dict):
+        hooks_root = {}
+        data["hooks"] = hooks_root
+
+    event_list = hooks_root.get(event_name)
+    if not isinstance(event_list, list):
+        event_list = []
+        hooks_root[event_name] = event_list
+
+    if nested:
+        desired: Dict[str, Any] = {
+            "matcher": matcher or "",
+            "hooks": [{"type": "command", "command": hook_command}],
+        }
+    else:
+        desired = {"command": hook_command}
+
+    for idx, existing in enumerate(event_list):
+        if _entry_has_guard(existing):
+            if existing == desired:
+                return "unchanged"
+            event_list[idx] = desired
+            return "updated"
+
+    event_list.append(desired)
+    return "added"
+
+
+def install_guard_hooks(
+    clients: Sequence[str] = ("auto",),
+    *,
+    config_root: Optional[Union[str, Path]] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Install idempotent ``omni-guard`` pre-execution hooks into supported client configs.
+
+    Creates a timestamped backup before editing any existing config file. Pass
+    ``config_root`` to isolate installations during testing.
+    """
+    home = Path(config_root).expanduser() if config_root is not None else Path.home()
+    backup_dir = (
+        home / ".omni-guard-backups"
+        if config_root is not None
+        else get_omni_home() / "backups"
+    )
+
+    try:
+        target_clients = _normalize_hook_clients(clients, home)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+
+    actions: List[Dict[str, Any]] = []
+    for client_name in target_clients:
+        spec = _HOOK_SPECS[client_name]
+        cfg_path = home.joinpath(*spec["relpath"])
+        hook_cmd = _build_hook_command(client_name)
+        existed = cfg_path.is_file()
+
+        data: Dict[str, Any] = {}
+        if existed:
+            try:
+                loaded = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+
+        updated_data = copy.deepcopy(data)
+        status = _upsert_hook_entry(
+            updated_data,
+            event_name=spec["event"],
+            matcher=spec["matcher"],
+            nested=bool(spec["nested"]),
+            hook_command=hook_cmd,
+        )
+
+        backup_path: Optional[str] = None
+        if not dry_run and status != "unchanged":
+            if existed:
+                backup_path = _backup_file(cfg_path, backup_dir)
+            _atomic_write_json(cfg_path, updated_data)
+
+        actions.append(
+            {
+                "client": client_name,
+                "config_path": str(cfg_path),
+                "event": spec["event"],
+                "command": hook_cmd,
+                "status": f"planned-{status}" if dry_run and status != "unchanged" else status,
+                "config_existed": existed,
+                "backup_path": backup_path,
+            }
+        )
+
+    return {
+        "ok": True,
+        "dry_run": bool(dry_run),
+        "config_root": str(home),
+        "clients": target_clients,
+        "actions": actions,
+    }
+
+
+def _parse_install_hooks_args(argv: Sequence[str], inherited_json: bool = False) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="omni-guard install-hooks",
+        description="Install idempotent omni-guard hooks into agent client configs.",
+    )
+    parser.add_argument(
+        "--clients",
+        nargs="+",
+        action="extend",
+        default=[],
+        help="Target clients (auto, all, gemini-cli, claude-code, codex, cursor).",
+    )
+    parser.add_argument(
+        "--config-root",
+        type=Path,
+        default=None,
+        help="Override home directory root for isolated testing.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Preview hook changes without writing files.")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    ns = parser.parse_args(list(argv))
+    if inherited_json:
+        ns.as_json = True
+    return ns
+
+
+def _build_main_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="omni-guard",
+        description="Portable pre-execution command safety guard and harness hook evaluator.",
+    )
+    parser.add_argument(
+        "--harness",
+        default=None,
+        help="Read JSON hook payload from stdin for the specified harness (gemini-cli, claude-code, codex, cursor, generic). Exits 2 on block, 0 on allow/warn.",
+    )
+    parser.add_argument("--list-rules", action="store_true", help="List active safety rules.")
+    parser.add_argument("--init-rules", action="store_true", help="Initialize $OMNI_HOME/guard_rules.json with default rules.")
+    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing rules file when used with --init-rules.")
+    parser.add_argument("--rules-path", type=Path, default=None, help="Explicit path to custom guard_rules.json.")
+    parser.add_argument("--test-command", default=None, help="Evaluate a single command string against active rules.")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Support subcommand `install-hooks` cleanly whether `--json` appears before or after it.
+    if "install-hooks" in raw_argv:
+        idx = raw_argv.index("install-hooks")
+        prefix = raw_argv[:idx]
+        suffix = raw_argv[idx + 1 :]
+        inherited_json = "--json" in prefix
+        unknown_prefix = [tok for tok in prefix if tok != "--json"]
+        if unknown_prefix:
+            print(f"Error: unexpected arguments before install-hooks: {' '.join(unknown_prefix)}", file=sys.stderr)
+            return 2
+        ns = _parse_install_hooks_args(suffix, inherited_json=inherited_json)
+        clients = ns.clients if ns.clients else ["auto"]
+        res = install_guard_hooks(clients=clients, config_root=ns.config_root, dry_run=ns.dry_run)
+        if ns.as_json:
+            print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            mode = "DRY-RUN" if res["dry_run"] else "APPLIED"
+            print(f"[omni-guard install-hooks {mode}] clients={', '.join(res['clients'])}")
+            for act in res["actions"]:
+                print(f"  - {act['client']} ({act['status']}): {act['config_path']}")
+        else:
+            print(f"Error: {res.get('error')}", file=sys.stderr)
+        return 0 if res.get("ok") else 1
+
+    parser = _build_main_parser()
+    args = parser.parse_args(raw_argv)
+
+    if args.init_rules:
+        res = init_rules_file(rules_path=args.rules_path, overwrite=args.overwrite)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            state = "overwritten" if res["overwritten"] else ("created" if res["created"] else "exists")
+            print(f"[omni-guard] rules file {state}: {res['path']} ({res['rule_count']} rules)")
+        return 0
+
+    if args.list_rules:
+        rules = load_rules(args.rules_path)
+        if args.as_json:
+            print(json.dumps({"ok": True, "count": len(rules), "rules": rules}, indent=2))
+        else:
+            print(f"Active omni-guard rules ({len(rules)}):")
+            for rule in rules:
+                print(f"  - [{rule['action'].upper()}] {rule['id']}: {rule['message']}")
+        return 0
+
+    if args.test_command is not None:
+        rules = load_rules(args.rules_path)
+        res = evaluate_command(args.test_command, rules=rules)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        else:
+            verdict = res["action"].upper()
+            print(f"[omni-guard] {verdict} (allowed={res['allowed']}): {res['command']}")
+            for m in res["matches"]:
+                print(f"  - [{m['action'].upper()}] {m['id']}: {m['message']}")
+        return 0
+
+    if args.harness is not None:
+        raw_stdin = sys.stdin.read()
+        try:
+            payload = json.loads(raw_stdin) if raw_stdin.strip() else {}
+            if not isinstance(payload, dict):
+                payload = {}
+        except json.JSONDecodeError:
+            fallback = {
+                "harness": args.harness,
+                "allowed": True,
+                "action": "allow",
+                "decision": "allow",
+                "exit_code": 0,
+                "command": "",
+                "matches": [],
+                "reason": "Ignored non-JSON stdin payload.",
+            }
+            print(json.dumps(fallback, indent=2 if args.as_json else None))
+            return 0
+
+        rules = load_rules(args.rules_path)
+        res = evaluate_hook_payload(payload, harness=args.harness, rules=rules)
+        print(json.dumps(res, indent=2 if args.as_json else None))
+        return int(res["exit_code"])
+
+    parser.print_help()
+    return 0
+
+
+__all__ = [
+    "DEFAULT_RULES",
+    "SUPPORTED_HOOK_CLIENTS",
+    "default_rules_path",
+    "load_rules",
+    "init_rules_file",
+    "evaluate_command",
+    "evaluate_hook_payload",
+    "install_guard_hooks",
+    "main",
+]
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -4,6 +4,16 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12
+
+### Added
+- **8 Original MIT-Licensed Starter Skills (`omni-skills`)**: Bundled `omni-gateway-workflow`, `omni-token-efficiency`, `omni-multi-agent-collab`, `omni-safety-guard`, `omni-mcp-fleet-doctor`, `omni-memory-and-todos`, `omni-web-extraction-tiers`, and `omni-cua-safety` under `src/omni_suite/data/skills/*/SKILL.md`, with CLI commands `list`, `read`, `search`, `verify` (YAML frontmatter validation), and non-destructive `install` (supporting `$OMNI_HOME/skills` and client directories with `--config-root` isolation).
+- **Portable Shell Safety Guard & Client Hooks (`omni-guard`)**: Added 6 built-in regex safety rules (`no-destructive-rm-root`, `no-force-push-main`, `no-hard-reset-blind`, `no-secret-echo`, `no-tls-disable-global`, `no-pipe-curl-sh`), optional `$OMNI_HOME/guard_rules.json` merging (`--init-rules`), multi-harness stdin JSON hook evaluation (`gemini-cli`, `codex`, `claude-code`, `cursor`), `--test-command`, and backup-first idempotent `install-hooks`.
+- **Curated Official Upstream MCP & Harness Catalog (`omni-catalog`)**: Added `src/omni_suite/data/catalog.json` indexing official upstream MCP servers (including patched versions and `GHSA-hv7x-73r7-c6pf` guidance) and AI harnesses/gateways/standards with BM25-ranked search (`list`, `search`, `info`) and atomic `wire` into `$OMNI_HOME/registry.json` or `mcp_config.json` using backups and placeholder env vars.
+- **10-Provider API Key Auto-Routing & Local `.env` Manager (`omni-collab`)**: Added `PROVIDER_PRESETS` (`router`, `openai`, `gemini`, `anthropic`, `openrouter`, `opencode`, `deepseek`, `groq`, `xai`, `ollama`), priority-ordered auto-resolution overlaying process environment variables on `$OMNI_HOME/.env` (atomic writes, POSIX `0600`, strict secret masking), OpenAI & Anthropic chat dialect support, and new CLI subcommands (`providers`, `keys list|set|unset`, `chat --provider ... --dry-run`).
+- **Optional PySide6 Desktop Control Center (`omni-gui` / `omni-suite[gui]`)**: Added optional `[project.optional-dependencies].gui = ["PySide6>=6.6"]` (keeping core `dependencies = []`) and a 4-tab dark-themed `OmniSuiteControlCenter` (`MCP Profiles & Gateway`, `BM25 Tool Finder & Live Prober`, `Token Telemetry & Compressor`, `Providers, Skills, Catalog & Guard`) with graceful missing-PySide6 handling and offscreen `--smoke-test`.
+- **Expanded Setup, Doctor & CI Matrix**: Added `--install-skills` and `--install-hooks` to `omni-setup`, added `starter_skills_count`, `guard_rules_count`, `catalog_entries_count`, and masked `providers_summary` to `omni-doctor`, and expanded `.github/workflows/ci.yml` to smoke-test `omni-skills`, `omni-guard`, `omni-catalog`, and `omni-collab providers` across Ubuntu, macOS, and Windows.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added

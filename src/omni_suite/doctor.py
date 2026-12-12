@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import __version__, get_omni_home, mcp_profiles, token_telemetry
-from .collaboration import detect_peers
+from .collaboration import detect_peers, list_providers
 
 DIAGNOSTIC_RUNTIMES: Tuple[str, ...] = (
     "node",
@@ -36,7 +36,81 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-tokens",
     "omni-harness",
     "omni-collab",
+    "omni-skills",
+    "omni-guard",
+    "omni-catalog",
+    "omni-gui",
 )
+
+
+def _count_starter_skills() -> int:
+    try:
+        from . import starter_skills
+
+        items = starter_skills.list_starter_skills()
+        if isinstance(items, dict):
+            if "skills" in items and isinstance(items["skills"], list):
+                return len(items["skills"])
+            if "count" in items:
+                return int(items["count"])
+        if isinstance(items, list):
+            return len(items)
+    except Exception:
+        return 0
+    return 0
+
+
+def _count_guard_rules() -> int:
+    try:
+        from . import guard
+
+        rules = guard.load_rules()
+        if isinstance(rules, list):
+            return len(rules)
+        if isinstance(rules, dict) and isinstance(rules.get("rules"), list):
+            return len(rules["rules"])
+    except Exception:
+        return 0
+    return 0
+
+
+def _count_catalog_entries() -> int:
+    try:
+        from . import catalog
+
+        data = catalog.list_catalog()
+        if isinstance(data, list):
+            return len(data)
+        if isinstance(data, dict):
+            for key in ("entries", "items", "catalog"):
+                if isinstance(data.get(key), list):
+                    return len(data[key])
+            if "count" in data:
+                return int(data["count"])
+    except Exception:
+        return 0
+    return 0
+
+
+def _build_providers_summary() -> Dict[str, Any]:
+    """Return strictly boolean/count provider readiness summary (never raw secrets)."""
+    prov = list_providers()
+    providers_map = prov.get("providers", {})
+    return {
+        "total_providers": int(prov.get("provider_count", len(providers_map))),
+        "configured_count": int(prov.get("configured_count", 0)),
+        "active_provider": prov.get("active_provider"),
+        "configured_providers": list(prov.get("configured_providers", [])),
+        "env_file_exists": bool(prov.get("env_file_exists", False)),
+        "providers": {
+            pname: {
+                "configured": bool(pinfo.get("configured", False)),
+                "key_configured": bool(pinfo.get("key_configured", False)),
+                "dialect": str(pinfo.get("dialect", "openai")),
+            }
+            for pname, pinfo in providers_map.items()
+        },
+    }
 
 
 def run_doctor(
@@ -60,6 +134,10 @@ def run_doctor(
     client_audit = mcp_profiles.cross_client_mcp_audit(home_dir=home_dir)
     profile_status = mcp_profiles.get_profile_status(config_path=config_path)
     telemetry = token_telemetry.get_summary(recent_limit=5, include_mcp_profile=False)
+    starter_skills_count = _count_starter_skills()
+    guard_rules_count = _count_guard_rules()
+    catalog_entries_count = _count_catalog_entries()
+    providers_summary = _build_providers_summary()
 
     mcp_probe: Optional[Dict[str, Any]] = None
     if probe_mcps:
@@ -127,6 +205,10 @@ def run_doctor(
             "overall_savings_pct": telemetry["overall_savings_pct"],
             "db_path": telemetry["db_path"],
         },
+        "starter_skills_count": starter_skills_count,
+        "guard_rules_count": guard_rules_count,
+        "catalog_entries_count": catalog_entries_count,
+        "providers_summary": providers_summary,
         "recommendations": tips,
     }
     if mcp_probe is not None:
@@ -184,6 +266,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(
             f"Telemetry: {tel['total_events']} events | "
             f"Saved {tel['total_saved_tokens']} tokens ({tel['overall_savings_pct']}%)"
+        )
+        ps = report["providers_summary"]
+        print(
+            f"Ecosystem: {report['starter_skills_count']} starter skills | "
+            f"{report['guard_rules_count']} guard rules | "
+            f"{report['catalog_entries_count']} catalog entries | "
+            f"Providers: {ps['configured_count']}/{ps['total_providers']} configured "
+            f"(active={ps['active_provider']})"
         )
         print("Tips:")
         for tip in report["recommendations"]:

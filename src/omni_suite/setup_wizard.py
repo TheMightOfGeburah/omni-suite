@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as _dt
+import inspect
 import json
 import os
 import shutil
@@ -109,6 +110,68 @@ def _select_clients(clients_arg: str, detected_paths: Dict[str, Path]) -> List[s
     return selected
 
 
+def _run_optional_skills_install(
+    *,
+    omni_home: Path,
+    target_clients: Sequence[str],
+    config_root: Optional[Path],
+    dry_run: bool,
+) -> Dict[str, Any]:
+    try:
+        from . import starter_skills
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"starter_skills unavailable: {exc}"}
+
+    skill_clients = [
+        c.replace("_", "-")
+        for c in target_clients
+        if c in ("gemini_cli", "claude_code", "codex")
+    ]
+    fn = starter_skills.install_starter_skills
+    sig = inspect.signature(fn)
+    kwargs: Dict[str, Any] = {
+        "target_dir": omni_home / "skills",
+        "dry_run": dry_run,
+    }
+    if "clients" in sig.parameters:
+        kwargs["clients"] = tuple(skill_clients)
+    if "config_root" in sig.parameters and config_root is not None:
+        kwargs["config_root"] = config_root
+    return fn(**kwargs)
+
+
+def _run_optional_hooks_install(
+    *,
+    clients_arg: str,
+    target_clients: Sequence[str],
+    config_root: Optional[Path],
+    dry_run: bool,
+) -> Dict[str, Any]:
+    try:
+        from . import guard
+    except Exception as exc:
+        return {"ok": False, "available": False, "error": f"guard module unavailable: {exc}"}
+
+    raw = (clients_arg or "auto").strip().lower()
+    supported_hook_keys = ("gemini_cli", "claude_code", "codex", "cursor")
+    if raw == "auto":
+        hook_clients: Tuple[str, ...] = ("auto",)
+    elif raw == "all":
+        hook_clients = ("gemini-cli", "claude-code", "codex", "cursor")
+    else:
+        filtered = [c.replace("_", "-") for c in target_clients if c in supported_hook_keys]
+        hook_clients = tuple(filtered) if filtered else ("auto",)
+
+    fn = guard.install_guard_hooks
+    sig = inspect.signature(fn)
+    kwargs: Dict[str, Any] = {"dry_run": dry_run}
+    if "clients" in sig.parameters:
+        kwargs["clients"] = hook_clients
+    if "config_root" in sig.parameters and config_root is not None:
+        kwargs["config_root"] = config_root
+    return fn(**kwargs)
+
+
 def run_setup(
     *,
     clients: str = "auto",
@@ -116,6 +179,8 @@ def run_setup(
     dry_run: bool = False,
     install_mcp: bool = False,
     install_gateway: bool = False,
+    install_skills: bool = False,
+    install_hooks: bool = False,
     config_root: Optional[Union[str, Path]] = None,
     omni_home: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
@@ -236,6 +301,24 @@ def run_setup(
 
         actions.append(action)
 
+    skills_result: Optional[Dict[str, Any]] = None
+    if install_skills:
+        skills_result = _run_optional_skills_install(
+            omni_home=resolved_omni_home,
+            target_clients=target_clients,
+            config_root=home_override,
+            dry_run=dry_run,
+        )
+
+    hooks_result: Optional[Dict[str, Any]] = None
+    if install_hooks:
+        hooks_result = _run_optional_hooks_install(
+            clients_arg=clients,
+            target_clients=target_clients,
+            config_root=home_override,
+            dry_run=dry_run,
+        )
+
     return {
         "ok": True,
         "dry_run": dry_run,
@@ -245,6 +328,8 @@ def run_setup(
         "detected_clients": sorted(k for k, p in detected_paths.items() if p.is_file()),
         "targeted_clients": target_clients,
         "actions": actions,
+        "skills_install": skills_result,
+        "hooks_install": hooks_result,
     }
 
 
@@ -262,6 +347,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--yes", action="store_true", help="Non-interactive confirmation")
     parser.add_argument("--install-mcp", action="store_true", help="Register omni-harness stdio MCP server")
     parser.add_argument("--install-gateway", action="store_true", help="Register omni-gateway 5-tool MCP server")
+    parser.add_argument("--install-skills", action="store_true", help="Install bundled Omni Suite starter skills")
+    parser.add_argument("--install-hooks", action="store_true", help="Install portable omni-guard safety hooks")
     parser.add_argument("--config-root", default=None, help="Override home directory root (for isolated testing)")
 
     args = parser.parse_args(argv)
@@ -272,6 +359,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             dry_run=bool(args.dry_run),
             install_mcp=bool(args.install_mcp),
             install_gateway=bool(args.install_gateway),
+            install_skills=bool(args.install_skills),
+            install_hooks=bool(args.install_hooks),
             config_root=args.config_root,
         )
     except Exception as exc:
@@ -292,6 +381,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"  - {act['client']}: {status} ({act['config_path']})")
             for note in act["notes"]:
                 print(f"      * {note}")
+        if result.get("skills_install") is not None:
+            sk = result["skills_install"]
+            print(f"Starter skills: ok={sk.get('ok', False)}")
+        if result.get("hooks_install") is not None:
+            hk = result["hooks_install"]
+            print(f"Safety guard hooks: ok={hk.get('ok', False)}")
 
     return 0 if result.get("ok", True) else 1
 

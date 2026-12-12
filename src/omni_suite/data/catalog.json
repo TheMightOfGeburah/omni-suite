@@ -1,0 +1,461 @@
+{
+  "version": "1.2.0",
+  "updated_at": "2026-12-12",
+  "description": "Curated manifest of official upstream MCP servers, agent harnesses, gateways, and open agent standards. Zero vendored third-party code.",
+  "entries": [
+    {
+      "id": "filesystem",
+      "name": "MCP Filesystem Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol server for scoped workspace file reading, writing, searching, and directory listing.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "@modelcontextprotocol/server-filesystem",
+      "min_version": "2.4.3",
+      "tags": ["mcp", "files", "filesystem", "workspace", "core"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+        "env": {}
+      },
+      "security_notes": "Use version >=2.4.3 and restrict allowed root paths to the active workspace only."
+    },
+    {
+      "id": "memory",
+      "name": "MCP Memory Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol persistent knowledge-graph memory server storing entities, relations, and observations.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "@modelcontextprotocol/server-memory",
+      "min_version": "2.2.3",
+      "tags": ["mcp", "memory", "knowledge-graph", "persistence"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-memory"],
+        "env": {}
+      },
+      "security_notes": "Use version >=2.2.3. Never store raw API keys, credentials, or personal secrets in graph observations."
+    },
+    {
+      "id": "git",
+      "name": "MCP Git Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol server for repository status, diff inspection, commit history, and branch operations.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "mcp-server-git",
+      "min_version": "2026.12.11",
+      "tags": ["mcp", "git", "vcs", "code-review", "core"],
+      "install": {
+        "command": "uvx",
+        "args": ["mcp-server-git"],
+        "env": {}
+      },
+      "security_notes": "Use version >=2026.12.11 and pair with omni-guard rules to prevent destructive force-pushes or hard resets."
+    },
+    {
+      "id": "fetch",
+      "name": "MCP Fetch Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol HTTP fetch server that retrieves web pages and converts HTML content to clean Markdown.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "mcp-server-fetch",
+      "min_version": "2026.12.11",
+      "tags": ["mcp", "web", "fetch", "http", "markdown"],
+      "install": {
+        "command": "uvx",
+        "args": ["mcp-server-fetch"],
+        "env": {}
+      },
+      "security_notes": "Requires >=2026.12.11 to address GHSA-hv7x-73r7-c6pf. Treat fetched remote content as untrusted data and restrict SSRF/local-network access."
+    },
+    {
+      "id": "sequential-thinking",
+      "name": "MCP Sequential Thinking Server",
+      "category": "mcp-server",
+      "description": "Official Model Context Protocol server for structured multi-step reasoning, hypothesis revision, and problem decomposition.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "@modelcontextprotocol/server-sequential-thinking",
+      "min_version": "",
+      "tags": ["mcp", "reasoning", "planning", "thinking"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+        "env": {}
+      },
+      "security_notes": "Stateless local stdio tool server with no external network requirements."
+    },
+    {
+      "id": "playwright",
+      "name": "Playwright MCP Server",
+      "category": "mcp-server",
+      "description": "Official Microsoft Playwright MCP server for accessibility-tree-first headless and headed browser automation.",
+      "homepage": "https://github.com/microsoft/playwright-mcp",
+      "package": "@playwright/mcp",
+      "min_version": "",
+      "tags": ["mcp", "browser", "playwright", "web", "testing", "automation"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@playwright/mcp@latest"],
+        "env": {}
+      },
+      "security_notes": "Prefer isolated browser profiles and accessibility snapshots; never bypass CAPTCHAs or capture credential screens."
+    },
+    {
+      "id": "chrome-devtools",
+      "name": "Chrome DevTools MCP Server",
+      "category": "mcp-server",
+      "description": "Official Chrome DevTools MCP server exposing console diagnostics, network inspection, DOM snapshots, and performance traces over CDP.",
+      "homepage": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
+      "package": "chrome-devtools-mcp",
+      "min_version": "",
+      "tags": ["mcp", "browser", "chrome", "devtools", "cdp", "debugging"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "chrome-devtools-mcp@latest"],
+        "env": {}
+      },
+      "security_notes": "Bind DevTools endpoints to localhost only and avoid attaching to sessions containing sensitive production credentials."
+    },
+    {
+      "id": "context7",
+      "name": "Context7 Documentation MCP",
+      "category": "mcp-server",
+      "description": "Upstash Context7 MCP server delivering version-accurate, up-to-date library documentation and code examples directly to coding agents.",
+      "homepage": "https://github.com/upstash/context7",
+      "package": "@upstash/context7-mcp",
+      "min_version": "",
+      "tags": ["mcp", "docs", "documentation", "libraries", "knowledge"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@upstash/context7-mcp@latest"],
+        "env": {}
+      },
+      "security_notes": "Read-only documentation lookup server; verify fetched snippets before applying to production code."
+    },
+    {
+      "id": "github",
+      "name": "GitHub MCP Server",
+      "category": "mcp-server",
+      "description": "Official GitHub MCP integration for repositories, issues, pull requests, code search, and workflow inspection.",
+      "homepage": "https://github.com/github/github-mcp-server",
+      "package": "@modelcontextprotocol/server-github",
+      "min_version": "",
+      "tags": ["mcp", "github", "git", "devops", "pr", "issues"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-github"],
+        "env": {
+          "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+        }
+      },
+      "security_notes": "Use least-privilege fine-grained tokens via environment variables; never hardcode raw tokens in committed config files."
+    },
+    {
+      "id": "sqlite",
+      "name": "MCP SQLite Server",
+      "category": "mcp-server",
+      "description": "Model Context Protocol server for querying, inspecting schemas, and analyzing local SQLite databases.",
+      "homepage": "https://github.com/modelcontextprotocol/servers",
+      "package": "mcp-server-sqlite",
+      "min_version": "",
+      "tags": ["mcp", "sqlite", "sql", "database", "analytics"],
+      "install": {
+        "command": "uvx",
+        "args": ["mcp-server-sqlite", "--db-path", "./data.sqlite"],
+        "env": {}
+      },
+      "security_notes": "Scope database paths explicitly and avoid pointing the server at unbacked production SQLite stores."
+    },
+    {
+      "id": "hermes-agent",
+      "name": "Hermes Agent",
+      "category": "harness",
+      "description": "Nous Research autonomous coding and tool-use agent runtime supporting MCP tool configurations and multi-provider routing.",
+      "homepage": "https://github.com/NousResearch/hermes-agent",
+      "package": "hermes-agent",
+      "min_version": "",
+      "tags": ["harness", "agent", "cli", "mcp", "nous"],
+      "install": {
+        "command": "uv",
+        "args": ["tool", "install", "hermes-agent"],
+        "env": {}
+      },
+      "security_notes": "Configure via ~/.hermes/config.yaml; Omni Suite omni-setup supports Hermes detection and wiring."
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "category": "harness",
+      "description": "Open-source terminal-native AI coding agent supporting multi-provider models, MCP servers, LSP diagnostics, and custom skills.",
+      "homepage": "https://github.com/anomalyco/opencode",
+      "package": "opencode-ai",
+      "min_version": "",
+      "tags": ["harness", "agent", "cli", "terminal", "mcp", "coding"],
+      "install": {
+        "command": "npm",
+        "args": ["install", "-g", "opencode-ai"],
+        "env": {}
+      },
+      "security_notes": "Supports MCP wiring via opencode.json; pair with omni-gateway to minimize startup tool schema overhead."
+    },
+    {
+      "id": "oh-my-openagent",
+      "name": "Oh My OpenAgent",
+      "category": "harness",
+      "description": "Multi-model agent orchestration plugin and workflow layer for OpenCode coordinating specialized coding, review, and research roles.",
+      "homepage": "https://github.com/code-yeongyu/oh-my-openagent",
+      "package": "oh-my-openagent",
+      "min_version": "",
+      "tags": ["harness", "orchestration", "opencode", "multi-agent", "routing"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "oh-my-openagent"],
+        "env": {}
+      },
+      "security_notes": "Use official upstream packages only and keep provider credentials isolated in environment variables."
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "category": "harness",
+      "description": "Google open-source terminal AI agent with MCP server support, BeforeTool hooks, skills loading, and Gemini model integration.",
+      "homepage": "https://github.com/google-gemini/gemini-cli",
+      "package": "@google/gemini-cli",
+      "min_version": "",
+      "tags": ["harness", "agent", "cli", "google", "gemini", "hooks", "mcp"],
+      "install": {
+        "command": "npm",
+        "args": ["install", "-g", "@google/gemini-cli"],
+        "env": {}
+      },
+      "security_notes": "Supports omni-guard BeforeTool hooks via ~/.gemini/settings.json and starter skills under ~/.gemini/skills/."
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "category": "harness",
+      "description": "Anthropic terminal coding agent featuring PreToolUse safety hooks, subagents, MCP servers, and SKILL.md playbooks.",
+      "homepage": "https://github.com/anthropics/claude-code",
+      "package": "@anthropic-ai/claude-code",
+      "min_version": "",
+      "tags": ["harness", "agent", "cli", "anthropic", "claude", "hooks", "mcp"],
+      "install": {
+        "command": "npm",
+        "args": ["install", "-g", "@anthropic-ai/claude-code"],
+        "env": {}
+      },
+      "security_notes": "Supports omni-guard PreToolUse hooks via ~/.claude/settings.json and starter skills under ~/.claude/skills/."
+    },
+    {
+      "id": "codex",
+      "name": "OpenAI Codex CLI",
+      "category": "harness",
+      "description": "OpenAI lightweight terminal coding agent with sandboxed command execution, TOML MCP configuration, hooks, and AGENTS.md support.",
+      "homepage": "https://github.com/openai/codex",
+      "package": "@openai/codex",
+      "min_version": "",
+      "tags": ["harness", "agent", "cli", "openai", "codex", "hooks", "mcp"],
+      "install": {
+        "command": "npm",
+        "args": ["install", "-g", "@openai/codex"],
+        "env": {}
+      },
+      "security_notes": "Supports omni-guard PreToolUse hooks via ~/.codex/hooks.json and starter skills under ~/.codex/skills/."
+    },
+    {
+      "id": "openharness",
+      "name": "OpenHarness",
+      "category": "harness",
+      "description": "Lightweight open-source agent infrastructure providing tool routing, skills, persistent memory, and multi-agent swarm orchestration.",
+      "homepage": "https://github.com/HKUDS/OpenHarness",
+      "package": "openharness",
+      "min_version": "",
+      "tags": ["harness", "agent", "swarm", "memory", "skills"],
+      "install": {
+        "command": "uv",
+        "args": ["tool", "install", "openharness"],
+        "env": {}
+      },
+      "security_notes": "Review tool permissions and branch isolation policies before enabling autonomous PR workflows."
+    },
+    {
+      "id": "rsc-harness",
+      "name": "RSC Harness",
+      "category": "harness",
+      "description": "Cross-client meta-harness scaffolding persistent memory, curated skills, and agent subprofiles for coding assistants.",
+      "homepage": "https://github.com/ericrisco/rsc-harness",
+      "package": "rsc-harness",
+      "min_version": "",
+      "tags": ["harness", "skills", "subagents", "workflows", "scaffolding"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "rsc-harness"],
+        "env": {}
+      },
+      "security_notes": "Run in dry-run or clean git branch first to audit generated configuration files."
+    },
+    {
+      "id": "browser-harness",
+      "name": "Browser Harness",
+      "category": "harness",
+      "description": "Chrome DevTools Protocol browser automation harness enabling coding agents to interact cleanly with dedicated browser sessions.",
+      "homepage": "https://github.com/browser-use/browser-harness",
+      "package": "browser-harness",
+      "min_version": "",
+      "tags": ["harness", "browser", "cdp", "web", "automation"],
+      "install": {
+        "command": "uvx",
+        "args": ["browser-harness"],
+        "env": {}
+      },
+      "security_notes": "Use dedicated browser profiles rather than personal banking or password-manager sessions."
+    },
+    {
+      "id": "longhorizon-harness",
+      "name": "LongHorizon-Harness",
+      "category": "harness",
+      "description": "Manage-Execute-Audit (MEA) harness for long-running CLI and desktop workflows with fresh-context execution and durable state tracking.",
+      "homepage": "https://github.com/AMAP-ML/LongHorizon-Harness",
+      "package": "longhorizon-harness",
+      "min_version": "",
+      "tags": ["harness", "long-horizon", "cua", "audit", "workflows"],
+      "install": {
+        "command": "git",
+        "args": ["clone", "https://github.com/AMAP-ML/LongHorizon-Harness.git"],
+        "env": {}
+      },
+      "security_notes": "Pair long-running desktop and CLI loops with omni-guard rules and explicit process protection."
+    },
+    {
+      "id": "cliproxyapi",
+      "name": "CLIProxyAPI",
+      "category": "gateway",
+      "description": "Local Go proxy exposing multiple CLI and OAuth model accounts behind unified OpenAI, Gemini, and Claude compatible HTTP endpoints.",
+      "homepage": "https://github.com/router-for-me/CLIProxyAPI",
+      "package": "cliproxyapi",
+      "min_version": "",
+      "tags": ["gateway", "proxy", "api", "openai", "routing", "local"],
+      "install": {
+        "command": "go",
+        "args": ["install", "github.com/router-for-me/CLIProxyAPI@latest"],
+        "env": {}
+      },
+      "security_notes": "Bind strictly to 127.0.0.1 and protect local proxy tokens; never expose unauthenticated proxy ports on public interfaces."
+    },
+    {
+      "id": "mcpproxy-go",
+      "name": "mcpproxy-go",
+      "category": "gateway",
+      "description": "Go-based intelligent MCP proxy providing BM25 retrieval-first tool routing, server quarantine, and tool-poisoning defenses.",
+      "homepage": "https://github.com/smart-mcp-proxy/mcpproxy-go",
+      "package": "mcpproxy-go",
+      "min_version": "",
+      "tags": ["gateway", "mcp", "proxy", "bm25", "security", "quarantine"],
+      "install": {
+        "command": "go",
+        "args": ["install", "github.com/smart-mcp-proxy/mcpproxy-go@latest"],
+        "env": {}
+      },
+      "security_notes": "Review quarantined tool schema changes before promoting downstream MCP servers to active use."
+    },
+    {
+      "id": "terse",
+      "name": "Terse MCP Proxy",
+      "category": "gateway",
+      "description": "Transparent Python MCP proxy that losslessly compresses verbose JSON and text tool responses to save context-window tokens.",
+      "homepage": "https://github.com/inth3shadows/terse",
+      "package": "terse-mcp",
+      "min_version": "",
+      "tags": ["gateway", "mcp", "tokens", "compression", "proxy"],
+      "install": {
+        "command": "uvx",
+        "args": ["terse-mcp"],
+        "env": {}
+      },
+      "security_notes": "Keep lossless verification enabled so error details and structured payloads remain intact."
+    },
+    {
+      "id": "context-firewall",
+      "name": "Context Firewall",
+      "category": "gateway",
+      "description": "Local MCP context firewall that filters noisy tool outputs and applies progressive disclosure to prevent prompt bloat and ambient authority.",
+      "homepage": "https://github.com/himanshu748/ContextFirewall",
+      "package": "context-firewall",
+      "min_version": "",
+      "tags": ["gateway", "mcp", "firewall", "security", "tokens", "context"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "context-firewall"],
+        "env": {}
+      },
+      "security_notes": "Enforce explicit allowlists for mutating tools and inspect audit logs for unexpected payload sizes."
+    },
+    {
+      "id": "ncp",
+      "name": "Natural Context Provider (NCP)",
+      "category": "gateway",
+      "description": "Unified MCP orchestrator offering on-demand tool discovery, progressive schema loading, and code-mode execution across downstream servers.",
+      "homepage": "https://github.com/portel-dev/ncp",
+      "package": "@portel/ncp",
+      "min_version": "",
+      "tags": ["gateway", "mcp", "orchestrator", "discovery", "tokens"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "@portel/ncp"],
+        "env": {}
+      },
+      "security_notes": "Review downstream server permissions and keep secrets scoped per server."
+    },
+    {
+      "id": "litellm",
+      "name": "LiteLLM Proxy",
+      "category": "gateway",
+      "description": "Universal multi-provider LLM gateway and proxy (v1.113.3+) unifying 100+ model APIs with budget tracking and fast MCP tools/list caching.",
+      "homepage": "https://github.com/BerriAI/litellm",
+      "package": "litellm",
+      "min_version": "1.113.3",
+      "tags": ["gateway", "llm", "proxy", "openai", "mcp", "routing", "telemetry"],
+      "install": {
+        "command": "uv",
+        "args": ["tool", "install", "litellm[proxy]"],
+        "env": {}
+      },
+      "security_notes": "Use version >=1.113.3, bind local instances to localhost, and manage master keys via environment variables."
+    },
+    {
+      "id": "mcp-registry",
+      "name": "Official MCP Registry",
+      "category": "standard",
+      "description": "Official community Model Context Protocol server registry (v1.8.26+, API v0.1) with GitHub OAuth/OIDC and DNS/HTTP publisher verification.",
+      "homepage": "https://github.com/modelcontextprotocol/registry",
+      "package": "mcp-registry",
+      "min_version": "1.8.26",
+      "tags": ["standard", "mcp", "registry", "discovery", "verification"],
+      "install": null,
+      "security_notes": "Prefer verified registry publishers with DNS/HTTP or GitHub OIDC provenance before wiring unknown servers."
+    },
+    {
+      "id": "agents-md",
+      "name": "AGENTS.md Standard",
+      "category": "standard",
+      "description": "Open MIT-licensed specification for portable repository-level instructions shared across AI coding agents and CLI harnesses.",
+      "homepage": "https://github.com/agentsmd/agents.md",
+      "package": "agents-md",
+      "min_version": "",
+      "tags": ["standard", "agents-md", "instructions", "interoperability", "mit"],
+      "install": null,
+      "security_notes": "Keep AGENTS.md free of credentials, personal paths, and private internal URLs in public repositories."
+    },
+    {
+      "id": "anthropic-skills",
+      "name": "Agent Skills SKILL.md Standard",
+      "category": "standard",
+      "description": "Official open Agent Skills SKILL.md specification and template repository defining YAML frontmatter and portable on-demand playbooks.",
+      "homepage": "https://github.com/anthropics/skills",
+      "package": "anthropic-skills",
+      "min_version": "",
+      "tags": ["standard", "skills", "skill-md", "frontmatter", "playbooks"],
+      "install": null,
+      "security_notes": "Validate third-party SKILL.md files with omni-skills verify before installing into active client directories."
+    }
+  ]
+}

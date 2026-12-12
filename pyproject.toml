@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-suite"
-version = "1.1.0"
+version = "1.2.0"
 description = "Universal MCP Gateway, Token Optimizer, Cross-Platform Agent Harness, and Multi-Agent Collaborator"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,6 +38,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+gui = ["PySide6>=6.6"]
 
 [project.scripts]
 omni-setup = "omni_suite.setup_wizard:main"
@@ -48,12 +49,19 @@ omni-run = "omni_suite.run_compressed:main_run"
 omni-tokens = "omni_suite.run_compressed:main_tokens"
 omni-harness = "omni_suite.mcp_server:main"
 omni-collab = "omni_suite.collaboration:main"
+omni-skills = "omni_suite.starter_skills:main"
+omni-guard = "omni_suite.guard:main"
+omni-catalog = "omni_suite.catalog:main"
+omni-gui = "omni_suite.gui:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"omni_suite" = ["data/*.json", "data/skills/*/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

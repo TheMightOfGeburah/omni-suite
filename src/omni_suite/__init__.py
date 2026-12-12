@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Dict, Optional
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 def get_omni_home() -> Path:

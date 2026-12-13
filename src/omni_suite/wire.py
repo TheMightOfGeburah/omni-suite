@@ -292,12 +292,36 @@ def _file_has_markers(path: Path, begin_marker: str, end_marker: str) -> bool:
     return begin_marker in text and end_marker in text
 
 
-def _file_has_discipline_markers(path: Path) -> bool:
-    return _file_has_markers(path, DISCIPLINE_MARKER_BEGIN, DISCIPLINE_MARKER_END)
+def _file_has_discipline_markers(path: Path, *, allow_standalone: bool = False) -> bool:
+    if _file_has_markers(path, DISCIPLINE_MARKER_BEGIN, DISCIPLINE_MARKER_END):
+        return True
+    if allow_standalone and path.is_file():
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        has_heading = any(
+            ln.lstrip().startswith("# Omni") and "Token, Context & Swarm Discipline" in ln
+            for ln in text.splitlines()
+        )
+        return has_heading and "150K" in text and "180K" in text and "omni-run" in text
+    return False
 
 
-def _file_has_precision_markers(path: Path) -> bool:
-    return _file_has_markers(path, PRECISION_MARKER_BEGIN, PRECISION_MARKER_END)
+def _file_has_precision_markers(path: Path, *, allow_standalone: bool = False) -> bool:
+    if _file_has_markers(path, PRECISION_MARKER_BEGIN, PRECISION_MARKER_END):
+        return True
+    if allow_standalone and path.is_file():
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        has_heading = any(
+            ln.lstrip().startswith("# Omni") and "Precision-Boundary" in ln
+            for ln in text.splitlines()
+        )
+        return has_heading and "Omni-Linguistics" in text and "TOON" in text
+    return False
 
 
 def _detect_configured_omni_mcps(path: Path, mcp_format: str) -> List[str]:
@@ -379,10 +403,14 @@ def discover_surfaces(
         precision_rules_path: Optional[Path] = None
         precision_rules_synced = False
         if rules_supported:
+            is_standalone = rule_specs[sid].get("mode") == "standalone"
             rules_path = rule_specs[sid]["path"]
-            rules_synced = _file_has_discipline_markers(rules_path)
+            rules_synced = _file_has_discipline_markers(rules_path, allow_standalone=is_standalone)
             precision_rules_path = rule_specs[sid]["precision_path"]
-            precision_rules_synced = _file_has_precision_markers(precision_rules_path)
+            precision_rules_synced = _file_has_precision_markers(
+                precision_rules_path,
+                allow_standalone=is_standalone,
+            )
 
         if sid in JSON_MCP_SURFACES:
             mcp_format = "json"

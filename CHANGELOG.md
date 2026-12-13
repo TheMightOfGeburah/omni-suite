@@ -4,6 +4,14 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-13
+
+### Fixed
+- **Direct `pytest` Test Discovery (`pyproject.toml`)**: Added `pythonpath = ["src"]` to `[tool.pytest.ini_options]` so running `pytest` directly from a fresh clone resolves `omni_suite` without requiring `PYTHONPATH=src` or an editable install first.
+- **Live Hook & Standalone Rule Discovery Parity (`omni_suite.guard`, `omni_suite.wire`)**:
+  - Updated `guard._entry_has_guard()` to recognize standalone `omni_guard_hook.py` commands alongside `omni_suite.guard` and `omni-guard` so `discover_surfaces()` accurately reports live wired hooks across Antigravity, Claude Code, Codex, Gemini CLI, and Cursor.
+  - Updated `wire._file_has_discipline_markers()` and `wire._file_has_precision_markers()` (`allow_standalone=True`) to detect canonical standalone rule files under `~/.gemini/config/rules/` with or without HTML comment markers.
+
 ## [1.9.0] - 2026-12-12
 
 ### Added

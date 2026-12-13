@@ -154,6 +154,63 @@ def test_discover_surfaces_all_nine_isolated_home(tmp_path: Path) -> None:
     assert by_id["hermes"]["mcp_servers_configured"] == ["omni-gateway"]
     assert by_id["cursor"]["installed"] is False
 
+    # Negative checks: inert mentions or partial rule files must NOT falsely report wired/synced.
+    rules_dir = fake_home / ".gemini" / "config" / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    (rules_dir / "omni_token_and_context_discipline.md").write_text(
+        "# Notes\nToken, Context & Swarm Discipline 150K.\n",
+        encoding="utf-8",
+    )
+    (rules_dir / "omni_precision_and_linguistics.md").write_text(
+        "# Notes\nPrecision and Omni-Linguistics.\n",
+        encoding="utf-8",
+    )
+    (fake_home / ".gemini" / "config" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "omni-guard": {
+                    "PreToolUse": [
+                        {"matcher": "run_command", "hooks": [{"type": "command", "command": "echo omni_guard_hook_notes"}]}
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    found_inert = wire.discover_surfaces(config_root=fake_home, workspace_root=tmp_path)
+    by_inert = {s["id"]: s for s in found_inert["surfaces"]}
+    assert by_inert["antigravity"]["hooks_wired"] is False
+    assert by_inert["antigravity"]["rules_synced"] is False
+    assert by_inert["antigravity"]["precision_rules_synced"] is False
+
+    # Standalone Antigravity rule files without HTML markers and omni_guard_hook.py commands
+    # are still detected accurately by discover_surfaces().
+    (rules_dir / "omni_token_and_context_discipline.md").write_text(
+        "# Omni Token, Context & Swarm Discipline\n\nUse `omni-run`, keep sessions <= 150K (hard 180K ceiling).\n",
+        encoding="utf-8",
+    )
+    (rules_dir / "omni_precision_and_linguistics.md").write_text(
+        "# Omni Precision-Boundary, Anti-False-Positive & Omni-Linguistics\n\nUse compact TOON/JSON.\n",
+        encoding="utf-8",
+    )
+    (fake_home / ".gemini" / "config" / "hooks.json").write_text(
+        json.dumps(
+            {
+                "omni-guard": {
+                    "PreToolUse": [
+                        {"matcher": "run_command", "hooks": [{"type": "command", "command": "python omni_guard_hook.py --harness antigravity --event PreToolUse"}]}
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    found_hook = wire.discover_surfaces(config_root=fake_home, workspace_root=tmp_path)
+    by_id2 = {s["id"]: s for s in found_hook["surfaces"]}
+    assert by_id2["antigravity"]["hooks_wired"] is True
+    assert by_id2["antigravity"]["rules_synced"] is True
+    assert by_id2["antigravity"]["precision_rules_synced"] is True
+
 
 # =============================================================================
 # 2. Strict Antigravity Protojson (Library + CLI Subprocess)
@@ -853,7 +910,7 @@ def test_doctor_v18_fields_and_surface_wiring_skill_match(tmp_path: Path) -> Non
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "1.9.0"
+    assert report["version"] == "1.9.1"
     assert len(report["omni_clis"]) == 20
     assert "omni-wire" in report["omni_clis"]
     assert report["surfaces_discovered_count"] == 9
@@ -898,7 +955,7 @@ def test_gui_tab6_wire_watchdog_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "1.9.0"
+        assert summary["version"] == "1.9.1"
         assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
         assert summary["starter_skills_count"] == 41
         assert summary["interchange_formats_count"] == 5

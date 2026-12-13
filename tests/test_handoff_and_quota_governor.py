@@ -662,12 +662,17 @@ def test_cli_python_m_omni_suite_handoff_all_subcommands(
     out_dir = tmp_path / "cli_handoffs"
 
     def _run_cli(*args: str) -> dict:
+        env = dict(os.environ)
+        src_dir = str(Path(__file__).resolve().parents[1] / "src")
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = src_dir if not existing_pp else f"{src_dir}{os.pathsep}{existing_pp}"
         proc = subprocess.run(
             [sys.executable, "-m", "omni_suite.handoff", *args],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             check=True,
         )
         return json.loads(proc.stdout)

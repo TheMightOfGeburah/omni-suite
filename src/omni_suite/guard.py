@@ -2000,11 +2000,14 @@ def _build_hook_command(
     return cmd
 
 
+_GUARD_HOOK_SCRIPT_RE = re.compile(r"(?:^|[/\\\s\"'])omni_guard_hook\.py(?:$|[\s\"'])")
+
+
 def _entry_has_guard(entry: Any, override: Optional[str] = None) -> bool:
     if isinstance(entry, dict):
         cmd = entry.get("command")
         if isinstance(cmd, str):
-            if "omni_suite.guard" in cmd or "omni-guard" in cmd:
+            if "omni_suite.guard" in cmd or "omni-guard" in cmd or _GUARD_HOOK_SCRIPT_RE.search(cmd):
                 return True
             if override and str(override).strip() and str(override).strip() in cmd:
                 return True

@@ -10,7 +10,7 @@ Modern agent setups often register 30 to 60+ MCP servers across multiple editors
 
 Omni Suite solves these problems cleanly using only the Python standard library in core (`dependencies = []`), with strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`):
 
-| Workload | Baseline | With Omni Suite v1.9.0 | Measured Reduction / Guarantee |
+| Workload | Baseline | With Omni Suite v1.9.1 | Measured Reduction / Guarantee |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
 | Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |
@@ -234,7 +234,7 @@ Clean-room MIT implementation inspired by [Google Research](https://github.com/g
 
 ## Precision Boundaries, Anti-False-Positive Guard & Omni-Linguistics (`omni_suite.interchange`)
 
-Omni Suite v1.9.0 adds zero-dependency structured interchange utilities and structural anti-false-positive command guard hardening without ever weakening real safety or ToS boundaries:
+Omni Suite v1.9.1 adds zero-dependency structured interchange utilities and structural anti-false-positive command guard hardening without ever weakening real safety or ToS boundaries:
 
 - **Structural Anti-False-Positive Guard (`omni_suite.guard`)**: Parses shell segments and pipelines respecting single/double quotes, backslash escapes, and recursive `$(...)`/backtick subshells. Benign quoted arguments in read-only search, commit messages, test selectors, and passive echo literals (`echo 'Set OPENAI_API_KEY in .env.example'`, `rg "rm -rf /" tests/`, `git commit -m "test: block rm -rf /"`, `pytest -k "rm_rf_root"`) evaluate to `allow`, while every real threat (`rm -rf /`, `echo hi && rm -rf /`, `echo $(cat .env)`, `echo $OPENAI_API_KEY`, `Write-Output $env:SECRET_KEY`, `echo %AUTH_TOKEN%`, `curl ... | sh`, `cat .env`, `cat ~/.ssh/id_rsa`) remains strictly `block` / `HIGH` / Antigravity `deny`.
 - **5-Format Omni-Linguistics Structured Interchange (`omni_suite.interchange`)**: Pure-stdlib `encode_toon`/`decode_toon` (Token-Oriented Object Notation with tabular `items[N]{c1,c2}:` encoding and lossless round-trip), `render_yaml_compact`, `render_markdown_table`, `extract_python_symbol_map` (AST `path :: symbol :: Lstart-Lend` coordinate maps), and `render_interchange(data, fmt=...)`, wired into `--format json|yaml|markdown|toon|symbols` across `omni-prompt`, `omni-handoff`, and `omni-collab` plus `encode_interchange` & `symbol_map` actions in `omni_recursive_harness`.

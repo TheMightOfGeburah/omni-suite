@@ -4,6 +4,16 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-13
+
+### Added
+- **Zero-Loss >1M–10M+ Token Streaming Rescue, Backwards Chunk-Stepping Scanner, Continuous Mission Ledger & 7-Scenario Stress Simulator (`omni_suite.rescue`)**:
+  - **Backwards Chunk-Stepping Usage Scanner (`scan_transcript_backwards_for_usage`)**: Expands backwards from EOF (`64 KB -> 256 KB -> ... -> 16 MB+`) so even multi-megabyte single JSONL lines never hide token usage in `omni-guard` `PreInvocation`, `omni-wire watchdog`, or `omni-handoff`.
+  - **O(1)-RAM Full-History Forensic Rescue (`omni-handoff rescue`)**: Streams arbitrary-size transcripts (180K, 1M, 10M+ active/cumulative/output tokens, 500 MB+ files) line-by-line to recover the original Turn-1 mission, every chronological user pivot, modified file map (`[next]`/`[settled]`), test outcomes, distinct dead ends, and conversation brain artifacts (`task.md`, `implementation_plan.md`, `walkthrough.md`) — emitting BOTH a lossless redacted Forensic Dossier (`.json` + `.md`) and a strict `<=500`-word Phase Handoff packet linked to it.
+  - **Continuous Live Mission Ledger (`omni-handoff mission`, `UserPromptSubmit` & `PostToolUse` hooks)**: Tracks original mission, follow-up directives, and file edits from Turn 1 under `$OMNI_HOME/state/missions/<conv_id>.json` so intent is never reconstructed from scratch.
+  - **Multi-Surface Fleet Rescue (`omni-handoff rescue-all`) & 7-Scenario Stress Simulator (`omni-handoff simulate`)**: Scans Antigravity, Claude Code, and Codex stores in one pass; built-in deterministic simulator validates `over_1m_active`, `over_5m_cumulative`, `giant_single_line`, `hard_dead_provider_400`, `runaway_swarm_loop`, `multi_surface_chain`, and `secret_storm`.
+  - **Expanded Unified Config Schema (12 Categories, 94 Options)**: Added `rescue` (12 options) and `mission_tracking` (7 options) categories and raised token ceiling validation bounds to `10,000,000` tokens; exposed `rescue`, `rescue_all`, `mission_status`, and `simulate` in `omni_session_handoff` (preserving 32 harness tools / 84 native MCP tools) and added 1-click *Run 7-Scenario Stress Sim* & *Fleet Rescue (Dry-Run)* controls to `omni-gui` Tab 7.
+
 ## [2.0.0] - 2026-12-13
 
 ### Added

@@ -1659,6 +1659,45 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_unl.add_argument("--omni-home", default=None, dest="omni_home")
     p_unl.add_argument("--json", action="store_true", dest="as_json")
 
+    p_res = sub.add_parser("rescue", parents=[fmt_shared], help="Stream-rescue ANY size transcript (180K, 1M, 10M+ tokens) with full Forensic Dossier + <=500-word handoff.")
+    p_res.add_argument("--transcript", required=True, dest="transcript_path", help="Path to transcript JSONL file.")
+    p_res.add_argument("--conversation-id", default=None, dest="conversation_id")
+    p_res.add_argument("--surface", default="antigravity")
+    p_res.add_argument("--workspace", default=None)
+    p_res.add_argument("--output-dir", default=None, dest="output_dir")
+    p_res.add_argument("--artifact-dir", default=None, dest="artifact_dir")
+    p_res.add_argument("--config-path", default=None, dest="config_path")
+    p_res.add_argument("--omni-home", default=None, dest="omni_home")
+    p_res.add_argument("--spawn", action="store_true", help="Also auto-spawn fresh continuation from rescued handoff.")
+    p_res.add_argument("--force", action="store_true", dest="force_spawn")
+    p_res.add_argument("--dry-run", action="store_true", dest="dry_run")
+    p_res.add_argument("--json", action="store_true", dest="as_json")
+
+    p_rall = sub.add_parser("rescue-all", parents=[fmt_shared], help="Scan all surface transcript stores and rescue every over-ceiling / >1M session.")
+    p_rall.add_argument("--home", default=None, dest="home_dir")
+    p_rall.add_argument("--brain-dir", default=None, dest="brain_dir")
+    p_rall.add_argument("--min-active-tokens", type=int, default=None, dest="min_active_tokens")
+    p_rall.add_argument("--min-cumulative-tokens", type=int, default=None, dest="min_cumulative_tokens")
+    p_rall.add_argument("--output-dir", default=None, dest="output_dir")
+    p_rall.add_argument("--limit", type=int, default=50)
+    p_rall.add_argument("--spawn", action="store_true")
+    p_rall.add_argument("--dry-run", action="store_true", dest="dry_run")
+    p_rall.add_argument("--config-path", default=None, dest="config_path")
+    p_rall.add_argument("--omni-home", default=None, dest="omni_home")
+    p_rall.add_argument("--json", action="store_true", dest="as_json")
+
+    p_mis = sub.add_parser("mission", parents=[fmt_shared], help="Inspect or record entries in a conversation's continuous Mission Ledger.")
+    p_mis.add_argument("mission_action", choices=["show", "record-directive", "record-edit"], default="show", nargs="?")
+    p_mis.add_argument("--conversation-id", required=True, dest="conversation_id")
+    p_mis.add_argument("--text", default="", help="Directive text or file path.")
+    p_mis.add_argument("--surface", default="antigravity")
+    p_mis.add_argument("--omni-home", default=None, dest="omni_home")
+    p_mis.add_argument("--json", action="store_true", dest="as_json")
+
+    p_sim = sub.add_parser("simulate", parents=[fmt_shared], help="Run deterministic stress/edge-case scenarios (1M+ active, 5M+ cumulative, giant line, dead 400, swarm loop, secret storm).")
+    p_sim.add_argument("--scenario", default="all", help="Scenario name or 'all'.")
+    p_sim.add_argument("--json", action="store_true", dest="as_json")
+
     return parser
 
 
@@ -1924,6 +1963,102 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     f"cooldown_reset={result['cooldown_reset']}"
                 )
             return 0
+
+        if args.command == "rescue":
+            from . import rescue as omni_rescue
+
+            result = omni_rescue.rescue_transcript(
+                args.transcript_path,
+                conversation_id=args.conversation_id,
+                surface=args.surface,
+                workspace=args.workspace,
+                output_dir=args.output_dir,
+                artifact_dir=args.artifact_dir,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+                dry_run=bool(args.dry_run),
+                spawn=bool(args.spawn),
+                force_spawn=bool(args.force_spawn),
+            )
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                m = result["metrics"]
+                print(
+                    f"[omni-handoff rescue] conv={result['conversation_id']} "
+                    f"active={m['latest_active_tokens']:,} cum={m['cumulative_total_tokens']:,} "
+                    f"directives={result['directives_recovered']} files={result['modified_files_recovered']} "
+                    f"handoff={result['handoff_path']}"
+                )
+            return 0 if result.get("ok", True) else 1
+
+        if args.command == "rescue-all":
+            from . import rescue as omni_rescue
+
+            result = omni_rescue.rescue_all_sessions(
+                home_dir=args.home_dir,
+                brain_dir=args.brain_dir,
+                min_active_tokens=args.min_active_tokens,
+                min_cumulative_tokens=args.min_cumulative_tokens,
+                output_dir=args.output_dir,
+                limit=int(args.limit),
+                dry_run=bool(args.dry_run),
+                spawn=bool(args.spawn),
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+            )
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"[omni-handoff rescue-all] scanned={result['scanned_transcripts']} "
+                    f"rescued={result['rescued_count']} over_1m={result['over_1m_count']}"
+                )
+            return 0 if result.get("ok", True) else 1
+
+        if args.command == "mission":
+            from . import rescue as omni_rescue
+
+            if args.mission_action == "record-directive":
+                result = omni_rescue.record_mission_directive(
+                    args.conversation_id,
+                    args.text,
+                    surface=args.surface,
+                    omni_home=args.omni_home,
+                )
+            elif args.mission_action == "record-edit":
+                result = omni_rescue.record_mission_file_edit(
+                    args.conversation_id,
+                    args.text,
+                    omni_home=args.omni_home,
+                )
+            else:
+                result = {"ok": True, **omni_rescue.load_mission_ledger(args.conversation_id, omni_home=args.omni_home)}
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+
+        if args.command == "simulate":
+            from . import rescue as omni_rescue
+
+            result = omni_rescue.run_simulation(args.scenario)
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(f"[omni-handoff simulate] {result['passed_count']}/{result['total_count']} scenarios passed")
+                for item in result["results"]:
+                    print(f"  - {item['scenario']}: {'PASS' if item['passed'] else 'FAIL'}")
+            return 0 if result.get("ok") else 1
 
     except (ValueError, FileExistsError, FileNotFoundError) as exc:
         if output_format:

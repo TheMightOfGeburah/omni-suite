@@ -777,6 +777,19 @@ def _scan_transcript_tail(
             if tval is not None and tval > max_turn_num:
                 max_turn_num = tval
 
+    # Backwards chunk-stepping fallback when an oversized single JSONL line (>64 KB) hides token usage
+    if latest_tokens is None and file_size > cap:
+        try:
+            from . import rescue as _rescue
+
+            back = _rescue.scan_transcript_backwards_for_usage(path, initial_chunk_bytes=cap)
+            if int(back.get("active_tokens", 0)) > 0:
+                latest_tokens = int(back["active_tokens"])
+                if latest_tokens > max_tokens:
+                    max_tokens = latest_tokens
+        except Exception:
+            pass
+
     observed_turns = max(parsed_lines, max_turn_num)
     return {
         "file_size": file_size,

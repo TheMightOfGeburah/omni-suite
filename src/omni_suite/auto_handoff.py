@@ -239,6 +239,19 @@ def extract_transcript_context(
     if redact and recent_files:
         recent_files = [handoff.redact_sensitive_text(f) for f in recent_files]
 
+    # Backwards chunk-stepping fallback when a single oversized JSONL line (>max_bytes) hides token usage
+    if latest_tokens == 0 and path.stat().st_size > cap:
+        try:
+            from . import rescue as _rescue
+
+            back = _rescue.scan_transcript_backwards_for_usage(path, initial_chunk_bytes=cap)
+            if int(back.get("active_tokens", 0)) > 0:
+                latest_tokens = int(back["active_tokens"])
+                if not latest_model and back.get("model"):
+                    latest_model = str(back["model"])
+        except Exception:
+            pass
+
     result["active_tokens"] = latest_tokens
     result["model"] = latest_model
     result["last_user_request"] = last_user
@@ -822,46 +835,99 @@ def execute_auto_handoff(
         word_count = len(handoff_markdown.split())
         closing_paste_block = f"Continue from Phase Handoff: `{handoff_path_str}`"
     else:
-        eff_goal = (
-            str(goal).strip()
-            if goal and str(goal).strip()
-            else (tx_ctx.get("last_user_request") or f"Continue active work from conversation {conv_id}")
-        )
-        eff_completed = (
-            str(completed_phase).strip()
-            if completed_phase and str(completed_phase).strip()
-            else f"Reached ~{tokens_val:,} active tokens on {canon_surface}; auto-staged immutable Phase Handoff."
-        )
-        eff_next = (
-            str(next_step).strip()
-            if next_step and str(next_step).strip()
-            else "Resume the active objective cleanly from the file map and verify all checks."
-        )
-        file_map = [f"{p} [next]" for p in (tx_ctx.get("recent_files") or [])[:5]]
-        target_out_dir = (
-            Path(output_dir).expanduser()
-            if output_dir is not None
-            else (_state_dir(omni_home) / "packets")
-        )
-        if not dry_run:
-            target_out_dir.mkdir(parents=True, exist_ok=True)
-        h_res = handoff.generate_phase_handoff(
-            goal=eff_goal,
-            workspace=workspace,
-            completed_phase=eff_completed,
-            settled=[f"Parent conversation {conv_id} handed off cleanly at ~{tokens_val:,} tokens (depth {next_depth}/{max_chain_depth})."],
-            file_map=file_map or None,
-            checks=[f"Auto-handoff trigger: tokens={tokens_val:,} >= {handoff_threshold:,} (surface={canon_surface})."],
-            next_step=eff_next,
-            tokens_used=tokens_val if tokens_val > 0 else None,
-            output_dir=target_out_dir,
-            dry_run=dry_run,
-            max_words=max_words,
-        )
-        handoff_markdown = str(h_res["markdown"])
-        handoff_path_str = str(h_res["handoff_path"])
-        word_count = int(h_res["word_count"])
-        closing_paste_block = str(h_res["closing_paste_block"])
+        # Merge full-history streaming rescue + live Mission Ledger when enabled so original mission & pivots are NEVER lost!
+        rescue_info: Optional[Dict[str, Any]] = None
+        r_cfg = cfg.get("rescue") if isinstance(cfg.get("rescue"), dict) else {}
+        if (
+            transcript_path
+            and Path(transcript_path).expanduser().is_file()
+            and bool(r_cfg.get("enabled", True))
+            and bool(r_cfg.get("stream_full_history", True))
+        ):
+            try:
+                from . import rescue as _rescue
+
+                rescue_info = _rescue.rescue_transcript(
+                    transcript_path,
+                    conversation_id=conv_id,
+                    surface=canon_surface,
+                    workspace=workspace,
+                    output_dir=output_dir,
+                    config_path=config_path,
+                    omni_home=omni_home,
+                    dry_run=dry_run,
+                    spawn=False,
+                )
+            except Exception:
+                rescue_info = None
+
+        if rescue_info and rescue_info.get("ok") and not goal and not next_step:
+            handoff_path_str = str(rescue_info["handoff_path"])
+            word_count = int(rescue_info["handoff_word_count"])
+            if not dry_run and Path(handoff_path_str).is_file():
+                handoff_markdown = Path(handoff_path_str).read_text(encoding="utf-8", errors="replace")
+            else:
+                handoff_markdown = (
+                    f"# Phase Handoff\n\n## 1. Goal & Scope\n{rescue_info['original_mission']}\n\n"
+                    f"## 6. Next Step\n{rescue_info['latest_directive']}\n"
+                )
+            closing_paste_block = f"Continue from rescued Phase Handoff: `{handoff_path_str}`"
+            if rescue_info.get("dossier_md_path"):
+                closing_paste_block += f" (Full Forensic Dossier: `{rescue_info['dossier_md_path']}`)"
+        else:
+            orig_mission = ""
+            try:
+                from . import rescue as _rescue
+
+                ml = _rescue.load_mission_ledger(conv_id, omni_home=omni_home)
+                orig_mission = str(ml.get("original_mission") or "").strip()
+            except Exception:
+                orig_mission = ""
+            eff_goal = (
+                str(goal).strip()
+                if goal and str(goal).strip()
+                else (
+                    (f"Original mission: {orig_mission[:160]} | Latest: {tx_ctx.get('last_user_request', '')[:160]}" if orig_mission and tx_ctx.get("last_user_request") and orig_mission != tx_ctx.get("last_user_request") else "")
+                    or orig_mission
+                    or tx_ctx.get("last_user_request")
+                    or f"Continue active work from conversation {conv_id}"
+                )
+            )
+            eff_completed = (
+                str(completed_phase).strip()
+                if completed_phase and str(completed_phase).strip()
+                else f"Reached ~{tokens_val:,} active tokens on {canon_surface}; auto-staged immutable Phase Handoff."
+            )
+            eff_next = (
+                str(next_step).strip()
+                if next_step and str(next_step).strip()
+                else "Resume the active objective cleanly from the file map and verify all checks."
+            )
+            file_map = [f"{p} [next]" for p in (tx_ctx.get("recent_files") or [])[:5]]
+            target_out_dir = (
+                Path(output_dir).expanduser()
+                if output_dir is not None
+                else (_state_dir(omni_home) / "packets")
+            )
+            if not dry_run:
+                target_out_dir.mkdir(parents=True, exist_ok=True)
+            h_res = handoff.generate_phase_handoff(
+                goal=eff_goal,
+                workspace=workspace,
+                completed_phase=eff_completed,
+                settled=[f"Parent conversation {conv_id} handed off cleanly at ~{tokens_val:,} tokens (depth {next_depth}/{max_chain_depth})."],
+                file_map=file_map or None,
+                checks=[f"Auto-handoff trigger: tokens={tokens_val:,} >= {handoff_threshold:,} (surface={canon_surface})."],
+                next_step=eff_next,
+                tokens_used=tokens_val if tokens_val > 0 else None,
+                output_dir=target_out_dir,
+                dry_run=dry_run,
+                max_words=max_words,
+            )
+            handoff_markdown = str(h_res["markdown"])
+            handoff_path_str = str(h_res["handoff_path"])
+            word_count = int(h_res["word_count"])
+            closing_paste_block = str(h_res["closing_paste_block"])
 
     continuation_prompt = _compose_continuation_prompt(
         parent_conversation_id=conv_id,

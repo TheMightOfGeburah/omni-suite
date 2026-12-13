@@ -1020,6 +1020,24 @@ def _safe_handoff_history() -> Dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+def _safe_run_simulation(scenario: str = "all") -> Dict[str, Any]:
+    try:
+        from . import rescue as omni_rescue
+
+        return omni_rescue.run_simulation(scenario)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_fleet_rescue_dry_run() -> Dict[str, Any]:
+    try:
+        from . import rescue as omni_rescue
+
+        return omni_rescue.rescue_all_sessions(dry_run=True, limit=25)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -2308,6 +2326,14 @@ def _build_control_center_class() -> type:
             self.handoff_history_btn = QPushButton("View Handoff History")
             self.handoff_history_btn.clicked.connect(self._on_view_handoff_history)
             ah_bar.addWidget(self.handoff_history_btn)
+
+            self.rescue_sim_btn = QPushButton("Run 7-Scenario Stress Sim")
+            self.rescue_sim_btn.clicked.connect(self._on_run_rescue_sim)
+            ah_bar.addWidget(self.rescue_sim_btn)
+
+            self.fleet_rescue_btn = QPushButton("Fleet Rescue (Dry-Run)")
+            self.fleet_rescue_btn.clicked.connect(self._on_fleet_rescue_dry_run)
+            ah_bar.addWidget(self.fleet_rescue_btn)
             ah_bar.addStretch(1)
             ah_layout.addLayout(ah_bar)
 
@@ -2400,6 +2426,14 @@ def _build_control_center_class() -> type:
 
         def _on_view_handoff_history(self) -> None:
             res = _safe_handoff_history()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_run_rescue_sim(self) -> None:
+            res = _safe_run_simulation("all")
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_fleet_rescue_dry_run(self) -> None:
+            res = _safe_fleet_rescue_dry_run()
             self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
         def refresh_tab_omni_options(self) -> None:

@@ -412,13 +412,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_session_handoff",
-        "description": "Generate or validate immutable <=500-word 6-section phase handoffs, auto-spawn/dispatch multi-surface continuations with anti-loop guards, evaluate the cache-TTL quota governor, compute Omni-Adaptive multi-harness policies, or configure AGY/Claude auto-compact presets (create, auto_continue, history, unlock, governor, adaptive, compact_threshold, validate).",
+        "description": "Generate or validate immutable <=500-word 6-section phase handoffs, auto-spawn/dispatch multi-surface continuations with anti-loop guards, stream-rescue >1M+ token sessions with lossless Forensic Dossiers & live Mission Ledgers, run 7-scenario stress simulations, evaluate the cache-TTL quota governor, compute Omni-Adaptive policies, or configure AGY/Claude auto-compact presets (create, auto_continue, history, unlock, rescue, rescue_all, mission_status, simulate, governor, adaptive, compact_threshold, validate).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "auto_continue", "history", "unlock", "governor", "adaptive", "compact_threshold", "validate"],
+                    "enum": ["create", "auto_continue", "history", "unlock", "rescue", "rescue_all", "mission_status", "simulate", "governor", "adaptive", "compact_threshold", "validate"],
                     "default": "governor",
                 },
                 "params": {"type": "object", "default": {}},
@@ -1245,6 +1245,55 @@ class OmniHarnessServer:
                     reset_cooldown=bool(merged.get("reset_cooldown", False)),
                     omni_home=merged.get("omni_home") or self.engine.omni_home,
                 )
+
+            if action == "rescue":
+                from . import rescue as omni_rescue
+
+                tpath = str(merged.get("transcript_path") or merged.get("transcript") or merged.get("path") or "").strip()
+                if not tpath:
+                    return {"ok": False, "error": "transcript_path is required for action='rescue'"}
+                return omni_rescue.rescue_transcript(
+                    tpath,
+                    conversation_id=merged.get("conversation_id"),
+                    surface=str(merged.get("surface") or "antigravity"),
+                    workspace=merged.get("workspace"),
+                    output_dir=merged.get("output_dir"),
+                    artifact_dir=merged.get("artifact_dir"),
+                    config_path=merged.get("config_path"),
+                    omni_home=merged.get("omni_home") or self.engine.omni_home,
+                    dry_run=bool(merged.get("dry_run", False)),
+                    spawn=bool(merged.get("spawn", False)),
+                    force_spawn=bool(merged.get("force", False)),
+                )
+
+            if action == "rescue_all":
+                from . import rescue as omni_rescue
+
+                return omni_rescue.rescue_all_sessions(
+                    home_dir=merged.get("home_dir"),
+                    brain_dir=merged.get("brain_dir"),
+                    min_active_tokens=int(merged["min_active_tokens"]) if merged.get("min_active_tokens") is not None else None,
+                    min_cumulative_tokens=int(merged["min_cumulative_tokens"]) if merged.get("min_cumulative_tokens") is not None else None,
+                    output_dir=merged.get("output_dir"),
+                    limit=int(merged.get("limit", 50)),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    spawn=bool(merged.get("spawn", False)),
+                    config_path=merged.get("config_path"),
+                    omni_home=merged.get("omni_home") or self.engine.omni_home,
+                )
+
+            if action == "mission_status":
+                from . import rescue as omni_rescue
+
+                cid = str(merged.get("conversation_id") or "").strip()
+                if not cid:
+                    return {"ok": False, "error": "conversation_id is required for action='mission_status'"}
+                return {"ok": True, **omni_rescue.load_mission_ledger(cid, omni_home=merged.get("omni_home") or self.engine.omni_home)}
+
+            if action == "simulate":
+                from . import rescue as omni_rescue
+
+                return omni_rescue.run_simulation(str(merged.get("scenario") or "all"))
 
         except (ValueError, FileExistsError, FileNotFoundError) as exc:
             return {"ok": False, "error": str(exc)}

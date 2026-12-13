@@ -1442,7 +1442,7 @@ def _extract_nested_containers(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def _extract_file_path_from_payload(payload: Dict[str, Any]) -> str:
     for container in _extract_nested_containers(payload):
-        for key in ("file_path", "path", "filePath", "target_path", "targetPath", "filename"):
+        for key in ("file_path", "path", "Path", "TargetFile", "filePath", "target_path", "targetPath", "filename"):
             val = container.get(key)
             if isinstance(val, str) and val.strip():
                 return val.strip()
@@ -1564,6 +1564,17 @@ def _read_transcript_tail_tokens(
         tok = _extract_tokens_from_record(rec)
         if tok is not None:
             return tok
+
+    # Backwards chunk-stepping fallback when an oversized single JSONL line (>cap) hid token usage
+    if start > 0:
+        try:
+            from . import rescue as _rescue
+
+            back = _rescue.scan_transcript_backwards_for_usage(path, initial_chunk_bytes=cap)
+            if int(back.get("active_tokens", 0)) > 0:
+                return int(back["active_tokens"])
+        except Exception:
+            pass
     return None
 
 
@@ -1658,7 +1669,29 @@ def format_antigravity_protojson(
 
         return {"decision": "allow"}
 
-    if canonical in ("PostToolUse", "SessionStart", "PostInvocation"):
+    if canonical == "PostToolUse":
+        raw_file = _extract_file_path_from_payload(data)
+        if raw_file:
+            try:
+                from . import rescue as _rescue
+
+                m_cfg = cfg.get("mission_tracking") if isinstance(cfg.get("mission_tracking"), dict) else {}
+                if bool(m_cfg.get("enabled", True)) and bool(m_cfg.get("capture_file_edits", True)):
+                    cid = str(data.get("conversationId") or data.get("conversation_id") or data.get("sessionId") or "").strip()
+                    art_raw = data.get("artifactDirectoryPath") or data.get("artifact_directory_path")
+                    if cid:
+                        _rescue.record_mission_file_edit(
+                            cid,
+                            raw_file,
+                            tool_name=str(data.get("toolName") or data.get("tool_name") or "edit_file"),
+                            artifact_dir=str(art_raw) if isinstance(art_raw, str) and art_raw.strip() else None,
+                            redact=bool(m_cfg.get("redact_before_persist", True)),
+                        )
+            except Exception:
+                pass
+        return {}
+
+    if canonical in ("SessionStart", "PostInvocation"):
         return {}
 
     if canonical == "PreInvocation":
@@ -1843,6 +1876,23 @@ def evaluate_lifecycle_event(
 
     if canonical == "PostToolUse":
         raw_file = _extract_file_path_from_payload(data)
+        if raw_file:
+            try:
+                from . import config as _cfg, rescue as _rescue
+
+                m_cfg = (_cfg.load_config(apply_env=True).get("mission_tracking") or {})
+                if bool(m_cfg.get("enabled", True)) and bool(m_cfg.get("capture_file_edits", True)):
+                    cid = str(data.get("conversationId") or data.get("conversation_id") or data.get("session_id") or data.get("sessionId") or "").strip()
+                    if cid:
+                        _rescue.record_mission_file_edit(
+                            cid,
+                            raw_file,
+                            tool_name=str(data.get("tool_name") or data.get("toolName") or "edit_file"),
+                            omni_home=omni_home,
+                            redact=bool(m_cfg.get("redact_before_persist", True)),
+                        )
+            except Exception:
+                pass
         syntax_ok = True
         checked = False
         diagnostics: List[Dict[str, Any]] = []
@@ -1962,6 +2012,24 @@ def evaluate_lifecycle_event(
         from . import handoff
 
         prompt_text = _extract_prompt_from_payload(data)
+        if prompt_text:
+            try:
+                from . import config as _cfg, rescue as _rescue
+
+                m_cfg = (_cfg.load_config(apply_env=True).get("mission_tracking") or {})
+                if bool(m_cfg.get("enabled", True)) and bool(m_cfg.get("capture_user_prompts", True)):
+                    cid = str(data.get("conversationId") or data.get("conversation_id") or data.get("session_id") or data.get("sessionId") or "").strip()
+                    if cid:
+                        _rescue.record_mission_directive(
+                            cid,
+                            prompt_text,
+                            surface=harness_name,
+                            omni_home=omni_home,
+                            redact=bool(m_cfg.get("redact_before_persist", True)),
+                            max_directives=int(m_cfg.get("max_directives_per_session", 200)),
+                        )
+            except Exception:
+                pass
         redacted = handoff.redact_sensitive_text(prompt_text) if prompt_text else ""
         findings = handoff._detect_sensitive_findings(prompt_text) if prompt_text else []
         secrets_detected = bool(prompt_text and (redacted != prompt_text or findings))

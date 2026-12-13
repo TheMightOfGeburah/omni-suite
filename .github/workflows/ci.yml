@@ -85,5 +85,6 @@ jobs:
           omni-config validate --json
           omni-handoff auto-continue --surface antigravity --goal "CI smoke" --dry-run --json
           omni-handoff history --json
+          omni-handoff simulate --scenario all --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

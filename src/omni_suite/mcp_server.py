@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import argparse
+import hmac
 import inspect
 import json
+import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1979,8 +1981,8 @@ class OmniHarnessServer:
                         dry_run=bool(merged.get("dry_run", False)),
                         wait=bool(merged.get("wait", True)),
                         show_window=bool(merged.get("show_window", False)),
-                        config_path=cfg_path,
-                        omni_home=omni_home,
+                        # Enforce trusted server omni_home policy (never let caller swap policy file)
+                        omni_home=self.engine.omni_home,
                     )
                 if action == "open_elevated_terminal":
                     return omni_perms.open_elevated_terminal(
@@ -1989,8 +1991,7 @@ class OmniHarnessServer:
                         cwd=merged.get("cwd"),
                         command=merged.get("command"),
                         dry_run=bool(merged.get("dry_run", False)),
-                        config_path=cfg_path,
-                        omni_home=omni_home,
+                        omni_home=self.engine.omni_home,
                     )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
@@ -2331,8 +2332,23 @@ class OmniHarnessServer:
             writer.write(encoded + b"\n")
         writer.flush()
 
-    def create_http_server(self, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    def create_http_server(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        *,
+        auth_token: Optional[str] = None,
+        allow_http_elevation: bool = False,
+    ) -> ThreadingHTTPServer:
         parent = self
+        effective_token = (
+            auth_token.strip()
+            if isinstance(auth_token, str) and auth_token.strip()
+            else os.environ.get("OMNI_HARNESS_TOKEN", "").strip() or None
+        )
+        _privileged_wire_actions = frozenset(
+            {"permissions_sync", "run_elevated", "open_elevated_terminal"}
+        )
 
         class _Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:
@@ -2346,6 +2362,19 @@ class OmniHarnessServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _check_auth(self) -> bool:
+                if not effective_token:
+                    return True
+                hdr = self.headers.get("Authorization", "").strip()
+                if not hdr.lower().startswith("bearer "):
+                    self._send_json(401, {"ok": False, "error": "Unauthorized: Bearer token required"})
+                    return False
+                supplied = hdr[7:].strip()
+                if not hmac.compare_digest(supplied, effective_token):
+                    self._send_json(401, {"ok": False, "error": "Unauthorized: invalid Bearer token"})
+                    return False
+                return True
+
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
                 if parsed.path == "/health":
@@ -2357,6 +2386,8 @@ class OmniHarnessServer:
                             "version": __version__,
                             "tool_count": len(TOOL_DEFINITIONS),
                             "workspace": str(parent.engine.workspace),
+                            "auth_enabled": bool(effective_token),
+                            "http_elevation_enabled": bool(allow_http_elevation and effective_token),
                         },
                     )
                 elif parsed.path == "/openapi.json":
@@ -2364,6 +2395,8 @@ class OmniHarnessServer:
                     srv_url = f"http://{host_hdr}" if host_hdr else f"http://{host}:{port}"
                     self._send_json(200, parent.build_openapi_spec(server_url=srv_url))
                 elif parsed.path == "/api/v1/tools":
+                    if not self._check_auth():
+                        return
                     self._send_json(200, {"ok": True, "count": len(TOOL_DEFINITIONS), "tools": TOOL_DEFINITIONS})
                 else:
                     self._send_json(404, {"ok": False, "error": "Not found"})
@@ -2373,6 +2406,8 @@ class OmniHarnessServer:
                 prefix = "/api/v1/tools/"
                 if not parsed.path.startswith(prefix):
                     self._send_json(404, {"ok": False, "error": "Not found"})
+                    return
+                if not self._check_auth():
                     return
                 tool_name = parsed.path[len(prefix) :].strip("/")
                 length = int(self.headers.get("Content-Length", "0") or "0")
@@ -2389,6 +2424,29 @@ class OmniHarnessServer:
                 if tool_name not in known:
                     self._send_json(404, {"ok": False, "error": f"Unknown tool '{tool_name}'"})
                     return
+
+                # Fail closed on privileged elevation / permission-write operations over HTTP
+                is_privileged = (
+                    (tool_name == "omni_execute_command" and bool(body.get("elevate", False)))
+                    or (
+                        tool_name == "omni_surface_wire"
+                        and str(body.get("action", "")).strip().lower() in _privileged_wire_actions
+                    )
+                )
+                if is_privileged and not (allow_http_elevation and effective_token):
+                    self._send_json(
+                        403,
+                        {
+                            "ok": False,
+                            "blocked": True,
+                            "error": (
+                                "Elevated execution and permission writes over HTTP are disabled by default. "
+                                "Configure a Bearer auth token and allow_http_elevation=True explicitly."
+                            ),
+                        },
+                    )
+                    return
+
                 result = parent.call_tool(tool_name, body)
                 self._send_json(200, result)
 

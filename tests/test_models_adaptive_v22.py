@@ -165,7 +165,7 @@ def test_v22_config_13_categories_mcp_32_tool_invariant_and_cli(
     assert cli_out["ok"] is True
 
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.3.0"
+    assert doc["version"] == "2.3.1"
     assert "omni-models" in doc["omni_clis"]
     assert doc["config_options_count"] >= 108
 

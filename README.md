@@ -10,7 +10,7 @@ Modern agent setups often register 30 to 60+ MCP servers across multiple editors
 
 Omni Suite solves these problems cleanly using only the Python standard library in core (`dependencies = []`), with strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`):
 
-| Workload | Baseline | With Omni Suite v2.3.0 | Measured Reduction / Guarantee |
+| Workload | Baseline | With Omni Suite v2.3.1 | Measured Reduction / Guarantee |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
 | Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |
@@ -25,6 +25,7 @@ Omni Suite solves these problems cleanly using only the Python standard library 
 | Agent lifecycle & shell safety (`omni-guard`) | Unguarded destructive commands or false-positive blocks on docs/search/commits | Structural quote/segment-aware 6 built-in rules + **4-tier shell risk rails** (`LOW`/`MEDIUM`/`HIGH`/`UNKNOWN`, 3 confirmation policies) + 6 lifecycle hook events across **5 clients** (incl. strict Antigravity protojson) | Zero false positives on benign quotes/searches/commits; zero bypasses on `rm -rf /`, force-push, subshells, active secret expansion, TLS disable & pipe-to-shell |
 | Multi-provider routing (`omni-collab` & `omni-bridge`) | Per-tool hardcoded keys | 10-provider auto-router over env vars + gitignored `$OMNI_HOME/.env` | Masked keys, zero secret leakage, redacted receipts |
 | Desktop CUA, DOM distillation & full streaming `.asar` analysis (`omni-senses` & `omni-harness`) | Heavy platform-locked stacks or 2 MB header truncation | Zero-dep stdlib core + streaming `.asar` TOC/metadata/capability scanner + lazy optional Pillow/psutil/numpy/Playwright | Graceful headless degradation & zero-execution static triage across all 3 OSes |
+| Cross-surface permissions & sanctioned OS elevation (`omni-permissions`, `omni-elevate`) | Fragmented per-CLI/IDE trust prompts & ad-hoc UAC scripts | Idempotent backup-protected permission sync across 6 agent surfaces, 4 IDEs, Windows Terminal Admin profiles & PowerShell policy + native Windows `ShellExecuteExW` (`runas` UAC) / POSIX `sudo` helpers with fail-closed HTTP gates | Zero secret/key clobber, JSONC-safe, reversible `paranoid` rollback |
 
 ## Architecture
 

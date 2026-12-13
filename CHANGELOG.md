@@ -4,6 +4,14 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-13
+
+### Fixed & Hardened (Independent Codex Peer-Review + Headless Linux CI)
+- **HTTP Elevation & Permission-Write Authorization Gate (`mcp_server.py`, `commander.py`)**: Disabled elevated execution (`elevate=True`, `run_elevated`, `open_elevated_terminal`) and `permissions_sync` over HTTP by default (`HTTP 403`) unless both an explicit Bearer auth token and `allow_http_elevation=True` are configured; enforced server-owned `omni_home` policy for elevation gates.
+- **Trusted Windows System Executables, Typed Win32 `HANDLE` Bindings & Safe Temp Cleanup (`permissions.py`)**: Resolved `powershell.exe`/`cmd.exe` from `%SystemRoot%\System32` before `PATH`, added typed `ctypes` `argtypes`/`restype` and `GetExitCodeProcess` error checks, preserved structured `argv` quoting (`-EncodedCommand` on Windows, escaped AppleScript + `sudo` on macOS, `gnome-terminal --` & headless `sudo` shell fallback on Linux), and avoided deleting temp dirs while a timed-out child is still running.
+- **Fail-Closed Policy Loading, JSONC Support, Safe Rollback & Adapter Fidelity (`permissions.py`)**: Failed closed (`elevation_mode="deny"`) on corrupt config files, enforced `auto_if_already_elevated` consistently on terminal launches, added JSONC comment/trailing-comma parsing for VS Code and Windows Terminal, preserved workspace trust in `standard` posture, revoked Omni wildcard grants when rolling back to `paranoid`, preserved OpenCode granular dict rule maps, used universally valid Codex `approval_policy = "on-request"`, and matched Windows Terminal Admin profiles strictly by deterministic GUID.
+- **Synced Discipline Rules & Docs (`wire.py`, `README.md`)**: Documented `omni-permissions` and `omni-elevate` in synced cross-surface discipline rules and comparison matrix.
+
 ## [2.3.0] - 2026-12-13
 
 ### Added

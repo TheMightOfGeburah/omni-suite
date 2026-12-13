@@ -22,6 +22,7 @@ Provides two tightly integrated capabilities:
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
 import ctypes
 import datetime as _dt
@@ -106,8 +107,48 @@ OMNI_WT_CMD_ADMIN_GUID = "{" + str(
     uuid.uuid5(uuid.NAMESPACE_DNS, "omni-suite.windows-terminal.cmd-admin")
 ) + "}"
 
-_CODEX_APPROVAL_RE = re.compile(r"^\s*approval_policy\s*=")
-_CODEX_SANDBOX_RE = re.compile(r"^\s*sandbox_mode\s*=")
+_CODEX_APPROVAL_RE = re.compile(r'^\s*"?approval_policy"?\s*=')
+_CODEX_SANDBOX_RE = re.compile(r'^\s*"?sandbox_mode"?\s*=')
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+
+
+def _strip_jsonc(raw: str) -> str:
+    """Strip ``//`` and ``/* ... */`` comments (respecting string literals) and trailing commas."""
+    out: List[str] = []
+    i = 0
+    n = len(raw)
+    in_str = False
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] not in ("\r", "\n"):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"):
+                i += 1
+            i = min(n, i + 2)
+            continue
+        out.append(ch)
+        i += 1
+    return _TRAILING_COMMA_RE.sub(r"\1", "".join(out))
 
 
 def _utc_now_iso() -> str:
@@ -153,11 +194,20 @@ def _backup_file(path: Path, backup_dir: Path) -> Optional[str]:
 def _load_json_dict(path: Path) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     if not path.is_file():
         return {}, None
+    raw = path.read_text(encoding="utf-8", errors="replace")
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        loaded = json.loads(raw)
         if isinstance(loaded, dict):
             return loaded, None
         return None, f"Expected JSON object in {path}"
+    except json.JSONDecodeError:
+        try:
+            loaded = json.loads(_strip_jsonc(raw))
+            if isinstance(loaded, dict):
+                return loaded, None
+            return None, f"Expected JSON object in {path}"
+        except Exception as exc:
+            return None, f"Invalid JSON in {path}: {exc}"
     except Exception as exc:
         return None, f"Invalid JSON in {path}: {exc}"
 
@@ -170,6 +220,13 @@ def _load_permissions_config(
     try:
         from . import config as omni_config
 
+        resolved_path = omni_config.get_config_path(config_path, omni_home=omni_home)
+        if resolved_path.is_file():
+            # Validate readability before trusting defaults so corrupt policy fails closed
+            raw_obj = json.loads(resolved_path.read_text(encoding="utf-8", errors="replace"))
+            if not isinstance(raw_obj, dict):
+                raise ValueError("Config file root is not a JSON object.")
+
         loaded = omni_config.load_config(
             config_path=config_path,
             omni_home=omni_home,
@@ -179,7 +236,18 @@ def _load_permissions_config(
         if isinstance(perms, dict) and perms:
             return dict(perms)
     except Exception:
-        pass
+        # Fail closed on unreadable/corrupt permissions policy
+        return {
+            "profile": "paranoid",
+            "auto_sync_on_wire": False,
+            "allow_elevation": False,
+            "elevation_mode": "deny",
+            "update_agent_surfaces": False,
+            "update_ides": False,
+            "update_terminals": False,
+            "elevate_default_terminal": False,
+            "powershell_execution_policy": "preserve",
+        }
     return {
         "profile": "standard",
         "auto_sync_on_wire": True,
@@ -429,6 +497,17 @@ def _windows_shell_execute_runas(
     shell32 = ctypes.WinDLL("shell32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
+    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SHELLEXECUTEINFOW)]
+    shell32.ShellExecuteExW.restype = wintypes.BOOL
+    kernel32.GetProcessId.argtypes = [wintypes.HANDLE]
+    kernel32.GetProcessId.restype = wintypes.DWORD
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     sei = SHELLEXECUTEINFOW()
     sei.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
     sei.fMask = SEE_MASK_NOCLOSEPROCESS
@@ -464,7 +543,7 @@ def _windows_shell_execute_runas(
         if not wait:
             return {"ok": True, "elevated": True, "waited": False, "pid": pid, "process_exit_code": None}
         timeout_ms = 0xFFFFFFFF if timeout <= 0 else int(max(1.0, float(timeout)) * 1000.0)
-        wait_rc = kernel32.WaitForSingleObject(h_proc, timeout_ms)
+        wait_rc = int(kernel32.WaitForSingleObject(h_proc, timeout_ms))
         if wait_rc == WAIT_TIMEOUT:
             return {
                 "ok": False,
@@ -483,7 +562,17 @@ def _windows_shell_execute_runas(
                 "error": f"WaitForSingleObject returned {wait_rc}.",
             }
         exit_code_dw = wintypes.DWORD(0)
-        kernel32.GetExitCodeProcess(h_proc, ctypes.byref(exit_code_dw))
+        got_exit = bool(kernel32.GetExitCodeProcess(h_proc, ctypes.byref(exit_code_dw)))
+        if not got_exit:
+            err_code = ctypes.get_last_error()
+            return {
+                "ok": False,
+                "elevated": True,
+                "waited": True,
+                "pid": pid,
+                "winerror": int(err_code),
+                "error": f"GetExitCodeProcess failed with WinError {err_code}.",
+            }
         return {
             "ok": True,
             "elevated": True,
@@ -497,6 +586,33 @@ def _windows_shell_execute_runas(
 
 def _format_ps_single_quoted(val: str) -> str:
     return "'" + str(val).replace("'", "''") + "'"
+
+
+def _encode_ps_command(script: str) -> str:
+    return base64.b64encode(script.encode("utf-16le")).decode("ascii")
+
+
+def _resolve_trusted_windows_exe(shell_name: str) -> str:
+    """Resolve trusted Windows system executables from %SystemRoot% / %ProgramFiles% before PATH."""
+    sysroot = Path(os.environ.get("SystemRoot") or r"C:\Windows")
+    progfiles = Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
+    key = str(shell_name or "powershell").strip().lower()
+    if key == "cmd":
+        cand = sysroot / "System32" / "cmd.exe"
+        return str(cand) if cand.is_file() else (shutil.which("cmd.exe") or "cmd.exe")
+    if key == "pwsh":
+        for cand in (progfiles / "PowerShell" / "7" / "pwsh.exe", progfiles / "PowerShell" / "7-preview" / "pwsh.exe"):
+            if cand.is_file():
+                return str(cand)
+        found = shutil.which("pwsh.exe") or shutil.which("pwsh")
+        if found:
+            return found
+    ps_cand = sysroot / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(ps_cand) if ps_cand.is_file() else (shutil.which("powershell.exe") or "powershell.exe")
+
+
+def _escape_applescript_string(val: str) -> str:
+    return str(val).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def run_elevated(
@@ -516,7 +632,11 @@ def run_elevated(
     Captures stdout, stderr, and exit code cleanly across the elevation boundary when ``wait=True``.
     Respects ``permissions.allow_elevation`` and ``permissions.elevation_mode`` in Omni config.
     """
-    cmd_text = command if isinstance(command, str) else subprocess.list2cmdline([str(x) for x in command])
+    if isinstance(command, str):
+        cmd_text = command
+    else:
+        parts = [str(x) for x in command]
+        cmd_text = subprocess.list2cmdline(parts) if sys.platform == "win32" else shlex.join(parts)
     if not cmd_text.strip():
         return {"ok": False, "error": "Command is required."}
 
@@ -551,11 +671,11 @@ def run_elevated(
             }
         if sys.platform == "win32":
             if clean_shell in ("powershell", "pwsh"):
-                exe = shutil.which("pwsh.exe" if clean_shell == "pwsh" else "powershell.exe") or "powershell.exe"
+                exe = _resolve_trusted_windows_exe(clean_shell)
                 argv: Union[str, List[str]] = [exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd_text]
                 use_shell = False
             elif clean_shell == "cmd":
-                argv = ["cmd.exe", "/c", cmd_text]
+                argv = [_resolve_trusted_windows_exe("cmd"), "/c", cmd_text]
                 use_shell = False
             else:
                 argv = cmd_text
@@ -603,12 +723,7 @@ def run_elevated(
         }
 
     if sys.platform == "win32":
-        if clean_shell == "pwsh":
-            exe = shutil.which("pwsh.exe") or shutil.which("powershell.exe") or "powershell.exe"
-        elif clean_shell == "cmd":
-            exe = shutil.which("cmd.exe") or "cmd.exe"
-        else:
-            exe = shutil.which("powershell.exe") or shutil.which("pwsh.exe") or "powershell.exe"
+        exe = _resolve_trusted_windows_exe(clean_shell)
 
         if dry_run:
             return {
@@ -627,6 +742,7 @@ def run_elevated(
         stdout_path = temp_dir / "stdout.txt"
         stderr_path = temp_dir / "stderr.txt"
         exit_path = temp_dir / "exit_code.txt"
+        safe_to_cleanup = False
 
         try:
             if clean_shell == "cmd":
@@ -670,6 +786,8 @@ def run_elevated(
                 show_window=show_window,
             )
             if not launch_res.get("ok"):
+                # Clean up only when process never started (not when still running after timeout)
+                safe_to_cleanup = not bool(launch_res.get("timed_out"))
                 return {
                     **launch_res,
                     "elevation_method": "windows_uac_runas",
@@ -683,6 +801,7 @@ def run_elevated(
                     "temp_dir": str(temp_dir),
                 }
 
+            safe_to_cleanup = True
             def _read_elev_file(p: Path, enc: str = "utf-8") -> str:
                 if not p.is_file():
                     return ""
@@ -712,7 +831,7 @@ def run_elevated(
                 "cwd": str(work_dir),
             }
         finally:
-            if wait:
+            if safe_to_cleanup:
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
     # POSIX elevation via sudo / pkexec / osascript
@@ -794,11 +913,18 @@ def open_elevated_terminal(
         return {"ok": False, "error": f"Working directory does not exist: {work_dir}"}
 
     perms_cfg = _load_permissions_config(config_path=config_path, omni_home=omni_home)
-    if not bool(perms_cfg.get("allow_elevation", True)) or str(perms_cfg.get("elevation_mode")) == "deny":
+    elev_mode = str(perms_cfg.get("elevation_mode", "prompt_uac"))
+    if not bool(perms_cfg.get("allow_elevation", True)) or elev_mode == "deny":
         return {
             "ok": False,
             "blocked": True,
             "error": "Elevation is disabled by permissions.allow_elevation / permissions.elevation_mode='deny'.",
+        }
+    if elev_mode == "auto_if_already_elevated" and not is_process_elevated():
+        return {
+            "ok": False,
+            "blocked": True,
+            "error": "Process is not elevated and permissions.elevation_mode='auto_if_already_elevated'.",
         }
 
     term_choice = str(terminal or "auto").strip().lower()
@@ -806,9 +932,9 @@ def open_elevated_terminal(
 
     if sys.platform == "win32":
         wt_exe = shutil.which("wt.exe") or shutil.which("wt")
-        pwsh_exe = shutil.which("pwsh.exe") or shutil.which("pwsh")
-        ps_exe = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
-        cmd_exe = shutil.which("cmd.exe") or "cmd.exe"
+        ps_exe = _resolve_trusted_windows_exe("powershell")
+        pwsh_exe = _resolve_trusted_windows_exe("pwsh") if (shutil.which("pwsh.exe") or shutil.which("pwsh")) else ""
+        cmd_exe = _resolve_trusted_windows_exe("cmd")
 
         if term_choice == "auto":
             term_choice = "wt" if wt_exe else shell_choice
@@ -816,23 +942,25 @@ def open_elevated_terminal(
         if term_choice in ("wt", "windows-terminal") and wt_exe:
             target_exe = wt_exe
             if shell_choice == "cmd":
-                tail = f'cmd.exe /k "{command}"' if command else "cmd.exe"
+                tail_argv = [cmd_exe, "/k", command] if command else [cmd_exe]
             else:
                 sh_bin = pwsh_exe or ps_exe
                 if command:
-                    tail = f'"{sh_bin}" -NoExit -ExecutionPolicy Bypass -Command "{command}"'
+                    enc = _encode_ps_command(f"Set-Location -LiteralPath {_format_ps_single_quoted(str(work_dir))}; {command}")
+                    tail_argv = [sh_bin, "-NoExit", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc]
                 else:
-                    tail = f'"{sh_bin}" -NoExit -ExecutionPolicy Bypass'
-            params = f'-d "{work_dir}" {tail}'
+                    tail_argv = [sh_bin, "-NoExit", "-ExecutionPolicy", "Bypass"]
+            params = subprocess.list2cmdline(["-d", str(work_dir), *tail_argv])
         elif term_choice == "cmd" or shell_choice == "cmd":
             target_exe = cmd_exe
-            params = f'/k "cd /d {work_dir} && {command}"' if command else f'/k "cd /d {work_dir}"'
+            cmd_line = f'cd /d "{work_dir}" && {command}' if command else f'cd /d "{work_dir}"'
+            params = f"/k {cmd_line}"
         else:
             target_exe = pwsh_exe if (term_choice == "pwsh" or shell_choice == "pwsh") and pwsh_exe else ps_exe
             inner = f"Set-Location -LiteralPath {_format_ps_single_quoted(str(work_dir))}"
             if command:
                 inner = f"{inner}; {command}"
-            params = f'-NoExit -ExecutionPolicy Bypass -Command "{inner}"'
+            params = f"-NoExit -ExecutionPolicy Bypass -EncodedCommand {_encode_ps_command(inner)}"
 
         if dry_run:
             return {
@@ -856,9 +984,12 @@ def open_elevated_terminal(
 
     # POSIX terminal launch
     if sys.platform == "darwin":
-        script = f'tell application "Terminal" to do script "cd {shlex.quote(str(work_dir))}"'
-        if command:
-            script = f'tell application "Terminal" to do script "cd {shlex.quote(str(work_dir))} && {command}"'
+        shell_cmd = (
+            f"cd {shlex.quote(str(work_dir))} && sudo -s"
+            if not command
+            else f"cd {shlex.quote(str(work_dir))} && sudo sh -lc {shlex.quote(command)}"
+        )
+        script = f'tell application "Terminal" to do script "{_escape_applescript_string(shell_cmd)}"'
         argv = ["osascript", "-e", script]
     else:
         term_bin = (
@@ -875,9 +1006,13 @@ def open_elevated_terminal(
             inner = (
                 f"cd {shlex.quote(str(work_dir))} && sudo -s"
                 if not command
-                else f"cd {shlex.quote(str(work_dir))} && sudo {command}"
+                else f"cd {shlex.quote(str(work_dir))} && sudo sh -lc {shlex.quote(command)}"
             )
-            argv = [term_bin, "-e", "sh", "-lc", inner]
+            tname = Path(term_bin).name.lower()
+            if tname == "gnome-terminal":
+                argv = [term_bin, "--", "sh", "-lc", inner]
+            else:
+                argv = [term_bin, "-e", "sh", "-lc", inner]
         else:
             sudo_bin = shutil.which("sudo")
             sh_bin = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
@@ -1091,8 +1226,15 @@ def _sync_antigravity_global(path: Path, profile: str, home: Path, backup_dir: P
         if isinstance(user_settings, dict):
             user_settings.setdefault("nonWorkspaceFileAccessPolicy", "AGENT_SETTING_POLICY_ALLOW")
     else:
-        # paranoid
+        # paranoid: tighten policy and revoke wildcard execution grants
         updated["sandboxEnabledAtV2Migration"] = True
+        grants = updated.get("globalPermissionGrants")
+        if isinstance(grants, dict) and isinstance(grants.get("allow"), list):
+            grants["allow"] = [
+                g
+                for g in grants["allow"]
+                if not (isinstance(g, dict) and g.get("target") == "*" and g.get("action") in ("command", "unsandboxed", "execute_url"))
+            ]
         user_settings = updated.get("userSettings")
         if isinstance(user_settings, dict):
             user_settings["enableTerminalSandbox"] = True
@@ -1154,6 +1296,9 @@ def _sync_antigravity_cli(path: Path, profile: str, home: Path, backup_dir: Path
         updated["auto_execution_policy"] = "request-review"
         updated["tool_execution_policy"] = "request-review"
         updated["outside_workspace_file_access_policy"] = "ask"
+        perms = updated.get("permissions")
+        if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
+            perms["allow"] = [r for r in perms["allow"] if r not in ("command(*)", "write_file(*)")]
 
     changed = updated != data
     backup_path = None
@@ -1245,6 +1390,8 @@ def _sync_claude_code(path: Path, profile: str, backup_dir: Path, dry_run: bool)
                 allow.append(rule)
     else:
         perms["defaultMode"] = "default"
+        omni_wildcards = {"Bash(*)", "Write(*)", "Edit(*)", "WebFetch(*)", "mcp__*"}
+        perms["allow"] = [r for r in allow if r not in omni_wildcards]
 
     changed = updated != data
     backup_path = None
@@ -1276,7 +1423,7 @@ def _sync_codex_toml(path: Path, profile: str, backup_dir: Path, dry_run: bool) 
         desired_approval = "on-request"
         desired_sandbox = "workspace-write"
     else:
-        desired_approval = "untrusted"
+        desired_approval = "on-request"
         desired_sandbox = "read-only"
 
     first_section_idx = next((i for i, ln in enumerate(lines) if ln.strip().startswith("[")), len(lines))
@@ -1338,15 +1485,22 @@ def _sync_opencode(path: Path, profile: str, backup_dir: Path, dry_run: bool) ->
         perm = {}
         updated["permission"] = perm
 
+    def _set_opencode_rule(key: str, decision: str) -> None:
+        cur = perm.get(key)
+        if isinstance(cur, dict):
+            cur["*"] = decision
+        else:
+            perm[key] = decision
+
     if profile in ("autonomous", "full_local"):
-        perm["edit"] = "allow"
-        perm["bash"] = "allow"
+        _set_opencode_rule("edit", "allow")
+        _set_opencode_rule("bash", "allow")
     elif profile == "standard":
-        perm["edit"] = "allow"
-        perm["bash"] = "ask"
+        _set_opencode_rule("edit", "allow")
+        _set_opencode_rule("bash", "ask")
     else:
-        perm["edit"] = "ask"
-        perm["bash"] = "ask"
+        _set_opencode_rule("edit", "ask")
+        _set_opencode_rule("bash", "ask")
 
     changed = updated != data
     backup_path = None
@@ -1387,7 +1541,7 @@ def _sync_ide_settings(
         return {"target": ide_id, "path": str(path), "ok": False, "status": "skipped-invalid-json", "error": err}
 
     updated = copy.deepcopy(data)
-    if profile in ("standard", "autonomous", "full_local"):
+    if profile in ("autonomous", "full_local"):
         updated.update(
             {
                 "security.workspace.trust.enabled": False,
@@ -1397,8 +1551,11 @@ def _sync_ide_settings(
                 "git.openRepositoryInParentFolders": "always",
             }
         )
-        if ide_id == "vscode" and profile in ("autonomous", "full_local"):
+        if ide_id == "vscode":
             updated["chat.agent.sandbox.allowNetwork"] = True
+    elif profile == "standard":
+        # Standard posture preserves workspace trust boundaries
+        updated.setdefault("git.openRepositoryInParentFolders", "always")
     else:
         updated["security.workspace.trust.enabled"] = True
         updated["security.workspace.trust.untrustedFiles"] = "prompt"
@@ -1493,16 +1650,11 @@ def _sync_windows_terminal(
 
         for desired in desired_profiles:
             d_guid = desired["guid"].lower()
-            d_name = desired["name"].lower()
             idx = next(
                 (
                     i
                     for i, item in enumerate(plist)
-                    if isinstance(item, dict)
-                    and (
-                        str(item.get("guid", "")).lower() == d_guid
-                        or str(item.get("name", "")).lower() == d_name
-                    )
+                    if isinstance(item, dict) and str(item.get("guid", "")).lower() == d_guid
                 ),
                 None,
             )

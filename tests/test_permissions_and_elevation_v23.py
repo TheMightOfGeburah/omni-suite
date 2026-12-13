@@ -345,3 +345,134 @@ def test_mcp_wire_config_presets_and_cli_integration(
     assert "omni-elevate" in doc["omni_clis"]
     assert len(doc["omni_clis"]) == 24
     assert doc["elevation_status"]["ok"] is True
+
+
+def test_codex_hardening_http_gates_jsonc_rollback_and_guid_safety(
+    tmp_path: Path,
+    isolated_omni_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression tests for all Codex peer-review P0/P1/P2 findings."""
+    import threading
+    import urllib.error
+    import urllib.request
+
+    # 1. P0: HTTP servers reject elevated exec and permission writes by default (403)
+    h_srv = mcp_server.OmniHarnessServer(workspace=str(tmp_path), omni_home=str(isolated_omni_env))
+    httpd = h_srv.create_http_server(host="127.0.0.1", port=0)
+    h_port = httpd.server_address[1]
+    t_h = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t_h.start()
+    try:
+        for tool, body in (
+            ("omni_execute_command", {"command": "whoami", "elevate": True}),
+            ("omni_surface_wire", {"action": "run_elevated", "command": "whoami"}),
+            ("omni_surface_wire", {"action": "permissions_sync", "dry_run": True}),
+        ):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{h_port}/api/v1/tools/{tool}",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                urllib.request.urlopen(req, timeout=5)
+            assert exc_info.value.code == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        t_h.join(timeout=3)
+        h_srv.close()
+
+    c_srv = commander.OmniCommanderServer(workspace=str(tmp_path), omni_home=str(isolated_omni_env))
+    c_httpd = c_srv.create_http_server(host="127.0.0.1", port=0)
+    c_port = c_httpd.server_address[1]
+    t_c = threading.Thread(target=c_httpd.serve_forever, daemon=True)
+    t_c.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{c_port}/call/exec_command",
+            data=json.dumps({"command": "whoami", "elevate": True}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc_info.value.code == 403
+    finally:
+        c_httpd.shutdown()
+        c_httpd.server_close()
+        t_c.join(timeout=3)
+        c_srv.close()
+
+    # 2. P1: Corrupt config fails closed (denies elevation)
+    bad_cfg = tmp_path / "corrupt_config.json"
+    bad_cfg.write_text("{ broken json !!!", encoding="utf-8")
+    blocked = permissions.run_elevated("echo hi", cwd=tmp_path, config_path=bad_cfg)
+    assert blocked["ok"] is False
+    assert blocked["blocked"] is True
+
+    # 3. P1: open_elevated_terminal honors auto_if_already_elevated
+    omni_config.set_option("permissions.allow_elevation", True, omni_home=isolated_omni_env)
+    omni_config.set_option("permissions.elevation_mode", "auto_if_already_elevated", omni_home=isolated_omni_env)
+    monkeypatch.setattr(permissions, "is_process_elevated", lambda: False)
+    term_blocked = permissions.open_elevated_terminal(cwd=tmp_path, omni_home=isolated_omni_env)
+    assert term_blocked["ok"] is False
+    assert term_blocked["blocked"] is True
+
+    # 4. P1/P2: JSONC comments, standard preserves workspace trust, paranoid rolls back wildcards,
+    #    OpenCode preserves granular dict rules, and WT matches ONLY owned GUIDs
+    fake_home = tmp_path / "hardened_home"
+    paths = _seed_fake_home(fake_home)
+
+    # Inject JSONC comments & trailing comma into VS Code settings
+    paths["vscode"].write_text(
+        '{\n  // user comment\n  "workbench.colorTheme": "Monokai",\n  /* block comment */\n  "security.workspace.trust.enabled": true,\n}\n',
+        encoding="utf-8",
+    )
+    # Inject granular OpenCode rule map
+    paths["opencode"].write_text(
+        json.dumps({"permission": {"bash": {"*": "ask", "rm -rf *": "deny"}, "edit": {"*": "ask"}}}),
+        encoding="utf-8",
+    )
+    # Inject a user Windows Terminal profile with colliding name but different GUID
+    user_custom_guid = "{11111111-2222-3333-4444-555555555555}"
+    paths["windows-terminal"].write_text(
+        '{\n  // WT JSONC\n  "profiles": {\n    "defaults": {},\n    "list": [\n'
+        f'      {{"guid": "{user_custom_guid}", "name": "Omni PowerShell (Admin)", "commandline": "custom.exe"}},\n'
+        "    ],\n  },\n}\n",
+        encoding="utf-8",
+    )
+
+    # Standard posture must NOT disable VS Code workspace trust
+    std = permissions.sync_permissions(profile="standard", config_root=fake_home, omni_home=isolated_omni_env)
+    assert std["ok"] is True
+    vs_std = json.loads(paths["vscode"].read_text(encoding="utf-8"))
+    assert vs_std["security.workspace.trust.enabled"] is True
+
+    # Autonomous then Paranoid must cleanly roll back Omni wildcard grants and preserve OpenCode deny rule
+    auto = permissions.sync_permissions(profile="autonomous", config_root=fake_home, omni_home=isolated_omni_env)
+    assert auto["ok"] is True
+    oc_auto = json.loads(paths["opencode"].read_text(encoding="utf-8"))
+    assert oc_auto["permission"]["bash"]["rm -rf *"] == "deny"
+    assert oc_auto["permission"]["bash"]["*"] == "allow"
+
+    para = permissions.sync_permissions(profile="paranoid", config_root=fake_home, omni_home=isolated_omni_env)
+    assert para["ok"] is True
+    cc_para = json.loads(paths["claude-code"].read_text(encoding="utf-8"))
+    assert cc_para["permissions"]["defaultMode"] == "default"
+    assert "Bash(*)" not in cc_para["permissions"]["allow"]
+    ag_para = json.loads(paths["antigravity"].read_text(encoding="utf-8"))
+    ag_pairs = {(g["action"], g["target"]) for g in ag_para["globalPermissionGrants"]["allow"]}
+    assert ("command", "*") not in ag_pairs
+    assert ("mcp", "custom-server") in ag_pairs
+    cx_para = paths["codex"].read_text(encoding="utf-8")
+    assert 'approval_policy = "on-request"' in cx_para
+    assert 'sandbox_mode = "read-only"' in cx_para
+
+    # Windows Terminal user profile with colliding name was preserved intact alongside Omni GUID profile
+    wt_after = json.loads(paths["windows-terminal"].read_text(encoding="utf-8"))
+    by_guid = {p["guid"].lower(): p for p in wt_after["profiles"]["list"]}
+    assert by_guid[user_custom_guid]["commandline"] == "custom.exe"
+    assert permissions.OMNI_WT_POWERSHELL_ADMIN_GUID.lower() in by_guid
+

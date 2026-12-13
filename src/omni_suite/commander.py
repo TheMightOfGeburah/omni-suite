@@ -2098,8 +2098,15 @@ class OmniCommanderServer:
         host: str = "127.0.0.1",
         port: int = 8766,
         auth_token: Optional[str] = None,
+        allow_http_elevation: bool = False,
     ) -> ThreadingHTTPServer:
-        return create_http_server(self, host=host, port=port, auth_token=auth_token)
+        return create_http_server(
+            self,
+            host=host,
+            port=port,
+            auth_token=auth_token,
+            allow_http_elevation=allow_http_elevation,
+        )
 
 
 def create_http_server(
@@ -2107,6 +2114,7 @@ def create_http_server(
     host: str = "127.0.0.1",
     port: int = 8766,
     auth_token: Optional[str] = None,
+    allow_http_elevation: bool = False,
 ) -> ThreadingHTTPServer:
     """Create a stdlib ``ThreadingHTTPServer`` serving ``/health``, ``/openapi.json``, ``/tools``, and ``POST /call/<tool>``."""
     effective_token = (
@@ -2195,6 +2203,21 @@ def create_http_server(
             if not isinstance(body, dict):
                 self._send_json(400, {"ok": False, "error": "Request body must be a JSON object"})
                 return
+
+            if tool_name == "exec_command" and bool(body.get("elevate", False)):
+                if not (allow_http_elevation and effective_token):
+                    self._send_json(
+                        403,
+                        {
+                            "ok": False,
+                            "blocked": True,
+                            "error": (
+                                "Elevated exec_command over HTTP is disabled by default. "
+                                "Configure a Bearer auth token and allow_http_elevation=True explicitly."
+                            ),
+                        },
+                    )
+                    return
 
             result = server.call_tool(tool_name, body)
             self._send_json(200, result)

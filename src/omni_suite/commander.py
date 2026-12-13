@@ -1385,7 +1385,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "exec_command",
-        "description": "Execute a shell command synchronously with lossless auto-compression for verbose output.",
+        "description": "Execute a shell command synchronously with lossless auto-compression and optional OS elevation.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1395,6 +1395,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "compress_output": {"type": "boolean", "default": True},
                 "max_lines": {"type": "integer", "default": 120},
                 "label": {"type": "string", "default": ""},
+                "elevate": {"type": "boolean", "default": False},
+                "shell": {"type": "string", "default": "powershell"},
             },
             "required": ["command"],
         },
@@ -1804,6 +1806,8 @@ class OmniCommanderServer:
                 compress_output=bool(args.get("compress_output", True)),
                 max_lines=int(args.get("max_lines", 120)),
                 label=str(args.get("label", "")),
+                elevate=bool(args.get("elevate", False)),
+                shell=str(args.get("shell", "powershell")),
             )
         if name == "shell_start":
             return self.pty.shell_start(

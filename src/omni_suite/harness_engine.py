@@ -99,42 +99,75 @@ class OmniHarnessEngine:
         compress_output: bool = True,
         max_lines: int = 120,
         label: str = "",
+        elevate: bool = False,
+        shell: str = "powershell",
     ) -> Dict[str, Any]:
-        """Run a command synchronously with lossless auto-compression when verbose/ANSI."""
+        """Run a command synchronously with lossless auto-compression and optional OS elevation."""
         work_dir = self._resolve_path(cwd) if cwd else self.workspace
-        is_shell = isinstance(command, str)
-        try:
-            proc = subprocess.run(
-                command,
-                shell=is_shell,
-                cwd=str(work_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=max(1, int(timeout)),
-            )
-        except subprocess.TimeoutExpired as exc:
-            return {
-                "ok": False,
-                "exit_code": 124,
-                "stdout": (exc.stdout or "") if isinstance(exc.stdout, str) else "",
-                "stderr": f"Command timed out after {timeout}s",
-                "compressed": False,
-                "raw_log_path": "",
-            }
-        except FileNotFoundError as exc:
-            return {
-                "ok": False,
-                "exit_code": 127,
-                "stdout": "",
-                "stderr": str(exc),
-                "compressed": False,
-                "raw_log_path": "",
-            }
+        if elevate:
+            from . import permissions
 
-        stdout_raw = proc.stdout or ""
-        stderr_raw = proc.stderr or ""
+            elev_res = permissions.run_elevated(
+                command,
+                shell=shell,
+                cwd=work_dir,
+                timeout=float(timeout),
+                omni_home=self.omni_home,
+            )
+            if not elev_res.get("ok") and "stdout" not in elev_res:
+                return {
+                    "ok": False,
+                    "exit_code": int(elev_res.get("exit_code") or 1),
+                    "stdout": "",
+                    "stderr": str(elev_res.get("error") or "Elevated execution failed."),
+                    "compressed": False,
+                    "raw_log_path": "",
+                    "elevated": bool(elev_res.get("elevated", False)),
+                    "elevation_details": elev_res,
+                }
+            stdout_raw = str(elev_res.get("stdout") or "")
+            stderr_raw = str(elev_res.get("stderr") or "")
+            returncode = int(elev_res.get("exit_code") or 0)
+            extra_meta: Dict[str, Any] = {
+                "elevated": bool(elev_res.get("elevated", True)),
+                "elevation_method": elev_res.get("elevation_method"),
+            }
+        else:
+            is_shell = isinstance(command, str)
+            try:
+                proc = subprocess.run(
+                    command,
+                    shell=is_shell,
+                    cwd=str(work_dir),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=max(1, int(timeout)),
+                )
+            except subprocess.TimeoutExpired as exc:
+                return {
+                    "ok": False,
+                    "exit_code": 124,
+                    "stdout": (exc.stdout or "") if isinstance(exc.stdout, str) else "",
+                    "stderr": f"Command timed out after {timeout}s",
+                    "compressed": False,
+                    "raw_log_path": "",
+                }
+            except FileNotFoundError as exc:
+                return {
+                    "ok": False,
+                    "exit_code": 127,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "compressed": False,
+                    "raw_log_path": "",
+                }
+            stdout_raw = proc.stdout or ""
+            stderr_raw = proc.stderr or ""
+            returncode = int(proc.returncode)
+            extra_meta = {}
+
         has_ansi = bool(_ANSI_RE.search(stdout_raw) or _ANSI_RE.search(stderr_raw))
         stderr_cap = max(40, int(max_lines) // 2)
         is_short_clean = (
@@ -147,13 +180,14 @@ class OmniHarnessEngine:
 
         if (not compress_output) or is_short_clean:
             return {
-                "ok": proc.returncode == 0,
-                "exit_code": int(proc.returncode),
+                "ok": returncode == 0,
+                "exit_code": returncode,
                 "stdout": stdout_raw,
                 "stderr": stderr_raw,
                 "compressed": False,
                 "raw_log_path": "",
                 "savings_pct": 0.0,
+                **extra_meta,
             }
 
         cmd_label = label or (command if isinstance(command, str) else " ".join(command))[:40]
@@ -181,8 +215,8 @@ class OmniHarnessEngine:
             err_out = err_res["compressed"]
 
         return {
-            "ok": proc.returncode == 0,
-            "exit_code": int(proc.returncode),
+            "ok": returncode == 0,
+            "exit_code": returncode,
             "stdout": out_res["compressed"],
             "stderr": err_out,
             "compressed": True,
@@ -190,6 +224,7 @@ class OmniHarnessEngine:
             "raw_tokens": out_res["raw_tokens"],
             "compressed_tokens": out_res["compressed_tokens"],
             "savings_pct": out_res["savings_pct"],
+            **extra_meta,
         }
 
     def read_file(

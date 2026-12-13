@@ -1185,8 +1185,10 @@ def wire_all_surfaces(
     include_hooks: bool = True,
     include_rules: bool = True,
     include_skills: bool = False,
+    include_permissions: Optional[bool] = None,
+    permission_profile: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """One-command idempotent adapter wiring hooks, discipline rules, native MCP servers, and optional skills."""
+    """One-command idempotent adapter wiring hooks, discipline rules, native MCP servers, permissions, and optional skills."""
     prof_key = (profile or "core-coding").strip().lower()
     if prof_key not in mcp_profiles.BASE_PROFILES:
         return {
@@ -1272,9 +1274,35 @@ def wire_all_surfaces(
             skills_res = {"ok": False, "error": f"starter_skills unavailable: {exc}"}
 
     discovery = discover_surfaces(config_root=config_root, workspace_root=workspace_root)
+
+    perms_res: Optional[Dict[str, Any]] = None
+    should_sync_perms = include_permissions
+    if should_sync_perms is None:
+        try:
+            from . import config as omni_config
+
+            loaded_cfg = omni_config.load_config(omni_home=resolved_omni_home, apply_env=True)
+            should_sync_perms = bool((loaded_cfg.get("permissions") or {}).get("auto_sync_on_wire", True))
+        except Exception:
+            should_sync_perms = True
+
+    if should_sync_perms:
+        try:
+            from . import permissions as omni_permissions
+
+            perms_res = omni_permissions.sync_permissions(
+                profile=permission_profile,
+                targets="auto",
+                config_root=config_root,
+                omni_home=resolved_omni_home,
+                dry_run=dry_run,
+            )
+        except Exception as exc:
+            perms_res = {"ok": False, "error": f"permissions sync failed: {exc}"}
+
     overall_ok = all(
         res.get("ok", True)
-        for res in (hooks_res, rules_res, mcp_res, skills_res)
+        for res in (hooks_res, rules_res, mcp_res, skills_res, perms_res)
         if isinstance(res, dict)
     )
 
@@ -1288,6 +1316,7 @@ def wire_all_surfaces(
         "rules": rules_res,
         "mcp": mcp_res,
         "skills": skills_res,
+        "permissions": perms_res,
         "discovery": discovery,
     }
 
@@ -1322,6 +1351,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_wire.add_argument("--no-mcp", action="store_true", dest="no_mcp")
     p_wire.add_argument("--no-hooks", action="store_true", dest="no_hooks")
     p_wire.add_argument("--no-rules", action="store_true", dest="no_rules")
+    p_wire.add_argument("--no-permissions", action="store_true", dest="no_permissions")
+    p_wire.add_argument("--permission-profile", default=None, dest="permission_profile")
     p_wire.add_argument("--include-skills", action="store_true", dest="include_skills")
 
     p_rules = sub.add_parser("sync-rules", parents=[shared], help="Sync compact discipline & precision/linguistics rules.")
@@ -1359,6 +1390,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         return omni_handoff.main(raw_argv[1:])
 
+    # Delegate `omni-wire permissions ...` cleanly to omni_suite.permissions CLI
+    if raw_argv and raw_argv[0] == "permissions":
+        from . import permissions as omni_permissions
+
+        return omni_permissions.main(raw_argv[1:])
+
     parser = _build_parser()
     args = parser.parse_args(raw_argv)
 
@@ -1380,6 +1417,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             include_hooks=not bool(args.no_hooks),
             include_rules=not bool(args.no_rules),
             include_skills=bool(args.include_skills),
+            include_permissions=False if bool(getattr(args, "no_permissions", False)) else None,
+            permission_profile=getattr(args, "permission_profile", None),
         )
     elif args.command == "sync-rules":
         res = sync_discipline_rules(

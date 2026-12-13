@@ -285,7 +285,7 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
 
     report = json.loads(raw)
     assert report["ok"] is True
-    assert report["version"] == "2.2.0"
+    assert report["version"] == "2.3.0"
     assert report["starter_skills_count"] == 41
     assert report["interchange_formats_count"] == 5
     assert report["guard_rules_count"] == 6
@@ -304,7 +304,7 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
     assert report["bridge_tools_count"] == 4
     assert report["gateway_tools_count"] == 5
     assert report["total_native_mcp_tools"] == 84
-    assert len(report["omni_clis"]) == 22
+    assert len(report["omni_clis"]) == 24
     for cli_name in (
         "omni-senses",
         "omni-commander",
@@ -364,7 +364,7 @@ def test_gui_pyside6_offscreen_smoke_test(
 
     summary = json.loads(raw)
     assert summary["ok"] is True
-    assert summary["version"] == "2.2.0"
+    assert summary["version"] == "2.3.0"
     assert summary["tabs"] == 7
     assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
     assert summary["providers_total"] == 10

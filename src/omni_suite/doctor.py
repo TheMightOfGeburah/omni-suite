@@ -51,6 +51,8 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-wire",
     "omni-config",
     "omni-models",
+    "omni-permissions",
+    "omni-elevate",
     "omni-gui",
 )
 
@@ -462,6 +464,12 @@ def run_doctor(
     optional_extras = _detect_optional_extras()
     providers_summary = _build_providers_summary()
     auto_compact_override = _build_auto_compact_summary()
+    try:
+        from . import permissions as omni_permissions
+
+        elevation_status = omni_permissions.inspect_elevation_status(config_path=config_path, omni_home=omni_home)
+    except Exception as exc:
+        elevation_status = {"ok": False, "error": str(exc)}
 
     mcp_probe: Optional[Dict[str, Any]] = None
     if probe_mcps:
@@ -554,6 +562,7 @@ def run_doctor(
         "optional_extras": optional_extras,
         "providers_summary": providers_summary,
         "auto_compact_override": auto_compact_override,
+        "elevation_status": elevation_status,
         "recommendations": tips,
     }
     if mcp_probe is not None:

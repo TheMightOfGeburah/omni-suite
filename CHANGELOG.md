@@ -4,6 +4,15 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-13
+
+### Added
+- **Cross-Surface Permissions Auto-Sync & Sanctioned OS Elevation Engine (`omni_suite.permissions`, `omni-permissions`, `omni-elevate` — 32 Modules, 24 CLIs)**:
+  - **Sanctioned OS Elevation (`run_elevated`, `open_elevated_terminal`, `inspect_elevation_status`)**: Uses native Windows `ShellExecuteExW` (`runas` UAC consent prompt) with reliable cross-integrity stdout/stderr/exit-code capture and clean UAC-cancel handling, plus POSIX `sudo`/`pkexec`/`osascript` support — governed by `permissions.allow_elevation` and `permissions.elevation_mode` (`prompt_uac` | `auto_if_already_elevated` | `deny`).
+  - **Idempotent Cross-Surface / IDE / Terminal Permission Sync (`discover_permissions`, `sync_permissions`)**: Atomically synchronizes permission and trust settings with timestamped backups across AI agent surfaces (Antigravity global & `userSettings`, Antigravity CLI, Gemini CLI, Claude Code, Codex, OpenCode), IDEs/apps (Antigravity Desktop, Antigravity IDE, VS Code, Cursor), Windows Terminal elevated Admin profiles (`Omni PowerShell (Admin)` & `Omni Command Prompt (Admin)`), and PowerShell `CurrentUser` execution policy (`standard`, `autonomous`, `full_local`, `paranoid` profiles).
+  - **Expanded Unified Config Schema (14 Categories, 117 Options)**: Added `permissions` (9 typed options) with preset overrides across `omni-default`, `omni-autonomous`, and `paranoid-safe`.
+  - **Harness, Commander, Auto-Wire, Doctor & GUI Integration**: Added `elevate` support to `omni_execute_command` and `commander.exec_command`, added `permissions_status`/`permissions_discover`/`permissions_sync`/`run_elevated`/`open_elevated_terminal` actions to `omni_surface_wire` (preserving the 32-tool harness / 24-tool commander / 84 native MCP tool budget), integrated automatic permission sync into `omni-wire wire-all` & `omni-wire permissions`, exposed `elevation_status` in `omni-doctor`, and added *Sync Permissions (Dry-Run)* & *Elevation Status* controls to `omni-gui` Tab 7.
+
 ## [2.2.0] - 2026-12-13
 
 ### Added

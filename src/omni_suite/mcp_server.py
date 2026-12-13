@@ -27,7 +27,7 @@ _SKILL_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,63}$")
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "omni_execute_command",
-        "description": "Execute a shell command synchronously with lossless auto-compression for verbose/ANSI output.",
+        "description": "Execute a shell command synchronously with lossless auto-compression and optional OS elevation.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -37,6 +37,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "compress_output": {"type": "boolean", "default": True},
                 "max_lines": {"type": "integer", "default": 120},
                 "label": {"type": "string", "default": ""},
+                "elevate": {"type": "boolean", "default": False},
+                "shell": {"type": "string", "default": "powershell"},
             },
             "required": ["command"],
         },
@@ -733,10 +735,12 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "omni_surface_wire",
         "description": (
             "Cross-surface auto-wiring, 9-surface discovery, discipline rule sync, context/swarm "
-            "watchdog, 5-client lifecycle hook installer, and unified Omni 'Options for Absolutely Everything' "
-            "configuration manager "
-            "(discover | wire_all | sync_rules | watchdog | install_hooks | config_show | config_get | "
-            "config_set | config_reset | config_preset | config_schema | config_export | config_import | config_validate)."
+            "watchdog, 5-client lifecycle hook installer, permissions & elevation manager, and unified Omni "
+            "'Options for Absolutely Everything' configuration manager "
+            "(discover | wire_all | sync_rules | watchdog | install_hooks | permissions_status | "
+            "permissions_discover | permissions_sync | run_elevated | open_elevated_terminal | "
+            "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
+            "config_export | config_import | config_validate)."
         ),
         "inputSchema": {
             "type": "object",
@@ -749,6 +753,11 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "sync_rules",
                         "watchdog",
                         "install_hooks",
+                        "permissions_status",
+                        "permissions_discover",
+                        "permissions_sync",
+                        "run_elevated",
+                        "open_elevated_terminal",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -1838,6 +1847,8 @@ class OmniHarnessServer:
                     include_hooks=bool(merged.get("include_hooks", True)),
                     include_rules=bool(merged.get("include_rules", True)),
                     include_skills=bool(merged.get("include_skills", False)),
+                    include_permissions=merged.get("include_permissions"),
+                    permission_profile=merged.get("permission_profile"),
                 )
 
             if action == "sync_rules":
@@ -1924,6 +1935,63 @@ class OmniHarnessServer:
                 if action == "config_validate":
                     loaded_cfg = omni_config.load_config(config_path=cfg_path, omni_home=omni_home, apply_env=True)
                     return omni_config.validate_config(loaded_cfg)
+
+            if action in (
+                "permissions_status",
+                "permissions_discover",
+                "permissions_sync",
+                "run_elevated",
+                "open_elevated_terminal",
+            ):
+                from . import permissions as omni_perms
+
+                cfg_path = merged.get("config_path")
+                if action == "permissions_status":
+                    return omni_perms.inspect_elevation_status(config_path=cfg_path, omni_home=omni_home)
+                if action == "permissions_discover":
+                    return omni_perms.discover_permissions(
+                        config_root=merged.get("config_root"),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                    )
+                if action == "permissions_sync":
+                    raw_targets = merged.get("targets", ("auto",))
+                    targets_val: Any = raw_targets if isinstance(raw_targets, (str, list, tuple)) else ("auto",)
+                    return omni_perms.sync_permissions(
+                        profile=merged.get("permission_profile") or merged.get("profile") if merged.get("permission_profile") or merged.get("profile") in omni_perms.PERMISSION_PROFILES else None,
+                        targets=targets_val,
+                        config_root=merged.get("config_root"),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                        dry_run=bool(merged.get("dry_run", False)),
+                        update_agents=merged.get("update_agents"),
+                        update_ides=merged.get("update_ides"),
+                        update_terminals=merged.get("update_terminals"),
+                        elevate_default_terminal=merged.get("elevate_default_terminal"),
+                        powershell_policy=merged.get("powershell_policy"),
+                    )
+                if action == "run_elevated":
+                    return omni_perms.run_elevated(
+                        merged.get("command") or "",
+                        shell=str(merged.get("shell") or "powershell"),
+                        cwd=merged.get("cwd"),
+                        timeout=float(merged.get("timeout", 60.0)),
+                        dry_run=bool(merged.get("dry_run", False)),
+                        wait=bool(merged.get("wait", True)),
+                        show_window=bool(merged.get("show_window", False)),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                    )
+                if action == "open_elevated_terminal":
+                    return omni_perms.open_elevated_terminal(
+                        terminal=str(merged.get("terminal") or "auto"),
+                        shell=str(merged.get("shell") or "powershell"),
+                        cwd=merged.get("cwd"),
+                        command=merged.get("command"),
+                        dry_run=bool(merged.get("dry_run", False)),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                    )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -1940,6 +2008,8 @@ class OmniHarnessServer:
                 compress_output=bool(args.get("compress_output", True)),
                 max_lines=int(args.get("max_lines", 120)),
                 label=str(args.get("label", "")),
+                elevate=bool(args.get("elevate", False)),
+                shell=str(args.get("shell", "powershell")),
             )
         if name == "omni_read_file":
             return self.engine.read_file(

@@ -88,5 +88,9 @@ jobs:
           omni-handoff simulate --scenario all --json
           omni-models discover --no-servers --no-weights --json
           omni-models auth --json
+          omni-permissions status --json
+          omni-permissions discover --config-root "$TMP_OMNI_HOME" --json
+          omni-permissions sync --profile autonomous --config-root "$TMP_OMNI_HOME" --dry-run --json
+          omni-elevate --dry-run --json "echo OMNI_ELEVATE_CI_OK"
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

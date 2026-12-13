@@ -23,7 +23,7 @@ from omni_suite import config, doctor, guard, gui, handoff, mcp_server, rescue, 
 def test_expanded_12_category_config_schema_and_10m_token_bounds(tmp_path: Path) -> None:
     schema = config.get_config_schema()
     assert schema["ok"] is True
-    assert schema["categories_count"] == 13
+    assert schema["categories_count"] == 14
     assert schema["options_count"] >= 90
     assert "rescue" in schema["schema"]
     assert "mission_tracking" in schema["schema"]
@@ -168,7 +168,7 @@ def test_fleet_rescue_all_multi_surface_and_7_scenario_simulator(
     assert mcp_sim["passed_count"] == 1
 
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.2.0"
+    assert doc["version"] == "2.3.0"
     assert doc["config_options_count"] >= 90
 
 

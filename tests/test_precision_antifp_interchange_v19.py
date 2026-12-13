@@ -687,8 +687,8 @@ def test_doctor_v19_counts_and_interchange_formats(tmp_path: Path) -> None:
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "2.2.0"
-    assert len(report["omni_clis"]) == 22
+    assert report["version"] == "2.3.0"
+    assert len(report["omni_clis"]) == 24
     assert report["starter_skills_count"] == 41
     assert report["interchange_formats_count"] == 5
     assert report["catalog_entries_count"] == 45
@@ -791,7 +791,7 @@ def test_gui_tab6_v19_smoke_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "2.2.0"
+        assert summary["version"] == "2.3.0"
         assert summary["tabs"] == 7
         assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
         assert summary["starter_skills_count"] == 41

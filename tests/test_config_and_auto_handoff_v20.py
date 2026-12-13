@@ -126,7 +126,7 @@ def test_config_schema_presets_env_validation_and_roundtrip(
 ) -> None:
     schema = config.get_config_schema()
     assert schema["ok"] is True
-    assert schema["categories_count"] == 13
+    assert schema["categories_count"] == 14
     assert schema["options_count"] >= 55
     assert schema["presets_count"] == 6
 
@@ -424,7 +424,7 @@ def test_mcp_32_tools_config_and_auto_handoff_actions_plus_doctor_and_gui(
 
     schema_res = server.call_tool("omni_surface_wire", {"action": "config_schema"})
     assert schema_res["ok"] is True
-    assert schema_res["categories_count"] == 13
+    assert schema_res["categories_count"] == 14
 
     set_res = server.call_tool("omni_surface_wire", {"action": "config_set", "key": "auto_handoff.mode", "value": "file_only"})
     assert set_res["ok"] is True
@@ -442,8 +442,8 @@ def test_mcp_32_tools_config_and_auto_handoff_actions_plus_doctor_and_gui(
 
     # Doctor v2.0.0 checks
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.2.0"
-    assert len(doc["omni_clis"]) == 22
+    assert doc["version"] == "2.3.0"
+    assert len(doc["omni_clis"]) == 24
     assert "omni-config" in doc["omni_clis"]
     assert doc["config_options_count"] >= 55
     assert doc["config_presets_count"] == 6
@@ -459,7 +459,7 @@ def test_mcp_32_tools_config_and_auto_handoff_actions_plus_doctor_and_gui(
     assert rc == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["ok"] is True
-    assert summary["version"] == "2.2.0"
+    assert summary["version"] == "2.3.0"
     assert summary["tabs"] == 7
     assert summary["tab_titles"][6] == "7. Omni Options & Auto-Handoff"
     assert summary["config_options_count"] >= 55

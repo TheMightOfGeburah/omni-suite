@@ -32,4 +32,8 @@ def isolated_omni_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("OMNI_CONTEXT_CRITICAL_TOKENS", raising=False)
     monkeypatch.delenv("OMNI_GUARD_ENABLED", raising=False)
     monkeypatch.delenv("OMNI_GUARD_STRICTNESS", raising=False)
+    monkeypatch.delenv("OMNI_PERMISSIONS_PROFILE", raising=False)
+    monkeypatch.delenv("OMNI_PERMISSIONS_AUTO_SYNC", raising=False)
+    monkeypatch.delenv("OMNI_ALLOW_ELEVATION", raising=False)
+    monkeypatch.delenv("OMNI_ELEVATION_MODE", raising=False)
     return omni_home

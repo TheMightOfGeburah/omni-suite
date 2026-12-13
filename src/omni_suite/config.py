@@ -2,8 +2,9 @@
 
 Pure Python >=3.10 standard library module managing ``$OMNI_HOME/config.json``
 (default ``~/.omni-suite/config.json``) with:
-- Complete typed schema across 10 categories (auto_handoff, watchdog, rtk_compression,
-  guard_hooks, rules_sync, mcp_parity, swarm, token_governor, peer_review, ui_and_cli).
+- Complete typed schema across 14 categories (auto_handoff, watchdog, rtk_compression,
+  guard_hooks, rules_sync, mcp_parity, swarm, token_governor, peer_review, ui_and_cli,
+  rescue, mission_tracking, model_routing, permissions).
 - Environment variable overlays with per-key provenance (default | file | env).
 - Named presets (omni-default, omni-autonomous, quota-saver, paranoid-safe,
   deep-research, manual-only).
@@ -784,6 +785,60 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Automatically detect any configured *_API_KEY / *_ACCESS_TOKEN provider (names & sources only, never exposing secret values).",
         ),
     },
+    "permissions": {
+        "profile": _spec(
+            "enum",
+            "standard",
+            "Cross-surface permission posture applied across agent CLIs, IDEs, and terminals.",
+            env="OMNI_PERMISSIONS_PROFILE",
+            choices=("standard", "autonomous", "full_local", "paranoid"),
+        ),
+        "auto_sync_on_wire": _spec(
+            "bool",
+            True,
+            "Automatically synchronize permissions across detected surfaces, IDEs, and terminals during omni-wire wire-all.",
+            env="OMNI_PERMISSIONS_AUTO_SYNC",
+        ),
+        "allow_elevation": _spec(
+            "bool",
+            True,
+            "Allow Omni CLI/MCP tools (omni-elevate, omni_execute_command elevate=true) to request sanctioned OS elevation.",
+            env="OMNI_ALLOW_ELEVATION",
+        ),
+        "elevation_mode": _spec(
+            "enum",
+            "prompt_uac",
+            "Sanctioned OS elevation behavior (prompt_uac | auto_if_already_elevated | deny).",
+            env="OMNI_ELEVATION_MODE",
+            choices=("prompt_uac", "auto_if_already_elevated", "deny"),
+        ),
+        "update_agent_surfaces": _spec(
+            "bool",
+            True,
+            "Update permissions across Antigravity, Antigravity CLI, Gemini CLI, Claude Code, Codex, and OpenCode.",
+        ),
+        "update_ides": _spec(
+            "bool",
+            True,
+            "Update workspace trust and agent permissions in installed IDEs/apps (Antigravity, Antigravity IDE, VS Code, Cursor).",
+        ),
+        "update_terminals": _spec(
+            "bool",
+            True,
+            "Manage elevated Admin terminal profiles (Windows Terminal) and PowerShell CurrentUser execution policy.",
+        ),
+        "elevate_default_terminal": _spec(
+            "bool",
+            False,
+            "Set profiles.defaults.elevate=true in Windows Terminal (when False, keeps dedicated Omni Admin profiles instead).",
+        ),
+        "powershell_execution_policy": _spec(
+            "enum",
+            "RemoteSigned",
+            "Target PowerShell CurrentUser execution policy when syncing terminal permissions.",
+            choices=("preserve", "RemoteSigned", "Bypass"),
+        ),
+    },
 }
 
 CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -810,6 +865,10 @@ CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {
             "token_governor.claude_autocompact_pct": 70,
             "peer_review.auto_codex_review": True,
             "peer_review.tier": "balanced",
+            "permissions.profile": "standard",
+            "permissions.allow_elevation": True,
+            "permissions.elevation_mode": "prompt_uac",
+            "permissions.powershell_execution_policy": "RemoteSigned",
         },
     },
     "omni-autonomous": {
@@ -833,6 +892,14 @@ CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {
             "token_governor.preset": "omni-optimal",
             "peer_review.auto_codex_review": True,
             "peer_review.tier": "balanced",
+            "permissions.profile": "autonomous",
+            "permissions.auto_sync_on_wire": True,
+            "permissions.allow_elevation": True,
+            "permissions.elevation_mode": "prompt_uac",
+            "permissions.update_agent_surfaces": True,
+            "permissions.update_ides": True,
+            "permissions.update_terminals": True,
+            "permissions.powershell_execution_policy": "Bypass",
         },
     },
     "quota-saver": {
@@ -870,6 +937,11 @@ CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {
             "rules_sync.auto_backup": True,
             "peer_review.auto_codex_review": True,
             "peer_review.tier": "deep",
+            "permissions.profile": "paranoid",
+            "permissions.allow_elevation": False,
+            "permissions.elevation_mode": "deny",
+            "permissions.elevate_default_terminal": False,
+            "permissions.powershell_execution_policy": "preserve",
         },
     },
     "deep-research": {

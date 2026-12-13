@@ -1059,6 +1059,24 @@ def _safe_auth_course_correct() -> Dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+def _safe_sync_permissions_dry_run() -> Dict[str, Any]:
+    try:
+        from . import permissions as omni_permissions
+
+        return omni_permissions.sync_permissions(dry_run=True)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_elevation_status() -> Dict[str, Any]:
+    try:
+        from . import permissions as omni_permissions
+
+        return omni_permissions.inspect_elevation_status()
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -2363,6 +2381,14 @@ def _build_control_center_class() -> type:
             self.auth_course_btn = QPushButton("Auth & Course-Correct")
             self.auth_course_btn.clicked.connect(self._on_auth_course_correct)
             ah_bar.addWidget(self.auth_course_btn)
+
+            self.perms_sync_btn = QPushButton("Sync Permissions (Dry-Run)")
+            self.perms_sync_btn.clicked.connect(self._on_sync_permissions_dry_run)
+            ah_bar.addWidget(self.perms_sync_btn)
+
+            self.elev_status_btn = QPushButton("Elevation Status")
+            self.elev_status_btn.clicked.connect(self._on_elevation_status)
+            ah_bar.addWidget(self.elev_status_btn)
             ah_bar.addStretch(1)
             ah_layout.addLayout(ah_bar)
 
@@ -2471,6 +2497,14 @@ def _build_control_center_class() -> type:
 
         def _on_auth_course_correct(self) -> None:
             res = _safe_auth_course_correct()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_sync_permissions_dry_run(self) -> None:
+            res = _safe_sync_permissions_dry_run()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_elevation_status(self) -> None:
+            res = _safe_elevation_status()
             self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
         def refresh_tab_omni_options(self) -> None:

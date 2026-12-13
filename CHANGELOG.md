@@ -4,6 +4,15 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-13
+
+### Added
+- **Universal Dynamic Model Discovery, Local Weight Scanner, Auth/Subscription/Codexless Detector & Automatic Course-Correction Engine (`omni_suite.models`, `omni-models` — 31 Modules, 22 CLIs)**:
+  - **Zero Hardcoded Model Lock-In**: Dynamically discovers and adaptively ranks ANY model across CLI subscriptions (Codex `model/list`, Antigravity `agy models`, Claude Code, Gemini CLI, OpenCode), live local/gateway HTTP servers (OmniRoute `:20128`, Codexless `:8766`, Codex Router `:4202`, Ollama `:11434`, LM Studio `:1234`, llama.cpp `:8080`, vLLM `:8000`, ComfyUI `:8188`), and local disk weight files (`.gguf`, `.safetensors`, `.onnx`, `.pt`, `.pth`, `.bin`, `.ckpt`, `.mlmodel`, `.mlx`, HuggingFace Hub cache, Ollama manifests).
+  - **Adaptive Lineage & Effort Scoring (`select_adaptive_model`)**: Automatically understands semantic version tuples, model variants (Sol, Astra, Terra, Luna, Carbon, Hydrogen, Neon, Argon, Flash, Pro, Opus, Sonnet, Haiku, Grok, Kimi, DeepSeek, GLM, Qwen, Llama, Mistral, etc.), full effort ladders (including `persistent`, `ultra`, `max`, `xhigh`, `high`, `medium`, `low`, `minimal`, `none`), and capability preferences (`coding`, `reasoning`, `vision`, `computer_use`, `fast`, `free`, `local_weights`), while allowing ANY explicit model ID pass-through.
+  - **Universal API Key, Subscription & Codexless Detection + Course-Correction (`detect_auth_and_backends`, `plan_course_correction`)**: Zero-leak presence detection for all known AND arbitrary custom `*_API_KEY` / `*_ACCESS_TOKEN` / `*_AUTH_TOKEN` providers, active subscriptions, and live Codexless zero-token bridge; builds an ordered fallback ladder with actionable remediation diagnostics on rate-limit/quota/auth/context failures.
+  - **Expanded Unified Config Schema (13 Categories, 108 Options)**: Added `model_routing` (14 typed options), exposed `models_discover`, `models_select`, `auth_detect`, and `course_correct` in `omni_mode_model_control` (preserving the 32-tool harness / 84 native MCP tool budget), and added 1-click *Discover All Models* & *Auth & Course-Correct* buttons to `omni-gui` Tab 7.
+
 ## [2.1.0] - 2026-12-13
 
 ### Added

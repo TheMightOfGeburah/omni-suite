@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 
 
 def configure_utf8_stdio() -> None:

@@ -28,7 +28,10 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
+
+_LEDGER_THREAD_LOCK = threading.RLock()
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
@@ -56,43 +59,76 @@ def _redact_json_value(val: Any) -> Any:
     return val
 
 
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            try:
+                code = ctypes.c_ulong()
+                if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return code.value == 259
+                return True
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def _mission_ledger_lock(ledger_path: Path) -> Iterator[None]:
-    """Per-ledger exclusive O_EXCL lock guarding concurrent read-modify-write updates."""
+    """Per-ledger in-process RLock + fail-closed cross-process exclusive O_EXCL lock."""
     lock_path = ledger_path.with_name(ledger_path.name + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    acquired = False
-    deadline = time.monotonic() + _LEDGER_LOCK_WAIT_SEC
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    with _LEDGER_THREAD_LOCK:
+        acquired = False
+        deadline = time.monotonic() + _LEDGER_LOCK_WAIT_SEC
+        while True:
             try:
-                os.write(fd, f"{os.getpid()}:{time.time():.3f}\n".encode("ascii", errors="ignore"))
-            finally:
-                os.close(fd)
-            acquired = True
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - float(lock_path.stat().st_mtime)
-                if age >= _LEDGER_LOCK_STALE_SEC:
-                    lock_path.unlink(missing_ok=True)
-                    continue
-            except OSError:
-                pass
-            if time.monotonic() >= deadline:
+                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                try:
+                    os.write(fd, f"{os.getpid()}:{time.time():.3f}\n".encode("ascii", errors="ignore"))
+                finally:
+                    os.close(fd)
+                acquired = True
                 break
-            time.sleep(0.01)
-        except OSError:
-            break
-    try:
-        yield
-    finally:
-        if acquired:
-            try:
-                lock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except FileExistsError:
+                try:
+                    age = time.time() - float(lock_path.stat().st_mtime)
+                    owner_pid = 0
+                    try:
+                        raw_lock = lock_path.read_text(encoding="ascii", errors="ignore").strip()
+                        owner_pid = int(raw_lock.split(":", 1)[0])
+                    except Exception:
+                        owner_pid = 0
+                    if (owner_pid > 0 and not _pid_is_alive(owner_pid)) or age >= _LEDGER_LOCK_STALE_SEC:
+                        lock_path.unlink(missing_ok=True)
+                        continue
+                except OSError:
+                    pass
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out acquiring Mission Ledger lock: {lock_path}")
+                time.sleep(0.01)
+            except OSError as exc:
+                raise TimeoutError(f"Failed to acquire Mission Ledger lock: {exc}") from exc
+        try:
+            yield
+        finally:
+            if acquired:
+                try:
+                    lock_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _DEPTH_TEXT_RE = re.compile(r"\bomni-handoff-depth[:=](\d+)\b")
@@ -154,7 +190,14 @@ def _atomic_write_text(path: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
+        for attempt in range(8):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.01 * (attempt + 1))
     except Exception:
         try:
             tmp_path.unlink(missing_ok=True)

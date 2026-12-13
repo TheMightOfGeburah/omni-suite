@@ -1038,6 +1038,27 @@ def _safe_fleet_rescue_dry_run() -> Dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+def _safe_discover_models_summary() -> Dict[str, Any]:
+    try:
+        from . import models as omni_models
+
+        res = omni_models.discover_all_models(probe_live_clis=False)
+        return {**res, "models": res["models"][:30], "truncated": len(res["models"]) > 30}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_auth_course_correct() -> Dict[str, Any]:
+    try:
+        from . import models as omni_models
+
+        auth = omni_models.detect_auth_and_backends()
+        plan = omni_models.plan_course_correction(auth_state=auth)
+        return {"ok": True, "auth": auth, "course_correction": plan}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -2334,6 +2355,14 @@ def _build_control_center_class() -> type:
             self.fleet_rescue_btn = QPushButton("Fleet Rescue (Dry-Run)")
             self.fleet_rescue_btn.clicked.connect(self._on_fleet_rescue_dry_run)
             ah_bar.addWidget(self.fleet_rescue_btn)
+
+            self.discover_models_btn = QPushButton("Discover All Models")
+            self.discover_models_btn.clicked.connect(self._on_discover_all_models)
+            ah_bar.addWidget(self.discover_models_btn)
+
+            self.auth_course_btn = QPushButton("Auth & Course-Correct")
+            self.auth_course_btn.clicked.connect(self._on_auth_course_correct)
+            ah_bar.addWidget(self.auth_course_btn)
             ah_bar.addStretch(1)
             ah_layout.addLayout(ah_bar)
 
@@ -2434,6 +2463,14 @@ def _build_control_center_class() -> type:
 
         def _on_fleet_rescue_dry_run(self) -> None:
             res = _safe_fleet_rescue_dry_run()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_discover_all_models(self) -> None:
+            res = _safe_discover_models_summary()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_auth_course_correct(self) -> None:
+            res = _safe_auth_course_correct()
             self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
 
         def refresh_tab_omni_options(self) -> None:

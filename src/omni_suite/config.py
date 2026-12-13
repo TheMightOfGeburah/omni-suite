@@ -706,6 +706,84 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Always redact secrets and personal home paths before writing Mission Ledger state.",
         ),
     },
+    "model_routing": {
+        "strategy": _spec(
+            "enum",
+            "adaptive",
+            "Global model & backend routing strategy across subscriptions, gateways, APIs, Codexless, and local weights.",
+            env="OMNI_MODEL_ROUTING_STRATEGY",
+            choices=("adaptive", "subscription_first", "local_first", "cost_saver", "frontier_max", "custom_pinned"),
+        ),
+        "allow_any_discovered_model": _spec(
+            "bool",
+            True,
+            "Permit routing to ANY discovered or explicitly requested model ID without fixed whitelist lock-in.",
+            env="OMNI_ALLOW_ANY_MODEL",
+        ),
+        "auto_discover_cli_models": _spec(
+            "bool",
+            True,
+            "Auto-discover models from CLI subscription catalogs (Codex, Antigravity, Claude Code, Gemini CLI, OpenCode).",
+        ),
+        "auto_discover_local_servers": _spec(
+            "bool",
+            True,
+            "Auto-probe local & gateway HTTP servers (OmniRoute, Codexless, Ollama, LM Studio, llama.cpp, vLLM, ComfyUI).",
+        ),
+        "auto_discover_weight_files": _spec(
+            "bool",
+            True,
+            "Auto-scan local model weight caches (.gguf, .safetensors, .onnx, .pt, HuggingFace Hub, Ollama manifests).",
+        ),
+        "auto_course_correct": _spec(
+            "bool",
+            True,
+            "Automatically course-correct across healthy subscriptions, Codexless, OmniRoute, APIs, and local weights on quota/auth/context failures.",
+            env="OMNI_AUTO_COURSE_CORRECT",
+        ),
+        "prefer_codexless_zero_token": _spec(
+            "bool",
+            True,
+            "Prefer live Codexless bridge (:8766) for zero-token bulk file, Excel, browser, and IDE operations.",
+        ),
+        "preferred_fast_family": _spec(
+            "str",
+            "auto",
+            "Preferred fast-tier model family/variant or exact ID (e.g. auto, luna, carbon, flash, mini, haiku).",
+        ),
+        "preferred_balanced_family": _spec(
+            "str",
+            "auto",
+            "Preferred balanced-tier model family/variant or exact ID (e.g. auto, sol, hydrogen, sonnet).",
+        ),
+        "preferred_deep_family": _spec(
+            "str",
+            "auto",
+            "Preferred deep/maximum-tier model family/variant or exact ID (e.g. auto, astra, neon, opus).",
+        ),
+        "preferred_vision_family": _spec(
+            "str",
+            "auto",
+            "Preferred vision/computer-use model family/variant or exact ID (e.g. auto, terra, vision).",
+        ),
+        "preferred_effort": _spec(
+            "enum",
+            "auto",
+            "Default reasoning effort preference across adaptive model selection.",
+            choices=("auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
+        ),
+        "extra_weight_dirs": _spec(
+            "str",
+            "",
+            "Optional semicolon/comma-separated extra local directories to scan for model weight files.",
+            env="OMNI_EXTRA_WEIGHT_DIRS",
+        ),
+        "discover_any_api_key": _spec(
+            "bool",
+            True,
+            "Automatically detect any configured *_API_KEY / *_ACCESS_TOKEN provider (names & sources only, never exposing secret values).",
+        ),
+    },
 }
 
 CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {

@@ -50,6 +50,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-auto",
     "omni-wire",
     "omni-config",
+    "omni-models",
     "omni-gui",
 )
 

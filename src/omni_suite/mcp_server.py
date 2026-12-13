@@ -392,13 +392,22 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_mode_model_control",
-        "description": "Inspect or switch MCP profiles and masked 10-provider model routing (status, providers, profiles, apply_profile).",
+        "description": "Inspect/switch MCP profiles, discover ALL models across CLIs/servers/weight files (Sol, Astra, Terra, Luna, Gemini 4, Claude, OmniRoute, Ollama, LM Studio, local weights), detect subscriptions/API keys/Codexless, and plan automatic course-correction (status, providers, profiles, apply_profile, models_discover, models_select, auth_detect, course_correct).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["status", "providers", "profiles", "apply_profile"],
+                    "enum": [
+                        "status",
+                        "providers",
+                        "profiles",
+                        "apply_profile",
+                        "models_discover",
+                        "models_select",
+                        "auth_detect",
+                        "course_correct",
+                    ],
                     "default": "status",
                 },
                 "profile": {"type": "string"},
@@ -407,6 +416,18 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "dry_run": {"type": "boolean", "default": False},
                 "config_path": {"type": "string"},
                 "env_path": {"type": "string"},
+                "tier": {"type": "string", "default": "balanced"},
+                "capability": {"type": "string", "default": "any"},
+                "provider": {"type": "string", "default": "any"},
+                "model": {"type": "string", "default": "auto"},
+                "effort": {"type": "string", "default": "auto"},
+                "family": {"type": "string", "default": "auto"},
+                "privacy": {"type": "string", "default": "any"},
+                "task_kind": {"type": "string", "default": "llm_reasoning"},
+                "failed_backend": {"type": "string"},
+                "error_signal": {"type": "string"},
+                "probe_live_clis": {"type": "boolean", "default": False},
+                "limit": {"type": "integer", "default": 40},
             },
         },
     },
@@ -1088,6 +1109,50 @@ class OmniHarnessServer:
                 compact_gateway=args.get("compact_gateway"),
                 dry_run=bool(args.get("dry_run", False)),
                 config_path=config_path,
+            )
+        if action == "models_discover":
+            from . import models as omni_models
+
+            res = omni_models.discover_all_models(
+                probe_live_clis=bool(args.get("probe_live_clis", False)),
+            )
+            limit = int(args.get("limit", 40))
+            if limit > 0:
+                res = {**res, "models": res["models"][:limit], "truncated": len(res["models"]) > limit}
+            return res
+        if action == "models_select":
+            from . import models as omni_models
+
+            disc = omni_models.discover_all_models(probe_live_clis=False)
+            prov = str(args.get("provider") or "any")
+            mod = str(args.get("model") or "auto")
+            eff = str(args.get("effort") or "auto")
+            return omni_models.select_adaptive_model(
+                disc["models"],
+                tier=str(args.get("tier") or "balanced"),
+                capability=str(args.get("capability") or "any"),
+                provider=None if prov == "any" else prov,
+                explicit_model=None if mod == "auto" else mod,
+                requested_effort=None if eff == "auto" else eff,
+                prefer_family=str(args.get("family") or "auto"),
+                privacy=str(args.get("privacy") or "any"),
+            )
+        if action == "auth_detect":
+            from . import models as omni_models
+
+            return omni_models.detect_auth_and_backends(omni_home=self.engine.omni_home)
+        if action == "course_correct":
+            from . import models as omni_models
+
+            return omni_models.plan_course_correction(
+                tier=str(args.get("tier") or "balanced"),
+                capability=str(args.get("capability") or "any"),
+                task_kind=str(args.get("task_kind") or "llm_reasoning"),
+                privacy=str(args.get("privacy") or "any"),
+                prefer_model=str(args.get("model") or "auto"),
+                failed_backend=args.get("failed_backend"),
+                error_signal=args.get("error_signal"),
+                omni_home=self.engine.omni_home,
             )
         return {"ok": False, "error": f"Unknown omni_mode_model_control action '{action}'"}
 

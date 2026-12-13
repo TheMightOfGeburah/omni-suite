@@ -865,13 +865,29 @@ def open_elevated_terminal(
             shutil.which("x-terminal-emulator")
             or shutil.which("gnome-terminal")
             or shutil.which("konsole")
+            or shutil.which("xfce4-terminal")
+            or shutil.which("alacritty")
+            or shutil.which("kitty")
             or shutil.which("xterm")
             or ""
         )
-        if not term_bin:
-            return {"ok": False, "error": "No POSIX terminal emulator found."}
-        inner = f"cd {shlex.quote(str(work_dir))} && sudo -s" if not command else f"cd {shlex.quote(str(work_dir))} && sudo {command}"
-        argv = [term_bin, "-e", "sh", "-lc", inner]
+        if term_bin:
+            inner = (
+                f"cd {shlex.quote(str(work_dir))} && sudo -s"
+                if not command
+                else f"cd {shlex.quote(str(work_dir))} && sudo {command}"
+            )
+            argv = [term_bin, "-e", "sh", "-lc", inner]
+        else:
+            sudo_bin = shutil.which("sudo")
+            sh_bin = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
+            if not sudo_bin:
+                return {"ok": False, "error": "No POSIX terminal emulator or sudo binary found."}
+            argv = (
+                [sudo_bin, "-s"]
+                if not command
+                else [sudo_bin, sh_bin, "-lc", f"cd {shlex.quote(str(work_dir))} && {command}"]
+            )
 
     if dry_run:
         return {"ok": True, "dry_run": True, "platform": sys.platform, "argv": argv, "cwd": str(work_dir)}

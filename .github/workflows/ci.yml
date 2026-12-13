@@ -92,5 +92,9 @@ jobs:
           omni-permissions discover --config-root "$TMP_OMNI_HOME" --json
           omni-permissions sync --profile autonomous --config-root "$TMP_OMNI_HOME" --dry-run --json
           omni-elevate --dry-run --json "echo OMNI_ELEVATE_CI_OK"
+          omni-lineage graph --json
+          omni-lineage should-consult --conversation-id ci-test --event handoff_start --json
+          omni-forge routes --json
+          omni-forge resolve "novel quantum telemetry adapter" --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

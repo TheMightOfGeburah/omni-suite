@@ -201,6 +201,7 @@ def render_discipline_rules() -> str:
             "   - Terminate `swarm_monitor` and board-polling loops (`read_board` / `swarm_wait`) as soon as work converges or approaches turn limits so idle monitors never burn quota or bloat transcripts.",
             "   - Run `omni-wire watchdog --json` (or `omni_surface_wire(action='watchdog')`) periodically to surface >150K/>180K threads, cold-cache stale sessions, and runaway polling monitors early.",
             "   - Synchronize cross-surface/IDE/terminal permissions via `omni-permissions sync` (or `omni-wire permissions`) and run sanctioned elevated commands via `omni-elevate` when Administrator/root privileges are required.",
+            "   - Recall ancestors/siblings/family/cousins across CLIs, chats, and clouds via `omni-lineage recall` and resolve or scaffold missing skills/MCPs in quarantine via `omni-forge resolve|scaffold|verify`.",
             DISCIPLINE_MARKER_END,
         ]
     )

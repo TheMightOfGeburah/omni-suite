@@ -741,6 +741,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "'Options for Absolutely Everything' configuration manager "
             "(discover | wire_all | sync_rules | watchdog | install_hooks | permissions_status | "
             "permissions_discover | permissions_sync | run_elevated | open_elevated_terminal | "
+            "lineage_graph | lineage_recall | lineage_should_consult | "
+            "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -760,6 +762,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "permissions_sync",
                         "run_elevated",
                         "open_elevated_terminal",
+                        "lineage_graph",
+                        "lineage_recall",
+                        "lineage_should_consult",
+                        "forge_resolve",
+                        "forge_routes",
+                        "forge_scaffold",
+                        "forge_verify",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -1993,6 +2002,70 @@ class OmniHarnessServer:
                         dry_run=bool(merged.get("dry_run", False)),
                         omni_home=self.engine.omni_home,
                     )
+            if action in ("lineage_graph", "lineage_recall", "lineage_should_consult"):
+                from . import lineage as omni_lineage
+
+                if action == "lineage_graph":
+                    ws = merged.get("workspace")
+                    roots = [Path(ws)] if ws and Path(str(ws)).is_dir() else None
+                    return omni_lineage.build_kinship_graph(
+                        target_id=merged.get("target_id"),
+                        workspace=ws,
+                        workspace_roots=roots,
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "lineage_recall":
+                    ws = merged.get("workspace")
+                    roots = [Path(ws)] if ws and Path(str(ws)).is_dir() else None
+                    return omni_lineage.recall_kin(
+                        target_id=merged.get("target_id"),
+                        relations=merged.get("relations"),
+                        query=str(merged.get("query") or ""),
+                        workspace=ws,
+                        workspace_roots=roots,
+                        max_tokens=merged.get("max_tokens"),
+                        omni_home=self.engine.omni_home,
+                    )
+                return omni_lineage.should_consult_kin(
+                    conversation_id=str(merged.get("conversation_id") or ""),
+                    event=str(merged.get("event") or "turn"),
+                    error_streak=int(merged.get("error_streak") or 0),
+                    error_family=str(merged.get("error_family") or ""),
+                    touched_files=merged.get("touched_files"),
+                    kin_owned_files=merged.get("kin_owned_files"),
+                    user_prompt=str(merged.get("user_prompt") or merged.get("prompt") or ""),
+                    cloud_drift_detected=bool(merged.get("cloud_drift_detected", False)),
+                    hop_depth=int(merged.get("hop_depth") or 0),
+                    omni_home=self.engine.omni_home,
+                )
+            if action in ("forge_resolve", "forge_routes", "forge_scaffold", "forge_verify"):
+                from . import forge as omni_forge
+
+                if action == "forge_routes":
+                    pdir = Path(str(merged["project_dir"])) if merged.get("project_dir") else None
+                    return omni_forge.discover_subscription_routes(
+                        project_dir=pdir,
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "forge_resolve":
+                    pdir = Path(str(merged["project_dir"])) if merged.get("project_dir") else None
+                    return omni_forge.resolve_capability(
+                        str(merged.get("scenario") or ""),
+                        scope=str(merged.get("scope") or "universal"),
+                        project_dir=pdir,
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "forge_scaffold":
+                    odir = Path(str(merged["output_dir"])) if merged.get("output_dir") else None
+                    return omni_forge.forge_capability(
+                        str(merged.get("scenario") or ""),
+                        name=merged.get("name"),
+                        scope=str(merged.get("scope") or "universal"),
+                        side_effect_class=str(merged.get("side_effect_class") or "read_only"),
+                        output_dir=odir,
+                        omni_home=self.engine.omni_home,
+                    )
+                return omni_forge.verify_forged_capability(Path(str(merged.get("quarantine_dir") or "")))
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2347,7 +2420,7 @@ class OmniHarnessServer:
             else os.environ.get("OMNI_HARNESS_TOKEN", "").strip() or None
         )
         _privileged_wire_actions = frozenset(
-            {"permissions_sync", "run_elevated", "open_elevated_terminal"}
+            {"permissions_sync", "run_elevated", "open_elevated_terminal", "forge_scaffold"}
         )
 
         class _Handler(BaseHTTPRequestHandler):

@@ -4,6 +4,21 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-13
+
+### Added
+- **Omni-Lineage Cross-Surface Kinship & Automatic Recall Engine (`omni_suite.lineage`, `omni-lineage` — 34 Modules, 26 CLIs)**:
+  - Builds evidence-derived kinship graphs classifying **Ancestors**, **Descendants**, **Siblings**, **Family**, and **Cousins** across local CLIs/IDEs, chat surfaces (Antigravity Conversations, Claude Code, Codex, ChatGPT Private MCP Tunnel, Omni-Memory), and cloud/repo surfaces (Git/GitHub, Cloudflare, Firebase, Vercel, Netlify, Docker).
+  - Returns bounded, sanitized read-only pointers (`<= 3`-line digests, home paths normalized to `~`, secrets/emails/prompt-injection directives scrubbed at ingestion) capped by `lineage_kinship.max_recall_tokens` (default 1,500).
+  - Pure `should_consult_kin(...)` policy engine automatically triggers on handoff startup, error streaks (`>= 2`), file/domain overlap, confirmed stalled kin (expired heartbeat alone remains `unknown`), cloud/chat drift, or explicit user recall — paired with atomic idempotency claims (`claim_kin_consultation`), cooldowns, and a hard `max_kin_hops` recursion limit.
+- **Omni-Forge Universal Capability Resolver, Subscription-First Router & Quarantined Skill/MCP Scaffolder (`omni_suite.forge`, `omni-forge`)**:
+  - Searches existing starter skills, 45+ MCP catalog entries, signed-in subscription CLIs (`claude`, `codex`, `agy`, `gemini`, `opencode`), chat connectors, and cloud CLIs (`gh`, `cf` default vs `wrangler` when project config exists, `gcloud`, `firebase`, `vercel`, `netlify`, `docker`, `kubectl`) before declaring an unmet capability; fails closed on paid API fallback (`allow_paid_api_fallback=False`).
+  - Deterministically scaffolds novel capabilities into quarantine (`SKILL.md` with Omni-Method typed JSON receipt, real runnable zero-dep stdio JSON-RPC 2.0 MCP `server.py` pinned to `2025-11-25`, `manifest.json` with `network_access=false`, fresh-process `test_server.py` unittest, and inert `registration_draft.json`), verified via `omni-forge verify` and protected by the HTTP `403` elevation/write gate.
+- **Expanded Unified Config Schema (16 Categories, 139 Options)**: Added `lineage_kinship` (12 options) and `capability_forge` (10 options) with preset overrides across `omni-autonomous` and `paranoid-safe`, plus MCP actions (`lineage_graph`, `lineage_recall`, `lineage_should_consult`, `forge_resolve`, `forge_routes`, `forge_scaffold`, `forge_verify`) in `omni_surface_wire`.
+
+### Fixed
+- **Claude Code v2.1+ Permission Rules (`permissions.py`)**: Replaced deprecated `Read(*)`/`Edit(*)`/`Write(*)` and rejected `mcp__*` allow rules with bare `Read`/`Edit`/`Write` and dynamically discovered literal-prefix `mcp__<server>__*` rules from `.claude.json` (actively migrating legacy entries and revoking cleanly on `paranoid`), eliminating all live `claude` CLI settings warnings.
+
 ## [2.3.1] - 2026-12-13
 
 ### Fixed & Hardened (Independent Codex Peer-Review + Headless Linux CI)

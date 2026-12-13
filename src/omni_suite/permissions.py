@@ -1362,6 +1362,22 @@ def _sync_gemini_cli(path: Path, profile: str, backup_dir: Path, dry_run: bool) 
     }
 
 
+def _discover_claude_mcp_servers(home: Path) -> List[str]:
+    """Read configured Claude Code MCP server names so allow rules use valid ``mcp__<server>__*`` prefixes."""
+    names: List[str] = []
+    claude_json = home / ".claude.json"
+    if claude_json.is_file():
+        data, err = _load_json_dict(claude_json)
+        if not err and isinstance(data, dict):
+            srvs = data.get("mcpServers")
+            if isinstance(srvs, dict):
+                for srv_name in sorted(srvs.keys()):
+                    clean = str(srv_name).strip()
+                    if clean and re.fullmatch(r"[A-Za-z0-9._-]+", clean) and clean not in names:
+                        names.append(clean)
+    return names
+
+
 def _sync_claude_code(path: Path, profile: str, backup_dir: Path, dry_run: bool) -> Dict[str, Any]:
     existed = path.is_file()
     data, err = _load_json_dict(path)
@@ -1373,25 +1389,40 @@ def _sync_claude_code(path: Path, profile: str, backup_dir: Path, dry_run: bool)
     if not isinstance(perms, dict):
         perms = {}
         updated["permissions"] = perms
-    allow = perms.setdefault("allow", [])
-    if not isinstance(allow, list):
-        allow = []
-        perms["allow"] = allow
+    raw_allow = perms.setdefault("allow", [])
+    if not isinstance(raw_allow, list):
+        raw_allow = []
+
+    # Strip invalid/deprecated Claude Code allow rules ("mcp__*" is rejected in allow;
+    # "Read(*)"/"Edit(*)"/"Write(*)" emit scope warnings in Claude Code v2.1+).
+    deprecated_rules = {"mcp__*", "Read(*)", "Edit(*)", "Write(*)"}
+    allow = [r for r in raw_allow if r not in deprecated_rules]
+    perms["allow"] = allow
+
+    home_dir = path.parent.parent
+    configured_servers = _discover_claude_mcp_servers(home_dir)
 
     if profile in ("autonomous", "full_local"):
         perms["defaultMode"] = "bypassPermissions"
-        for rule in ("Bash(*)", "Read(*)", "Edit(*)", "Write(*)", "WebFetch(*)", "mcp__*"):
+        desired = ["Bash(*)", "Read", "Edit", "Write", "WebFetch(*)"]
+        desired.extend(f"mcp__{srv}__*" for srv in configured_servers)
+        for rule in desired:
             if rule not in allow:
                 allow.append(rule)
     elif profile == "standard":
         perms["defaultMode"] = "acceptEdits"
-        for rule in ("Read(*)", "Edit(*)", "Write(*)", "Bash(git status *)", "Bash(git diff *)", "Bash(pytest *)"):
+        for rule in ("Read", "Edit", "Write", "Bash(git status *)", "Bash(git diff *)", "Bash(pytest *)"):
             if rule not in allow:
                 allow.append(rule)
     else:
         perms["defaultMode"] = "default"
-        omni_wildcards = {"Bash(*)", "Write(*)", "Edit(*)", "WebFetch(*)", "mcp__*"}
-        perms["allow"] = [r for r in allow if r not in omni_wildcards]
+        omni_wildcards = {"Bash(*)", "Write", "Edit", "WebFetch(*)", "mcp__*"}
+        perms["allow"] = [
+            r
+            for r in allow
+            if r not in omni_wildcards
+            and not (isinstance(r, str) and r.startswith("mcp__") and r.endswith("__*"))
+        ]
 
     changed = updated != data
     backup_path = None
@@ -1404,6 +1435,7 @@ def _sync_claude_code(path: Path, profile: str, backup_dir: Path, dry_run: bool)
         "path": str(path),
         "ok": True,
         "changed": changed,
+        "configured_mcp_servers": len(configured_servers),
         "status": ("planned-" if dry_run and changed else "") + ("unchanged" if not changed else ("added" if not existed else "updated")),
         "backup_path": backup_path,
     }

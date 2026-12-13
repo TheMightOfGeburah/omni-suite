@@ -1,0 +1,1519 @@
+"""Unified 'Options for Absolutely Everything' Configuration Engine (``omni-config``).
+
+Pure Python >=3.10 standard library module managing ``$OMNI_HOME/config.json``
+(default ``~/.omni-suite/config.json``) with:
+- Complete typed schema across 10 categories (auto_handoff, watchdog, rtk_compression,
+  guard_hooks, rules_sync, mcp_parity, swarm, token_governor, peer_review, ui_and_cli).
+- Environment variable overlays with per-key provenance (default | file | env).
+- Named presets (omni-default, omni-autonomous, quota-saver, paranoid-safe,
+  deep-research, manual-only).
+- Strict type coercion, bounds/enum validation, and cross-field invariant checks
+  (e.g. warn_tokens <= handoff_tokens <= hard_tokens).
+- Atomic writes, timestamped backups, portable export/import, and per-surface resolution.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as _dt
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
+from . import __version__, configure_utf8_stdio, get_omni_home, interchange
+
+SCHEMA_VERSION = 1
+
+SUPPORTED_HANDOFF_MODES: Tuple[str, ...] = (
+    "auto_spawn",
+    "spawn_terminal",
+    "clipboard_and_file",
+    "file_only",
+    "warn_only",
+    "off",
+)
+
+SUPPORTED_HANDOFF_SURFACES: Tuple[str, ...] = (
+    "antigravity",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "cursor",
+    "opencode",
+)
+
+_SURFACE_ALIASES: Dict[str, str] = {
+    "antigravity": "antigravity",
+    "agy": "antigravity",
+    "claude": "claude-code",
+    "claude-code": "claude-code",
+    "claude_code": "claude-code",
+    "codex": "codex",
+    "gemini": "gemini-cli",
+    "gemini-cli": "gemini-cli",
+    "gemini_cli": "gemini-cli",
+    "cursor": "cursor",
+    "opencode": "opencode",
+}
+
+
+def _spec(
+    typ: str,
+    default: Any,
+    description: str,
+    *,
+    env: Optional[str] = None,
+    choices: Optional[Sequence[Any]] = None,
+    min_val: Optional[Union[int, float]] = None,
+    max_val: Optional[Union[int, float]] = None,
+) -> Dict[str, Any]:
+    entry: Dict[str, Any] = {
+        "type": typ,
+        "default": copy.deepcopy(default),
+        "description": description,
+    }
+    if env:
+        entry["env"] = env
+    if choices is not None:
+        entry["choices"] = list(choices)
+    if min_val is not None:
+        entry["min"] = min_val
+    if max_val is not None:
+        entry["max"] = max_val
+    return entry
+
+
+CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
+    "auto_handoff": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable automatic Phase Handoff generation and continuation when context crosses handoff_tokens.",
+            env="OMNI_AUTO_HANDOFF_ENABLED",
+        ),
+        "mode": _spec(
+            "enum",
+            "auto_spawn",
+            "Default continuation dispatch mode across surfaces.",
+            env="OMNI_AUTO_HANDOFF_MODE",
+            choices=SUPPORTED_HANDOFF_MODES,
+        ),
+        "warn_tokens": _spec(
+            "int",
+            150_000,
+            "Early context warning threshold (target fresh-session boundary).",
+            env="OMNI_HANDOFF_WARN_TOKENS",
+            min_val=10_000,
+            max_val=2_000_000,
+        ),
+        "handoff_tokens": _spec(
+            "int",
+            180_000,
+            "Primary auto-handoff trigger threshold (below 200K long-context cliff).",
+            env="OMNI_HANDOFF_TOKENS",
+            min_val=10_000,
+            max_val=2_000_000,
+        ),
+        "hard_tokens": _spec(
+            "int",
+            195_000,
+            "Hard ceiling token threshold forcing immediate handoff/compaction warning.",
+            env="OMNI_HANDOFF_HARD_TOKENS",
+            min_val=10_000,
+            max_val=2_000_000,
+        ),
+        "max_handoff_words": _spec(
+            "int",
+            500,
+            "Maximum word cap for generated Phase Handoff packets.",
+            env="OMNI_HANDOFF_MAX_WORDS",
+            min_val=100,
+            max_val=500,
+        ),
+        "cooldown_sec": _spec(
+            "int",
+            300,
+            "Minimum global cooldown seconds between automatic continuation spawns.",
+            env="OMNI_HANDOFF_COOLDOWN_SEC",
+            min_val=0,
+            max_val=86_400,
+        ),
+        "max_chain_depth": _spec(
+            "int",
+            5,
+            "Maximum consecutive auto-handoff chain depth before requiring manual review.",
+            env="OMNI_HANDOFF_MAX_CHAIN_DEPTH",
+            min_val=1,
+            max_val=50,
+        ),
+        "model_policy": _spec(
+            "enum",
+            "inherit",
+            "Model selection policy when spawning a fresh continuation conversation.",
+            env="OMNI_HANDOFF_MODEL_POLICY",
+            choices=("inherit", "flash", "flash_lite", "pro", "custom"),
+        ),
+        "custom_model": _spec(
+            "str",
+            "",
+            "Explicit model identifier used when model_policy is 'custom'.",
+            env="OMNI_HANDOFF_CUSTOM_MODEL",
+        ),
+        "inherit_project": _spec(
+            "bool",
+            True,
+            "Create continuation conversation inside the same projectId when available.",
+            env="OMNI_HANDOFF_INHERIT_PROJECT",
+        ),
+        "preserve_tags": _spec(
+            "bool",
+            True,
+            "Preserve parent tags alongside omni-auto-handoff chain metadata tags.",
+            env="OMNI_HANDOFF_PRESERVE_TAGS",
+        ),
+        "archive_old": _spec(
+            "bool",
+            False,
+            "Automatically archive the parent conversation after a successful auto-spawn.",
+            env="OMNI_HANDOFF_ARCHIVE_OLD",
+        ),
+        "clipboard_fallback": _spec(
+            "bool",
+            True,
+            "Copy closing paste block to OS clipboard when auto_spawn falls back or clipboard_and_file is active.",
+            env="OMNI_HANDOFF_CLIPBOARD_FALLBACK",
+        ),
+        "inject_clickable_link": _spec(
+            "bool",
+            True,
+            "Inject clickable conversation://<new-id> link into parent chat PreInvocation message.",
+            env="OMNI_HANDOFF_INJECT_LINK",
+        ),
+        "http_timeout_sec": _spec(
+            "float",
+            8.0,
+            "HTTP timeout in seconds for local Antigravity ConversationService calls.",
+            env="OMNI_HANDOFF_HTTP_TIMEOUT_SEC",
+            min_val=1.0,
+            max_val=60.0,
+        ),
+        "redact_handoff": _spec(
+            "bool",
+            True,
+            "Redact detected secrets and personal OS home paths from auto-generated handoff packets.",
+            env="OMNI_HANDOFF_REDACT",
+        ),
+        "per_surface_overrides": _spec(
+            "dict",
+            {},
+            "Per-surface overrides map keyed by surface ID (e.g. {'claude-code': {'mode': 'clipboard_and_file'}}).",
+        ),
+    },
+    "watchdog": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable read-only context and swarm watchdog scanning.",
+            env="OMNI_WATCHDOG_ENABLED",
+        ),
+        "warn_tokens": _spec(
+            "int",
+            150_000,
+            "Watchdog warning threshold for active session context tokens.",
+            env="OMNI_CONTEXT_WARN_TOKENS",
+            min_val=10_000,
+            max_val=2_000_000,
+        ),
+        "critical_tokens": _spec(
+            "int",
+            180_000,
+            "Watchdog critical threshold for active session context tokens.",
+            env="OMNI_CONTEXT_CRITICAL_TOKENS",
+            min_val=10_000,
+            max_val=2_000_000,
+        ),
+        "bucket_size_tokens": _spec(
+            "int",
+            50_000,
+            "Debounce token bucket width for repeated PreInvocation watchdog alerts.",
+            env="OMNI_WATCHDOG_BUCKET_TOKENS",
+            min_val=5_000,
+            max_val=500_000,
+        ),
+        "runaway_monitor_steps": _spec(
+            "int",
+            50,
+            "Turn/step threshold used to flag runaway swarm_monitor polling loops.",
+            env="OMNI_WATCHDOG_MONITOR_STEPS",
+            min_val=5,
+            max_val=500,
+        ),
+        "stale_minutes": _spec(
+            "int",
+            15,
+            "Idle minutes above which a high-context thread is flagged cold-cache stale.",
+            env="OMNI_WATCHDOG_STALE_MINUTES",
+            min_val=1,
+            max_val=1_440,
+        ),
+        "tail_bytes": _spec(
+            "int",
+            65_536,
+            "Maximum tail bytes scanned per transcript file.",
+            env="OMNI_WATCHDOG_TAIL_BYTES",
+            min_val=4_096,
+            max_val=262_144,
+        ),
+        "auto_stage_handoff": _spec(
+            "bool",
+            False,
+            "Automatically stage <=500-word handoff files during watchdog scans for warn/critical threads.",
+            env="OMNI_WATCHDOG_AUTO_STAGE",
+        ),
+    },
+    "rtk_compression": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable RTK output compression for noisy CLI runs via omni-run / omni_execute_command.",
+            env="OMNI_RTK_ENABLED",
+        ),
+        "profile": _spec(
+            "enum",
+            "balanced",
+            "Compression aggressiveness profile for CLI output and tool logs.",
+            env="OMNI_RTK_PROFILE",
+            choices=("lossless", "balanced", "aggressive", "terse"),
+        ),
+        "max_lines": _spec(
+            "int",
+            120,
+            "Maximum output lines before RTK compression condenses stdout/stderr.",
+            env="OMNI_RTK_MAX_LINES",
+            min_val=10,
+            max_val=5_000,
+        ),
+        "raw_fallback": _spec(
+            "bool",
+            True,
+            "Fall back to raw output transparently if compression encounters an error.",
+            env="OMNI_RTK_RAW_FALLBACK",
+        ),
+        "save_raw_logs": _spec(
+            "bool",
+            True,
+            "Persist full raw output logs under $OMNI_HOME/state/cmd_logs/ for inspection on failure.",
+            env="OMNI_RTK_SAVE_RAW_LOGS",
+        ),
+        "telemetry_enabled": _spec(
+            "bool",
+            True,
+            "Record token savings telemetry locally in SQLite ledger.",
+            env="OMNI_TELEMETRY_ENABLED",
+        ),
+    },
+    "guard_hooks": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Master toggle for cross-harness Omni Guard lifecycle hooks.",
+            env="OMNI_GUARD_ENABLED",
+        ),
+        "strictness": _spec(
+            "enum",
+            "balanced",
+            "Guard enforcement profile (permissive | balanced | strict | paranoid).",
+            env="OMNI_GUARD_STRICTNESS",
+            choices=("permissive", "balanced", "strict", "paranoid"),
+        ),
+        "risk_threshold": _spec(
+            "enum",
+            "HIGH",
+            "Minimum 4-tier shell risk level that triggers confirmation/ask.",
+            env="OMNI_GUARD_RISK_THRESHOLD",
+            choices=("LOW", "MEDIUM", "HIGH"),
+        ),
+        "anti_false_positive": _spec(
+            "bool",
+            True,
+            "Enable structural quote-aware anti-false-positive command inspection.",
+            env="OMNI_GUARD_ANTI_FP",
+        ),
+        "pre_tool_enabled": _spec(
+            "bool",
+            True,
+            "Evaluate PreToolUse / BeforeTool shell and protected-path safety rails.",
+        ),
+        "post_tool_syntax_check": _spec(
+            "bool",
+            True,
+            "Run PostToolUse / AfterTool Python/JSON/TOML syntax verification.",
+        ),
+        "pre_compact_enabled": _spec(
+            "bool",
+            True,
+            "Emit/stage <=500-word Phase Handoff preservation guidance on PreCompact / PreCompress.",
+        ),
+        "user_prompt_secret_scan": _spec(
+            "bool",
+            True,
+            "Warn on UserPromptSubmit / BeforeAgent when raw credentials/keys appear in prompts.",
+        ),
+        "pre_invocation_enabled": _spec(
+            "bool",
+            True,
+            "Run Antigravity PreInvocation context watchdog and auto-handoff hook.",
+        ),
+        "stop_hook_enabled": _spec(
+            "bool",
+            True,
+            "Enable safe non-looping Stop / SessionEnd lifecycle hook handling.",
+        ),
+        "hook_timeout_sec": _spec(
+            "int",
+            15,
+            "Timeout in seconds written when wiring lifecycle hook commands.",
+            min_val=2,
+            max_val=60,
+        ),
+    },
+    "rules_sync": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable cross-surface discipline and precision/linguistics rule synchronization.",
+        ),
+        "include_discipline": _spec(
+            "bool",
+            True,
+            "Sync Omni Token, Context, Auto-Handoff & Swarm Discipline rules.",
+        ),
+        "include_precision_linguistics": _spec(
+            "bool",
+            True,
+            "Sync Omni Precision-Boundary, Anti-False-Positive & Omni-Linguistics rules.",
+        ),
+        "auto_backup": _spec(
+            "bool",
+            True,
+            "Create timestamped backups before modifying existing client rule or config files.",
+        ),
+        "max_rule_bytes": _spec(
+            "int",
+            4_096,
+            "Maximum byte budget enforced per synced rule block.",
+            min_val=1_024,
+            max_val=16_384,
+        ),
+        "interchange_format": _spec(
+            "enum",
+            "toon",
+            "Default compact LLM-native interchange format for agent-to-agent payloads.",
+            choices=("json", "yaml", "markdown", "toon", "symbols"),
+        ),
+    },
+    "mcp_parity": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable cross-host MCP parity checks and auto-wiring.",
+        ),
+        "default_profile": _spec(
+            "enum",
+            "core-coding",
+            "Default MCP profile applied by omni-wire and omni-setup.",
+            choices=("minimal", "core-coding", "web-automation", "full-creative", "custom"),
+        ),
+        "compact_gateway": _spec(
+            "bool",
+            True,
+            "Prefer compact 5-tool meta-gateway routing to minimize schema token overhead.",
+        ),
+        "preserve_user_servers": _spec(
+            "bool",
+            True,
+            "Never clobber pre-existing user MCP servers during wire-all operations.",
+        ),
+        "auto_sync_hosts": _spec(
+            "bool",
+            True,
+            "Sync golden MCP server entries across installed Desktop/CLI surfaces.",
+        ),
+    },
+    "swarm": {
+        "auto_teardown_monitor": _spec(
+            "bool",
+            True,
+            "Enforce immediate teardown of swarm_monitor and helper workers upon phase completion.",
+        ),
+        "max_workers": _spec(
+            "int",
+            6,
+            "Default concurrency cap for spawned swarm workers.",
+            min_val=1,
+            max_val=32,
+        ),
+        "default_workspace_mode": _spec(
+            "enum",
+            "share",
+            "Default workspace isolation mode for editing swarm workers.",
+            choices=("inherit", "share", "branch"),
+        ),
+        "monitor_idle_timeout_sec": _spec(
+            "int",
+            300,
+            "Idle seconds after which a swarm monitor is considered stale and ready for teardown.",
+            min_val=30,
+            max_val=3_600,
+        ),
+        "require_disjoint_files": _spec(
+            "bool",
+            True,
+            "Prefer assigning disjoint file ownership across parallel workers.",
+        ),
+    },
+    "token_governor": {
+        "preset": _spec(
+            "enum",
+            "omni-optimal",
+            "Active token-governor / auto-compact preset.",
+            env="OMNI_COMPACT_PRESET",
+            choices=("omni-optimal", "quota-saver", "balanced-300k", "deep-research"),
+        ),
+        "cache_ttl_seconds": _spec(
+            "int",
+            300,
+            "Expected prompt-cache warm TTL window in seconds.",
+            env="OMNI_CACHE_TTL_SECONDS",
+            min_val=30,
+            max_val=7_200,
+        ),
+        "max_files_per_sprint": _spec(
+            "int",
+            5,
+            "Recommended upper bound of modified files per warm-cache sprint.",
+            env="OMNI_MAX_FILES_PER_TASK",
+            min_val=1,
+            max_val=25,
+        ),
+        "max_consecutive_retries": _spec(
+            "int",
+            2,
+            "2-try stop rule threshold before pivoting or handing off.",
+            env="OMNI_MAX_CONSECUTIVE_RETRIES",
+            min_val=1,
+            max_val=10,
+        ),
+        "forbid_per_prompt_compact": _spec(
+            "bool",
+            True,
+            "Warn against per-prompt compaction anti-patterns that bust prompt caching.",
+        ),
+        "auto_compact_override": _spec(
+            "str",
+            "180K",
+            "Target AGY_CLI_AUTO_COMPACT_OVERRIDE value.",
+            env="AGY_CLI_AUTO_COMPACT_OVERRIDE",
+        ),
+        "claude_autocompact_pct": _spec(
+            "int",
+            70,
+            "Target CLAUDE_AUTOCOMPACT_PCT_OVERRIDE percentage (1-100).",
+            env="CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
+            min_val=1,
+            max_val=100,
+        ),
+    },
+    "peer_review": {
+        "auto_codex_review": _spec(
+            "bool",
+            True,
+            "Enable automatic independent peer review via Codex/Antigravity consult_peer on major deliverables.",
+            env="OMNI_AUTO_CODEX_REVIEW",
+        ),
+        "tier": _spec(
+            "enum",
+            "balanced",
+            "Default peer-review effort tier (fast | balanced | deep | maximum).",
+            env="OMNI_PEER_REVIEW_TIER",
+            choices=("fast", "balanced", "deep", "maximum"),
+        ),
+        "prefer_mcp_bridge": _spec(
+            "bool",
+            True,
+            "Prefer MCP consult_peer bridge before falling back to CLI invocation.",
+        ),
+        "require_evidence_links": _spec(
+            "bool",
+            True,
+            "Require concrete file/line evidence in peer review checklists.",
+        ),
+        "timeout_sec": _spec(
+            "int",
+            120,
+            "Timeout in seconds for peer review invocations.",
+            min_val=10,
+            max_val=600,
+        ),
+    },
+    "ui_and_cli": {
+        "theme": _spec(
+            "enum",
+            "omni-dark",
+            "GUI color theme for omni-gui Control Center.",
+            choices=("omni-dark", "high-contrast", "slate"),
+        ),
+        "default_output_format": _spec(
+            "enum",
+            "human",
+            "Default CLI formatting preference when --json/--format is omitted.",
+            choices=("human", "json", "yaml", "markdown", "toon"),
+        ),
+        "utf8_stdio": _spec(
+            "bool",
+            True,
+            "Force UTF-8 stdio reconfiguration on startup (recommended on Windows).",
+        ),
+        "notifications_enabled": _spec(
+            "bool",
+            True,
+            "Emit concise status banners/links for auto-handoff and watchdog actions.",
+        ),
+    },
+}
+
+CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {
+    "omni-default": {
+        "description": "Balanced Omni-optimal defaults: auto_spawn at 180K (warn 150K), RTK balanced, guard balanced, Codex peer review balanced.",
+        "overrides": {
+            "auto_handoff.enabled": True,
+            "auto_handoff.mode": "auto_spawn",
+            "auto_handoff.warn_tokens": 150_000,
+            "auto_handoff.handoff_tokens": 180_000,
+            "auto_handoff.hard_tokens": 195_000,
+            "auto_handoff.cooldown_sec": 300,
+            "auto_handoff.max_chain_depth": 5,
+            "auto_handoff.model_policy": "inherit",
+            "auto_handoff.archive_old": False,
+            "watchdog.warn_tokens": 150_000,
+            "watchdog.critical_tokens": 180_000,
+            "rtk_compression.enabled": True,
+            "rtk_compression.profile": "balanced",
+            "guard_hooks.strictness": "balanced",
+            "guard_hooks.risk_threshold": "HIGH",
+            "token_governor.preset": "omni-optimal",
+            "token_governor.auto_compact_override": "180K",
+            "token_governor.claude_autocompact_pct": 70,
+            "peer_review.auto_codex_review": True,
+            "peer_review.tier": "balanced",
+        },
+    },
+    "omni-autonomous": {
+        "description": "Maximum hands-off Omni automation: proactive 175K auto_spawn, watchdog auto-staging, aggressive RTK compression, swarm auto-teardown.",
+        "overrides": {
+            "auto_handoff.enabled": True,
+            "auto_handoff.mode": "auto_spawn",
+            "auto_handoff.warn_tokens": 145_000,
+            "auto_handoff.handoff_tokens": 175_000,
+            "auto_handoff.hard_tokens": 190_000,
+            "auto_handoff.cooldown_sec": 180,
+            "auto_handoff.max_chain_depth": 8,
+            "auto_handoff.clipboard_fallback": True,
+            "watchdog.warn_tokens": 145_000,
+            "watchdog.critical_tokens": 175_000,
+            "watchdog.auto_stage_handoff": True,
+            "rtk_compression.enabled": True,
+            "rtk_compression.profile": "aggressive",
+            "guard_hooks.strictness": "balanced",
+            "swarm.auto_teardown_monitor": True,
+            "token_governor.preset": "omni-optimal",
+            "peer_review.auto_codex_review": True,
+            "peer_review.tier": "balanced",
+        },
+    },
+    "quota-saver": {
+        "description": "Tight token & quota conservation: 100K warn / 120K auto_spawn, <4-file slices, aggressive RTK compression, flash_lite continuation.",
+        "overrides": {
+            "auto_handoff.enabled": True,
+            "auto_handoff.mode": "auto_spawn",
+            "auto_handoff.warn_tokens": 100_000,
+            "auto_handoff.handoff_tokens": 120_000,
+            "auto_handoff.hard_tokens": 135_000,
+            "auto_handoff.model_policy": "flash_lite",
+            "watchdog.warn_tokens": 100_000,
+            "watchdog.critical_tokens": 120_000,
+            "rtk_compression.enabled": True,
+            "rtk_compression.profile": "aggressive",
+            "rtk_compression.max_lines": 80,
+            "token_governor.preset": "quota-saver",
+            "token_governor.max_files_per_sprint": 4,
+            "token_governor.auto_compact_override": "120K",
+            "token_governor.claude_autocompact_pct": 60,
+            "peer_review.tier": "fast",
+        },
+    },
+    "paranoid-safe": {
+        "description": "High-security review-first mode: warn_only handoffs (no auto-spawn), paranoid guard hooks, MEDIUM risk confirmation, deep peer review.",
+        "overrides": {
+            "auto_handoff.enabled": True,
+            "auto_handoff.mode": "warn_only",
+            "auto_handoff.archive_old": False,
+            "auto_handoff.redact_handoff": True,
+            "guard_hooks.enabled": True,
+            "guard_hooks.strictness": "paranoid",
+            "guard_hooks.risk_threshold": "MEDIUM",
+            "guard_hooks.user_prompt_secret_scan": True,
+            "rules_sync.auto_backup": True,
+            "peer_review.auto_codex_review": True,
+            "peer_review.tier": "deep",
+        },
+    },
+    "deep-research": {
+        "description": "Extended context ceiling for deep architecture audits & multi-file synthesis (250K warn / 300K handoff / 450K hard).",
+        "overrides": {
+            "auto_handoff.enabled": True,
+            "auto_handoff.mode": "auto_spawn",
+            "auto_handoff.warn_tokens": 250_000,
+            "auto_handoff.handoff_tokens": 300_000,
+            "auto_handoff.hard_tokens": 450_000,
+            "auto_handoff.max_chain_depth": 10,
+            "watchdog.warn_tokens": 250_000,
+            "watchdog.critical_tokens": 300_000,
+            "rtk_compression.profile": "lossless",
+            "rtk_compression.max_lines": 200,
+            "token_governor.preset": "deep-research",
+            "token_governor.max_files_per_sprint": 8,
+            "token_governor.auto_compact_override": "500K",
+            "token_governor.claude_autocompact_pct": 83,
+            "peer_review.auto_codex_review": True,
+            "peer_review.tier": "deep",
+        },
+    },
+    "manual-only": {
+        "description": "Opt out of automatic spawning and auto peer review while keeping safety guards and watchdog warnings available.",
+        "overrides": {
+            "auto_handoff.enabled": False,
+            "auto_handoff.mode": "warn_only",
+            "watchdog.auto_stage_handoff": False,
+            "peer_review.auto_codex_review": False,
+        },
+    },
+}
+
+
+def get_config_path(
+    config_path: Optional[Union[str, Path]] = None,
+    *,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Resolve canonical Omni Suite config.json path."""
+    if config_path is not None and str(config_path).strip():
+        return Path(config_path).expanduser()
+    env_cfg = os.environ.get("OMNI_CONFIG_PATH", "").strip()
+    if env_cfg and omni_home is None:
+        return Path(env_cfg).expanduser()
+    base = Path(omni_home).expanduser() if omni_home is not None else get_omni_home()
+    return base / "config.json"
+
+
+def _utc_now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _backup_file(path: Path) -> Optional[str]:
+    if not path.is_file():
+        return None
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    bak = path.with_name(f"{path.name}.{stamp}.bak")
+    idx = 1
+    while bak.exists():
+        bak = path.with_name(f"{path.name}.{stamp}.{idx}.bak")
+        idx += 1
+    shutil.copy2(path, bak)
+    return str(bak)
+
+
+def default_config() -> Dict[str, Any]:
+    """Return a fresh deep copy of the default configuration dictionary."""
+    cfg: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "preset": "omni-default",
+    }
+    for section, fields in CONFIG_SCHEMA.items():
+        cfg[section] = {key: copy.deepcopy(meta["default"]) for key, meta in fields.items()}
+    return cfg
+
+
+def count_schema_options() -> int:
+    """Return total number of configurable schema keys across all categories."""
+    return sum(len(fields) for fields in CONFIG_SCHEMA.values())
+
+
+def list_option_keys() -> List[str]:
+    """Return sorted list of all dotted ``section.key`` option paths."""
+    keys: List[str] = []
+    for section, fields in CONFIG_SCHEMA.items():
+        for key in fields:
+            keys.append(f"{section}.{key}")
+    return keys
+
+
+def get_config_schema() -> Dict[str, Any]:
+    """Return full machine-readable schema metadata for CLI, MCP, and GUI."""
+    return {
+        "ok": True,
+        "schema_version": SCHEMA_VERSION,
+        "categories_count": len(CONFIG_SCHEMA),
+        "options_count": count_schema_options(),
+        "presets_count": len(CONFIG_PRESETS),
+        "presets": {name: {"description": p["description"]} for name, p in CONFIG_PRESETS.items()},
+        "schema": copy.deepcopy(CONFIG_SCHEMA),
+    }
+
+
+def _parse_dotted_key(dotted_key: str) -> Tuple[str, str]:
+    raw = str(dotted_key or "").strip()
+    if "." not in raw:
+        raise ValueError(
+            f"Option key '{dotted_key}' must use dotted 'section.key' syntax. "
+            f"Valid sections: {', '.join(CONFIG_SCHEMA.keys())}"
+        )
+    section, field = raw.split(".", 1)
+    if section not in CONFIG_SCHEMA:
+        raise ValueError(
+            f"Unknown config section '{section}'. Valid sections: {', '.join(CONFIG_SCHEMA.keys())}"
+        )
+    if field not in CONFIG_SCHEMA[section]:
+        valid_fields = ", ".join(CONFIG_SCHEMA[section].keys())
+        raise ValueError(f"Unknown option '{dotted_key}'. Valid keys in '{section}': {valid_fields}")
+    return section, field
+
+
+def _coerce_value(section: str, field: str, raw_value: Any) -> Any:
+    meta = CONFIG_SCHEMA[section][field]
+    typ = meta["type"]
+    dotted = f"{section}.{field}"
+
+    if typ == "bool":
+        if isinstance(raw_value, bool):
+            val: Any = raw_value
+        elif isinstance(raw_value, int) and raw_value in (0, 1):
+            val = bool(raw_value)
+        elif isinstance(raw_value, str):
+            low = raw_value.strip().lower()
+            if low in ("true", "1", "yes", "on", "y"):
+                val = True
+            elif low in ("false", "0", "no", "off", "n"):
+                val = False
+            else:
+                raise ValueError(f"Invalid boolean for '{dotted}': {raw_value!r} (use true/false)")
+        else:
+            raise ValueError(f"Invalid boolean for '{dotted}': {raw_value!r}")
+    elif typ == "int":
+        if isinstance(raw_value, bool):
+            raise ValueError(f"Invalid integer for '{dotted}': {raw_value!r}")
+        try:
+            if isinstance(raw_value, str):
+                cleaned = raw_value.strip().replace("_", "").replace(",", "")
+                val = int(cleaned)
+            else:
+                val = int(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid integer for '{dotted}': {raw_value!r}") from exc
+    elif typ == "float":
+        if isinstance(raw_value, bool):
+            raise ValueError(f"Invalid float for '{dotted}': {raw_value!r}")
+        try:
+            val = float(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid float for '{dotted}': {raw_value!r}") from exc
+    elif typ == "enum":
+        val = str(raw_value).strip()
+        choices = meta.get("choices", [])
+        if val not in choices:
+            # Case-insensitive match helper for convenience (e.g. "high" -> "HIGH")
+            matched = next((c for c in choices if str(c).lower() == val.lower()), None)
+            if matched is not None:
+                val = matched
+            else:
+                raise ValueError(
+                    f"Invalid value {raw_value!r} for '{dotted}'. Allowed: {', '.join(map(str, choices))}"
+                )
+    elif typ == "str":
+        val = "" if raw_value is None else str(raw_value).strip()
+    elif typ == "dict":
+        if isinstance(raw_value, dict):
+            val = copy.deepcopy(raw_value)
+        elif isinstance(raw_value, str):
+            txt = raw_value.strip()
+            if not txt:
+                val = {}
+            else:
+                try:
+                    parsed = json.loads(txt)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"Invalid JSON object for '{dotted}': {exc}") from exc
+                if not isinstance(parsed, dict):
+                    raise ValueError(f"Expected JSON object for '{dotted}', got {type(parsed).__name__}")
+                val = parsed
+        else:
+            raise ValueError(f"Expected dict/JSON object for '{dotted}', got {type(raw_value).__name__}")
+        if dotted == "auto_handoff.per_surface_overrides":
+            val = _validate_surface_overrides(val)
+    else:
+        val = raw_value
+
+    if "min" in meta and val < meta["min"]:
+        raise ValueError(f"Value {val} for '{dotted}' is below minimum {meta['min']}")
+    if "max" in meta and val > meta["max"]:
+        raise ValueError(f"Value {val} for '{dotted}' exceeds maximum {meta['max']}")
+
+    return val
+
+
+def _validate_surface_overrides(overrides: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    cleaned: Dict[str, Dict[str, Any]] = {}
+    allowed_override_keys = {
+        "enabled",
+        "mode",
+        "warn_tokens",
+        "handoff_tokens",
+        "hard_tokens",
+        "cooldown_sec",
+        "max_chain_depth",
+        "model_policy",
+        "custom_model",
+        "archive_old",
+        "clipboard_fallback",
+    }
+    for raw_surface, sub in overrides.items():
+        s_key = _SURFACE_ALIASES.get(str(raw_surface).strip().lower())
+        if s_key is None:
+            raise ValueError(
+                f"Unknown surface '{raw_surface}' in auto_handoff.per_surface_overrides. "
+                f"Supported: {', '.join(SUPPORTED_HANDOFF_SURFACES)}"
+            )
+        if not isinstance(sub, dict):
+            raise ValueError(f"Override for surface '{s_key}' must be an object/dict.")
+        sub_clean: Dict[str, Any] = {}
+        for k, v in sub.items():
+            if k not in allowed_override_keys:
+                raise ValueError(
+                    f"Unsupported surface override key '{k}' for '{s_key}'. "
+                    f"Allowed: {', '.join(sorted(allowed_override_keys))}"
+                )
+            sub_clean[k] = _coerce_value("auto_handoff", k, v)
+        cleaned[s_key] = sub_clean
+    return cleaned
+
+
+def validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate a full config dictionary (types, bounds, enums, and cross-field invariants)."""
+    errors: List[str] = []
+    if not isinstance(cfg, dict):
+        return {"ok": False, "valid": False, "errors": ["Config root must be a JSON object."]}
+
+    normalized = default_config()
+    if "preset" in cfg and isinstance(cfg["preset"], str):
+        normalized["preset"] = cfg["preset"]
+
+    for section, fields in CONFIG_SCHEMA.items():
+        sec_in = cfg.get(section)
+        if sec_in is None:
+            continue
+        if not isinstance(sec_in, dict):
+            errors.append(f"Section '{section}' must be a JSON object.")
+            continue
+        for key, val in sec_in.items():
+            if key not in fields:
+                errors.append(f"Unknown config key '{section}.{key}'.")
+                continue
+            try:
+                normalized[section][key] = _coerce_value(section, key, val)
+            except ValueError as exc:
+                errors.append(str(exc))
+
+    # Cross-field threshold invariants
+    ah = normalized["auto_handoff"]
+    if ah["warn_tokens"] > ah["handoff_tokens"]:
+        errors.append(
+            f"auto_handoff.warn_tokens ({ah['warn_tokens']}) cannot exceed "
+            f"auto_handoff.handoff_tokens ({ah['handoff_tokens']})."
+        )
+    if ah["handoff_tokens"] > ah["hard_tokens"]:
+        errors.append(
+            f"auto_handoff.handoff_tokens ({ah['handoff_tokens']}) cannot exceed "
+            f"auto_handoff.hard_tokens ({ah['hard_tokens']})."
+        )
+    if ah["model_policy"] == "custom" and not ah["custom_model"]:
+        errors.append("auto_handoff.custom_model must be set when auto_handoff.model_policy is 'custom'.")
+
+    # Validate effective per-surface threshold ordering after merging overrides onto global auto_handoff
+    for surf, sub in (ah.get("per_surface_overrides") or {}).items():
+        if not isinstance(sub, dict):
+            continue
+        eff_warn = int(sub.get("warn_tokens", ah["warn_tokens"]))
+        eff_handoff = int(sub.get("handoff_tokens", ah["handoff_tokens"]))
+        eff_hard = int(sub.get("hard_tokens", ah["hard_tokens"]))
+        if eff_warn > eff_handoff:
+            errors.append(
+                f"Surface '{surf}' effective warn_tokens ({eff_warn}) cannot exceed handoff_tokens ({eff_handoff})."
+            )
+        if eff_handoff > eff_hard:
+            errors.append(
+                f"Surface '{surf}' effective handoff_tokens ({eff_handoff}) cannot exceed hard_tokens ({eff_hard})."
+            )
+
+    wd = normalized["watchdog"]
+    if wd["warn_tokens"] > wd["critical_tokens"]:
+        errors.append(
+            f"watchdog.warn_tokens ({wd['warn_tokens']}) cannot exceed "
+            f"watchdog.critical_tokens ({wd['critical_tokens']})."
+        )
+
+    return {
+        "ok": len(errors) == 0,
+        "valid": len(errors) == 0,
+        "errors": errors,
+        "config": normalized,
+    }
+
+
+def load_config(
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    apply_env: bool = True,
+    include_sources: bool = False,
+) -> Dict[str, Any]:
+    """Load merged Omni Suite configuration: defaults -> config.json -> env overrides.
+
+    Fails open on unreadable/corrupt disk JSON by falling back to defaults and recording
+    any load warning rather than crashing hooks or CLI invocations.
+    """
+    path = get_config_path(config_path, omni_home=omni_home)
+    cfg = default_config()
+    sources: Dict[str, str] = {k: "default" for k in list_option_keys()}
+    file_exists = path.is_file()
+    warnings: List[str] = []
+
+    if file_exists:
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(loaded, dict):
+                if isinstance(loaded.get("preset"), str) and loaded["preset"].strip():
+                    cfg["preset"] = loaded["preset"].strip()
+                for section, fields in CONFIG_SCHEMA.items():
+                    sec_data = loaded.get(section)
+                    if not isinstance(sec_data, dict):
+                        continue
+                    for key in fields:
+                        if key in sec_data:
+                            try:
+                                cfg[section][key] = _coerce_value(section, key, sec_data[key])
+                                sources[f"{section}.{key}"] = "file"
+                            except ValueError as exc:
+                                warnings.append(f"Ignored invalid file value for {section}.{key}: {exc}")
+            else:
+                warnings.append(f"Config file {path} is not a JSON object; using defaults.")
+        except Exception as exc:
+            warnings.append(f"Failed to parse config file {path}: {exc}; using defaults.")
+
+    if apply_env:
+        for section, fields in CONFIG_SCHEMA.items():
+            for key, meta in fields.items():
+                env_name = meta.get("env")
+                if not env_name:
+                    continue
+                env_val = os.environ.get(env_name)
+                if env_val is None or not str(env_val).strip():
+                    continue
+                try:
+                    cfg[section][key] = _coerce_value(section, key, env_val)
+                    sources[f"{section}.{key}"] = f"env:{env_name}"
+                except ValueError as exc:
+                    warnings.append(f"Ignored invalid env {env_name}: {exc}")
+
+    # Soft clamp cross-field invariants if env override caused partial drift
+    if cfg["auto_handoff"]["warn_tokens"] > cfg["auto_handoff"]["handoff_tokens"]:
+        cfg["auto_handoff"]["handoff_tokens"] = cfg["auto_handoff"]["warn_tokens"]
+    if cfg["auto_handoff"]["handoff_tokens"] > cfg["auto_handoff"]["hard_tokens"]:
+        cfg["auto_handoff"]["hard_tokens"] = cfg["auto_handoff"]["handoff_tokens"]
+    if cfg["watchdog"]["warn_tokens"] > cfg["watchdog"]["critical_tokens"]:
+        cfg["watchdog"]["critical_tokens"] = cfg["watchdog"]["warn_tokens"]
+
+    if include_sources:
+        return {
+            "ok": True,
+            "config_path": str(path),
+            "file_exists": file_exists,
+            "schema_version": SCHEMA_VERSION,
+            "options_count": count_schema_options(),
+            "preset": cfg.get("preset", "omni-default"),
+            "config": cfg,
+            "sources": sources,
+            "warnings": warnings,
+        }
+    return cfg
+
+
+def save_config(
+    cfg: Dict[str, Any],
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    backup: bool = False,
+) -> Dict[str, Any]:
+    """Validate and atomically persist configuration to disk."""
+    check = validate_config(cfg)
+    if not check["valid"]:
+        raise ValueError("; ".join(check["errors"]))
+    path = get_config_path(config_path, omni_home=omni_home)
+    backup_path = _backup_file(path) if (backup and path.is_file()) else None
+    to_write = dict(check["config"])
+    to_write["schema_version"] = SCHEMA_VERSION
+    to_write["updated_at"] = _utc_now_iso()
+    _atomic_write_json(path, to_write)
+    return {
+        "ok": True,
+        "config_path": str(path),
+        "backup_path": backup_path,
+        "preset": to_write.get("preset", "custom"),
+        "config": to_write,
+    }
+
+
+def get_option(
+    dotted_key: str,
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    apply_env: bool = True,
+) -> Dict[str, Any]:
+    """Retrieve a single option value, schema metadata, and provenance."""
+    section, field = _parse_dotted_key(dotted_key)
+    loaded = load_config(
+        config_path=config_path,
+        omni_home=omni_home,
+        apply_env=apply_env,
+        include_sources=True,
+    )
+    val = loaded["config"][section][field]
+    return {
+        "ok": True,
+        "key": f"{section}.{field}",
+        "value": val,
+        "source": loaded["sources"].get(f"{section}.{field}", "default"),
+        "meta": copy.deepcopy(CONFIG_SCHEMA[section][field]),
+        "config_path": loaded["config_path"],
+    }
+
+
+def set_option(
+    dotted_key: str,
+    raw_value: Any,
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    backup: bool = False,
+) -> Dict[str, Any]:
+    """Validate, coerce, and persist a single dotted option in config.json."""
+    section, field = _parse_dotted_key(dotted_key)
+    coerced = _coerce_value(section, field, raw_value)
+    cfg = load_config(config_path=config_path, omni_home=omni_home, apply_env=False)
+    old_val = cfg[section][field]
+    cfg[section][field] = coerced
+    cfg["preset"] = "custom"
+    saved = save_config(cfg, config_path=config_path, omni_home=omni_home, backup=backup)
+    return {
+        "ok": True,
+        "key": f"{section}.{field}",
+        "old_value": old_val,
+        "value": coerced,
+        "config_path": saved["config_path"],
+        "backup_path": saved["backup_path"],
+    }
+
+
+def set_many_options(
+    updates: Dict[str, Any],
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    backup: bool = True,
+) -> Dict[str, Any]:
+    """Atomically validate and update multiple dotted options in one transaction."""
+    if not isinstance(updates, dict) or not updates:
+        raise ValueError("updates must be a non-empty dict of dotted_key -> value")
+    cfg = load_config(config_path=config_path, omni_home=omni_home, apply_env=False)
+    applied: Dict[str, Any] = {}
+    for dotted_key, raw_value in updates.items():
+        section, field = _parse_dotted_key(dotted_key)
+        coerced = _coerce_value(section, field, raw_value)
+        cfg[section][field] = coerced
+        applied[f"{section}.{field}"] = coerced
+    cfg["preset"] = "custom"
+    saved = save_config(cfg, config_path=config_path, omni_home=omni_home, backup=backup)
+    return {
+        "ok": True,
+        "updated_count": len(applied),
+        "updated": applied,
+        "config_path": saved["config_path"],
+        "backup_path": saved["backup_path"],
+    }
+
+
+def apply_preset(
+    preset_name: str,
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    backup: bool = True,
+) -> Dict[str, Any]:
+    """Apply a named Omni configuration preset cleanly onto defaults and persist."""
+    key = str(preset_name or "").strip().lower()
+    if key not in CONFIG_PRESETS:
+        raise ValueError(f"Unknown config preset '{preset_name}'. Available: {', '.join(CONFIG_PRESETS.keys())}")
+    preset = CONFIG_PRESETS[key]
+    cfg = default_config()
+    cfg["preset"] = key
+    for dotted, val in preset["overrides"].items():
+        section, field = _parse_dotted_key(dotted)
+        cfg[section][field] = _coerce_value(section, field, val)
+    saved = save_config(cfg, config_path=config_path, omni_home=omni_home, backup=backup)
+    return {
+        "ok": True,
+        "preset": key,
+        "description": preset["description"],
+        "config_path": saved["config_path"],
+        "backup_path": saved["backup_path"],
+        "config": saved["config"],
+    }
+
+
+def reset_config(
+    *,
+    section: Optional[str] = None,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    backup: bool = True,
+) -> Dict[str, Any]:
+    """Reset either one section or the entire configuration back to defaults."""
+    if section is not None and str(section).strip():
+        sec = str(section).strip()
+        if sec not in CONFIG_SCHEMA:
+            raise ValueError(f"Unknown config section '{sec}'. Valid: {', '.join(CONFIG_SCHEMA.keys())}")
+        cfg = load_config(config_path=config_path, omni_home=omni_home, apply_env=False)
+        cfg[sec] = copy.deepcopy(default_config()[sec])
+        cfg["preset"] = "custom"
+        saved = save_config(cfg, config_path=config_path, omni_home=omni_home, backup=backup)
+        return {
+            "ok": True,
+            "reset_scope": sec,
+            "config_path": saved["config_path"],
+            "backup_path": saved["backup_path"],
+            "config": saved["config"],
+        }
+    cfg = default_config()
+    saved = save_config(cfg, config_path=config_path, omni_home=omni_home, backup=backup)
+    return {
+        "ok": True,
+        "reset_scope": "all",
+        "config_path": saved["config_path"],
+        "backup_path": saved["backup_path"],
+        "config": saved["config"],
+    }
+
+
+def export_config(
+    output_path: Optional[Union[str, Path]] = None,
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    include_env: bool = False,
+) -> Dict[str, Any]:
+    """Export portable configuration JSON (optionally writing to ``output_path``)."""
+    cfg = load_config(config_path=config_path, omni_home=omni_home, apply_env=include_env)
+    portable: Dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "preset": cfg.get("preset", "omni-default"),
+    }
+    for section in CONFIG_SCHEMA:
+        portable[section] = copy.deepcopy(cfg[section])
+
+    written_path: Optional[str] = None
+    if output_path is not None and str(output_path).strip():
+        dest = Path(output_path).expanduser()
+        _atomic_write_json(dest, portable)
+        written_path = str(dest)
+
+    return {
+        "ok": True,
+        "exported_path": written_path,
+        "schema_version": SCHEMA_VERSION,
+        "options_count": count_schema_options(),
+        "config": portable,
+    }
+
+
+def import_config(
+    source_path: Union[str, Path],
+    *,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+    merge: bool = False,
+    backup: bool = True,
+) -> Dict[str, Any]:
+    """Import and validate configuration from a JSON file."""
+    src = Path(source_path).expanduser()
+    if not src.is_file():
+        raise FileNotFoundError(f"Import file not found: {src}")
+    loaded = json.loads(src.read_text(encoding="utf-8", errors="replace"))
+    if not isinstance(loaded, dict):
+        raise ValueError("Imported config must be a JSON object.")
+
+    if merge:
+        base = load_config(config_path=config_path, omni_home=omni_home, apply_env=False)
+        for section, sec_val in loaded.items():
+            if section in CONFIG_SCHEMA and isinstance(sec_val, dict):
+                for k, v in sec_val.items():
+                    base[section][k] = v
+            elif section == "preset" and isinstance(sec_val, str):
+                base["preset"] = sec_val
+        candidate = base
+    else:
+        candidate = loaded
+
+    saved = save_config(candidate, config_path=config_path, omni_home=omni_home, backup=backup)
+    return {
+        "ok": True,
+        "imported_from": str(src),
+        "merge": bool(merge),
+        "config_path": saved["config_path"],
+        "backup_path": saved["backup_path"],
+        "config": saved["config"],
+    }
+
+
+def resolve_surface_handoff_options(
+    surface: str,
+    *,
+    config: Optional[Dict[str, Any]] = None,
+    config_path: Optional[Union[str, Path]] = None,
+    omni_home: Optional[Union[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Return effective ``auto_handoff`` options for a specific surface with overrides applied."""
+    cfg = config if isinstance(config, dict) else load_config(config_path=config_path, omni_home=omni_home)
+    ah = copy.deepcopy(cfg.get("auto_handoff") or default_config()["auto_handoff"])
+    canon = _SURFACE_ALIASES.get(str(surface or "antigravity").strip().lower(), str(surface or "antigravity").strip().lower())
+    overrides = ah.get("per_surface_overrides")
+    if isinstance(overrides, dict):
+        sub = overrides.get(canon)
+        if isinstance(sub, dict):
+            for k, v in sub.items():
+                ah[k] = v
+    ah["resolved_surface"] = canon
+    return ah
+
+
+def _build_parser(prog: str = "omni-config") -> argparse.ArgumentParser:
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--config-path", default=None, dest="config_path", help="Explicit path to config.json.")
+    shared.add_argument("--omni-home", default=None, dest="omni_home", help="Override $OMNI_HOME directory.")
+    shared.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+    shared.add_argument(
+        "--format",
+        choices=list(interchange.INTERCHANGE_FORMATS),
+        default=None,
+        dest="output_format",
+        help="Emit structured interchange format.",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        parents=[shared],
+        description=f"Omni Suite v{__version__} Unified Configuration Manager ('Options for Absolutely Everything').",
+    )
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_show = sub.add_parser("show", parents=[shared], help="Show active configuration and provenance.")
+    p_show.add_argument("--section", default=None, help="Filter output to a single section.")
+    p_show.add_argument("--no-env", action="store_true", dest="no_env", help="Ignore environment variable overrides.")
+
+    p_get = sub.add_parser("get", parents=[shared], help="Get a single dotted section.key option.")
+    p_get.add_argument("key", help="Dotted option key (e.g. auto_handoff.mode).")
+    p_get.add_argument("--no-env", action="store_true", dest="no_env")
+
+    p_set = sub.add_parser("set", parents=[shared], help="Set a single dotted section.key option.")
+    p_set.add_argument("key", help="Dotted option key (e.g. auto_handoff.handoff_tokens).")
+    p_set.add_argument("value", help="Option value (coerced & validated against schema).")
+
+    p_reset = sub.add_parser("reset", parents=[shared], help="Reset one section or all options to defaults.")
+    p_reset.add_argument("--section", default=None, help="Optional single section to reset.")
+
+    p_preset = sub.add_parser("preset", parents=[shared], help="Apply a named Omni configuration preset.")
+    p_preset.add_argument("name", choices=list(CONFIG_PRESETS.keys()), help="Preset name.")
+
+    sub.add_parser("presets", parents=[shared], help="List all available Omni configuration presets.")
+    sub.add_parser("schema", parents=[shared], help="Dump full option schema with types, bounds, and env vars.")
+
+    p_exp = sub.add_parser("export", parents=[shared], help="Export portable configuration JSON.")
+    p_exp.add_argument("--output", "-o", default=None, dest="output_path", help="Destination file path.")
+    p_exp.add_argument("--include-env", action="store_true", dest="include_env")
+
+    p_imp = sub.add_parser("import", parents=[shared], help="Import and validate configuration from a JSON file.")
+    p_imp.add_argument("source", help="Source JSON file path.")
+    p_imp.add_argument("--merge", action="store_true", help="Merge into existing config instead of replacing.")
+
+    sub.add_parser("validate", parents=[shared], help="Validate active config.json against schema & invariants.")
+    return parser
+
+
+def _emit(payload: Dict[str, Any], *, as_json: bool, output_format: Optional[str]) -> None:
+    if output_format:
+        print(interchange.render_interchange(payload, fmt=output_format))
+    elif as_json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+def main(argv: Optional[Sequence[str]] = None, *, prog: str = "omni-config") -> int:
+    configure_utf8_stdio()
+    parser = _build_parser(prog=prog)
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    sub = args.subcommand or "show"
+
+    try:
+        if sub == "show":
+            res = load_config(
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+                apply_env=not bool(getattr(args, "no_env", False)),
+                include_sources=True,
+            )
+            sec = getattr(args, "section", None)
+            if sec:
+                if sec not in CONFIG_SCHEMA:
+                    raise ValueError(f"Unknown section '{sec}'. Valid: {', '.join(CONFIG_SCHEMA.keys())}")
+                res = {
+                    "ok": True,
+                    "config_path": res["config_path"],
+                    "section": sec,
+                    "values": res["config"][sec],
+                    "sources": {k: v for k, v in res["sources"].items() if k.startswith(f"{sec}.")},
+                }
+        elif sub == "get":
+            res = get_option(
+                args.key,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+                apply_env=not bool(getattr(args, "no_env", False)),
+            )
+        elif sub == "set":
+            res = set_option(
+                args.key,
+                args.value,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+            )
+        elif sub == "reset":
+            res = reset_config(
+                section=args.section,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+            )
+        elif sub == "preset":
+            res = apply_preset(
+                args.name,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+            )
+        elif sub == "presets":
+            res = {
+                "ok": True,
+                "presets": {k: {"description": v["description"], "overrides": v["overrides"]} for k, v in CONFIG_PRESETS.items()},
+            }
+        elif sub == "schema":
+            res = get_config_schema()
+        elif sub == "export":
+            res = export_config(
+                args.output_path,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+                include_env=bool(args.include_env),
+            )
+        elif sub == "import":
+            res = import_config(
+                args.source,
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+                merge=bool(args.merge),
+            )
+        elif sub == "validate":
+            cfg = load_config(config_path=args.config_path, omni_home=args.omni_home, apply_env=True)
+            res = validate_config(cfg)
+            res["config_path"] = str(get_config_path(args.config_path, omni_home=args.omni_home))
+        else:
+            parser.print_help()
+            return 0
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        err = {"ok": False, "error": str(exc)}
+        _emit(err, as_json=bool(args.as_json), output_format=args.output_format)
+        return 1
+
+    _emit(res, as_json=bool(args.as_json), output_format=args.output_format)
+    return 0 if res.get("ok", True) else 1
+
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "SUPPORTED_HANDOFF_MODES",
+    "SUPPORTED_HANDOFF_SURFACES",
+    "CONFIG_SCHEMA",
+    "CONFIG_PRESETS",
+    "get_config_path",
+    "default_config",
+    "count_schema_options",
+    "list_option_keys",
+    "get_config_schema",
+    "validate_config",
+    "load_config",
+    "save_config",
+    "get_option",
+    "set_option",
+    "set_many_options",
+    "apply_preset",
+    "reset_config",
+    "export_config",
+    "import_config",
+    "resolve_surface_handoff_options",
+    "main",
+]
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1618,7 +1618,21 @@ def format_antigravity_protojson(
     except ValueError:
         return {}
 
+    try:
+        from . import config as _omni_config
+
+        cfg = _omni_config.load_config(apply_env=True)
+    except Exception:
+        cfg = {}
+    gh_cfg = cfg.get("guard_hooks") if isinstance(cfg.get("guard_hooks"), dict) else {}
+    if gh_cfg.get("enabled") is False:
+        if canonical in ("PreToolUse", "Stop"):
+            return {"decision": "allow"}
+        return {}
+
     if canonical == "PreToolUse":
+        if gh_cfg.get("pre_tool_enabled") is False:
+            return {"decision": "allow"}
         command = _extract_command_from_payload(data, harness="antigravity")
         cmd_eval = evaluate_command(command, rules=rules)
         if cmd_eval["action"] == "block":
@@ -1627,13 +1641,16 @@ def format_antigravity_protojson(
             return {"decision": "deny", "reason": reason_text}
 
         if command.strip():
+            risk_threshold = str(gh_cfg.get("risk_threshold") or "HIGH").upper()
+            if risk_threshold not in ("LOW", "MEDIUM", "HIGH"):
+                risk_threshold = "HIGH"
             risk_eval = analyze_command_risk(
                 command,
                 policy="confirm_risky",
-                threshold="HIGH",
+                threshold=risk_threshold,
                 confirm_unknown=False,
             )
-            if risk_eval.get("risk") == "HIGH" and risk_eval.get("decision") in ("confirm", "block"):
+            if risk_eval.get("decision") in ("confirm", "block"):
                 return {
                     "decision": "ask",
                     "reason": str(risk_eval.get("rationale") or "High-risk command requires confirmation."),
@@ -1645,6 +1662,8 @@ def format_antigravity_protojson(
         return {}
 
     if canonical == "PreInvocation":
+        if gh_cfg.get("pre_invocation_enabled") is False:
+            return {}
         try:
             inv_num = int(data.get("invocationNum", 0))
         except (TypeError, ValueError):
@@ -1656,12 +1675,20 @@ def format_antigravity_protojson(
         if not isinstance(transcript_raw, str) or not transcript_raw.strip():
             return {}
 
-        tokens = _read_transcript_tail_tokens(transcript_raw, max_bytes=_TRANSCRIPT_TAIL_MAX_BYTES)
-        effective_warn = _resolve_warn_tokens(warn_tokens)
-        if tokens is None or tokens < effective_warn:
+        wd_cfg = cfg.get("watchdog") if isinstance(cfg.get("watchdog"), dict) else {}
+        tail_bytes = int(wd_cfg.get("tail_bytes") or _TRANSCRIPT_TAIL_MAX_BYTES)
+        tokens = _read_transcript_tail_tokens(transcript_raw, max_bytes=tail_bytes)
+        ah_cfg = cfg.get("auto_handoff") if isinstance(cfg.get("auto_handoff"), dict) else {}
+
+        cfg_warn = int(wd_cfg.get("critical_tokens") or warn_tokens)
+        effective_warn = _resolve_warn_tokens(warn_tokens if warn_tokens != 180000 else cfg_warn)
+        handoff_tokens = int(ah_cfg.get("handoff_tokens") or effective_warn)
+        trigger_floor = min(effective_warn, handoff_tokens)
+        if tokens is None or tokens < trigger_floor:
             return {}
 
-        bucket = tokens // _CONTEXT_BUCKET_SIZE
+        bucket_size = max(5_000, int(wd_cfg.get("bucket_size_tokens") or _CONTEXT_BUCKET_SIZE))
+        bucket = tokens // bucket_size
         convo_id = str(
             data.get("conversationId")
             or data.get("conversation_id")
@@ -1691,14 +1718,26 @@ def format_antigravity_protojson(
 
         prev_entry = conversations.get(convo_id)
         prev_bucket = prev_entry.get("last_bucket") if isinstance(prev_entry, dict) else None
-        if isinstance(prev_bucket, int) and prev_bucket >= bucket:
+        prev_handoff_attempted = bool(prev_entry.get("handoff_attempted", False)) if isinstance(prev_entry, dict) else False
+
+        ah_enabled = bool(ah_cfg.get("enabled", True))
+        ah_mode = str(ah_cfg.get("mode") or "auto_spawn").strip().lower()
+        needs_handoff_now = bool(
+            ah_enabled
+            and ah_mode not in ("off", "warn_only")
+            and tokens >= handoff_tokens
+            and not prev_handoff_attempted
+        )
+        already_warned_bucket = isinstance(prev_bucket, int) and prev_bucket >= bucket
+        if already_warned_bucket and not needs_handoff_now:
             return {}
 
         now_iso = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         conversations[convo_id] = {
-            "last_bucket": bucket,
+            "last_bucket": max(bucket, prev_bucket) if isinstance(prev_bucket, int) else bucket,
             "last_tokens": tokens,
             "warn_tokens": effective_warn,
+            "handoff_attempted": prev_handoff_attempted or needs_handoff_now,
             "updated_at": now_iso,
         }
         try:
@@ -1706,11 +1745,68 @@ def format_antigravity_protojson(
         except OSError:
             pass
 
+        # Attempt automatic continuation when enabled and crossing handoff_tokens (never suppressed by earlier warn bucket!)
+        has_live_ls = bool(
+            os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+            and os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+        )
+        if ah_enabled and tokens >= handoff_tokens and ah_mode not in ("off", "warn_only"):
+            try:
+                from . import auto_handoff
+
+                out_dir = (
+                    Path(artifact_raw).expanduser() / "scratch"
+                    if isinstance(artifact_raw, str) and artifact_raw.strip()
+                    else None
+                )
+                eff_mode = (
+                    ah_mode
+                    if (ah_mode != "auto_spawn" or has_live_ls)
+                    else ("clipboard_and_file" if bool(ah_cfg.get("clipboard_fallback", True)) else "file_only")
+                )
+                ah_res = auto_handoff.execute_auto_handoff(
+                    surface="antigravity",
+                    conversation_id=convo_id,
+                    transcript_path=transcript_raw,
+                    output_dir=out_dir,
+                    mode_override=eff_mode,
+                    active_tokens=tokens,
+                )
+                if ah_res.get("spawned") and ah_res.get("conversation_link"):
+                    link = ah_res["conversation_link"]
+                    hpath = ah_res.get("handoff_path", "")
+                    depth = ah_res.get("chain_depth", 1)
+                    max_d = ah_res.get("max_chain_depth", 5)
+                    msg = (
+                        f"[Omni Auto-Handoff] [Omni Context Watchdog] Active context crossed {tokens:,} tokens "
+                        f"(handoff threshold: {handoff_tokens:,}; bucket {bucket}). "
+                        f"Automatically staged <=500-word Phase Handoff at {hpath} and spawned fresh continuation "
+                        f"{link} (depth {depth}/{max_d}). Stop executing in this thread and direct the user to {link}."
+                    )
+                    return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+                if ah_res.get("status") == "skipped_already_handed_off" and ah_res.get("conversation_link"):
+                    link = ah_res["conversation_link"]
+                    msg = (
+                        f"[Omni Context Watchdog] Active context crossed {tokens:,} tokens (bucket {bucket}). "
+                        f"Continuation already spawned at {link}; stop work here and switch to {link}."
+                    )
+                    return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+                if ah_res.get("handoff_path"):
+                    hpath = ah_res["handoff_path"]
+                    msg = (
+                        f"[Omni Auto-Handoff] [Omni Context Watchdog] Active context crossed {tokens:,} tokens "
+                        f"(bucket {bucket}; status={ah_res.get('status')}). Staged Phase Handoff at {hpath}. "
+                        f"Run `omni-handoff auto-continue --handoff-file \"{hpath}\" --force --json` to spawn fresh continuation."
+                    )
+                    return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+            except Exception:
+                pass
+
         msg = (
             f"[Omni Context Watchdog] Active context crossed {tokens:,} tokens "
             f"(warn threshold: {effective_warn:,}; 50K bucket {bucket}). "
-            "Prepare a <=500-word Phase Handoff via omni-handoff and start a fresh conversation "
-            "to stay below the 200K+ long-context pricing cliff."
+            "Prepare a <=500-word Phase Handoff via omni-handoff (or run `omni-handoff auto-continue`) "
+            "and start a fresh conversation to stay below the 200K+ long-context pricing cliff."
         )
         return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 

@@ -412,13 +412,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "omni_session_handoff",
-        "description": "Generate or validate immutable <=500-word 6-section phase handoffs, evaluate the cache-TTL quota governor, compute Omni-Adaptive multi-harness policies, or configure AGY/Claude auto-compact presets (create, governor, adaptive, compact_threshold, validate).",
+        "description": "Generate or validate immutable <=500-word 6-section phase handoffs, auto-spawn/dispatch multi-surface continuations with anti-loop guards, evaluate the cache-TTL quota governor, compute Omni-Adaptive multi-harness policies, or configure AGY/Claude auto-compact presets (create, auto_continue, history, unlock, governor, adaptive, compact_threshold, validate).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "governor", "adaptive", "compact_threshold", "validate"],
+                    "enum": ["create", "auto_continue", "history", "unlock", "governor", "adaptive", "compact_threshold", "validate"],
                     "default": "governor",
                 },
                 "params": {"type": "object", "default": {}},
@@ -712,15 +712,32 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "omni_surface_wire",
         "description": (
             "Cross-surface auto-wiring, 9-surface discovery, discipline rule sync, context/swarm "
-            "watchdog, and 5-client lifecycle hook installer "
-            "(discover | wire_all | sync_rules | watchdog | install_hooks)."
+            "watchdog, 5-client lifecycle hook installer, and unified Omni 'Options for Absolutely Everything' "
+            "configuration manager "
+            "(discover | wire_all | sync_rules | watchdog | install_hooks | config_show | config_get | "
+            "config_set | config_reset | config_preset | config_schema | config_export | config_import | config_validate)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["discover", "wire_all", "sync_rules", "watchdog", "install_hooks"],
+                    "enum": [
+                        "discover",
+                        "wire_all",
+                        "sync_rules",
+                        "watchdog",
+                        "install_hooks",
+                        "config_show",
+                        "config_get",
+                        "config_set",
+                        "config_reset",
+                        "config_preset",
+                        "config_schema",
+                        "config_export",
+                        "config_import",
+                        "config_validate",
+                    ],
                     "default": "discover",
                 },
                 "params": {"type": "object", "default": {}},
@@ -1187,6 +1204,47 @@ class OmniHarnessServer:
                 if not target_path:
                     return {"ok": False, "error": "path is required for omni_session_handoff action='validate'"}
                 return handoff.validate_handoff_file(target_path)
+
+            if action == "auto_continue":
+                from . import auto_handoff
+
+                return auto_handoff.execute_auto_handoff(
+                    surface=str(merged.get("surface") or "antigravity"),
+                    conversation_id=merged.get("conversation_id"),
+                    transcript_path=merged.get("transcript_path") or merged.get("transcript"),
+                    handoff_file=merged.get("handoff_file"),
+                    goal=merged.get("goal"),
+                    completed_phase=merged.get("completed_phase"),
+                    next_step=merged.get("next_step"),
+                    workspace=merged.get("workspace"),
+                    output_dir=merged.get("output_dir"),
+                    title=merged.get("title"),
+                    mode_override=merged.get("mode_override") or merged.get("mode"),
+                    active_tokens=int(merged["active_tokens"]) if merged.get("active_tokens") is not None else None,
+                    chain_depth=int(merged["chain_depth"]) if merged.get("chain_depth") is not None else None,
+                    force=bool(merged.get("force", False)),
+                    dry_run=bool(merged.get("dry_run", False)),
+                    config_path=merged.get("config_path"),
+                    omni_home=merged.get("omni_home") or self.engine.omni_home,
+                )
+
+            if action == "history":
+                from . import auto_handoff
+
+                return auto_handoff.list_handoff_history(
+                    limit=int(merged.get("limit", 25)),
+                    omni_home=merged.get("omni_home") or self.engine.omni_home,
+                )
+
+            if action == "unlock":
+                from . import auto_handoff
+
+                return auto_handoff.clear_handoff_lock(
+                    conversation_id=merged.get("conversation_id"),
+                    clear_all=bool(merged.get("clear_all", False)),
+                    reset_cooldown=bool(merged.get("reset_cooldown", False)),
+                    omni_home=merged.get("omni_home") or self.engine.omni_home,
+                )
 
         except (ValueError, FileExistsError, FileNotFoundError) as exc:
             return {"ok": False, "error": str(exc)}
@@ -1697,6 +1755,61 @@ class OmniHarnessServer:
                     all_events=bool(merged.get("all_events", True)),
                     hook_command_override=merged.get("hook_command_override"),
                 )
+
+            if action.startswith("config_"):
+                from . import config as omni_config
+
+                cfg_path = merged.get("config_path")
+                if action == "config_show":
+                    return omni_config.load_config(
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                        apply_env=bool(merged.get("apply_env", True)),
+                        include_sources=True,
+                    )
+                if action == "config_get":
+                    key = str(merged.get("key") or "").strip()
+                    if not key:
+                        return {"ok": False, "error": "key is required for action='config_get'"}
+                    return omni_config.get_option(key, config_path=cfg_path, omni_home=omni_home)
+                if action == "config_set":
+                    key = str(merged.get("key") or "").strip()
+                    if not key or "value" not in merged:
+                        return {"ok": False, "error": "key and value are required for action='config_set'"}
+                    return omni_config.set_option(key, merged.get("value"), config_path=cfg_path, omni_home=omni_home)
+                if action == "config_reset":
+                    return omni_config.reset_config(
+                        section=merged.get("section"),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                    )
+                if action == "config_preset":
+                    pname = str(merged.get("preset") or merged.get("name") or "").strip()
+                    if not pname:
+                        return {"ok": False, "error": "preset is required for action='config_preset'"}
+                    return omni_config.apply_preset(pname, config_path=cfg_path, omni_home=omni_home)
+                if action == "config_schema":
+                    return omni_config.get_config_schema()
+                if action == "config_export":
+                    return omni_config.export_config(
+                        merged.get("output_path"),
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                        include_env=bool(merged.get("include_env", False)),
+                    )
+                if action == "config_import":
+                    src = str(merged.get("source_path") or merged.get("path") or "").strip()
+                    if not src:
+                        return {"ok": False, "error": "source_path is required for action='config_import'"}
+                    return omni_config.import_config(
+                        src,
+                        config_path=cfg_path,
+                        omni_home=omni_home,
+                        merge=bool(merged.get("merge", False)),
+                    )
+                if action == "config_validate":
+                    loaded_cfg = omni_config.load_config(config_path=cfg_path, omni_home=omni_home, apply_env=True)
+                    return omni_config.validate_config(loaded_cfg)
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 

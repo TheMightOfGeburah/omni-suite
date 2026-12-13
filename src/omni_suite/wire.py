@@ -187,9 +187,9 @@ def render_discipline_rules() -> str:
             "   - Route noisy builds, test suites, diffs, and log scans through `omni-run` (CLI) or `omni_execute_command` (MCP) with lossless output compression enabled so ANSI codes, progress bars, and duplicate lines do not inflate context.",
             "   - Keep file reads sliced to needed line ranges and let `omni-tokens` telemetry track token savings across runs.",
             "",
-            "2. **150K-180K Desktop/IDE Phase Handoff Ceiling**",
+            "2. **150K-180K Desktop/IDE Auto-Handoff Ceiling**",
             "   - Treat **150K tokens** as the active session target cap and **180K tokens** as the hard phase handoff boundary to stay strictly below the 200K+ 2x long-context pricing cliff.",
-            "   - Before crossing 180K (or when the PreInvocation context watchdog triggers), generate an immutable <=500-word 6-section Phase Handoff via `omni-handoff` / `omni_session_handoff` and open a fresh conversation.",
+            "   - When `auto_handoff.enabled` is active in `~/.omni-suite/config.json`, crossing 180K automatically stages an immutable <=500-word Phase Handoff and spawns a fresh continuation (clickable `conversation://<new-id>` link on Antigravity; configurable `auto_spawn|spawn_terminal|clipboard_and_file|file_only|warn_only|off` across surfaces) with idempotency locks, cooldowns, and chain-depth guards. Customize any setting via `omni-wire config show|get|set|preset`.",
             "   - Mark completed files `[settled]` in the handoff and do not re-read them unless actively editing.",
             "",
             "3. **~5-Minute Warm-Cache Sprint Discipline**",
@@ -1332,8 +1332,22 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+
+    # Delegate `omni-wire config ...` cleanly to omni_suite.config CLI
+    if raw_argv and raw_argv[0] == "config":
+        from . import config as omni_config
+
+        return omni_config.main(raw_argv[1:], prog="omni-wire config")
+
+    # Delegate `omni-wire handoff ...` cleanly to omni_suite.handoff CLI
+    if raw_argv and raw_argv[0] == "handoff":
+        from . import handoff as omni_handoff
+
+        return omni_handoff.main(raw_argv[1:])
+
     parser = _build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw_argv)
 
     if not args.command:
         parser.print_help()

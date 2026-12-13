@@ -4,6 +4,22 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-13
+
+### Added
+- **Unified 'Options for Absolutely Everything' Configuration System (`omni_suite.config`, `omni-config`, `omni-wire config` — 29 Modules, 21 CLIs)**: Pure Python `>=3.10` standard library configuration engine managing `$OMNI_HOME/config.json` (default `~/.omni-suite/config.json`) with:
+  - **10 Typed Categories & Full Schema Introspection**: `auto_handoff`, `watchdog`, `rtk_compression`, `guard_hooks`, `rules_sync`, `mcp_parity`, `swarm`, `token_governor`, `peer_review`, and `ui_and_cli` with per-key type coercion, bounds/enum validation, cross-field threshold invariant checks (`warn_tokens <= handoff_tokens <= hard_tokens`), environment variable overlays with provenance tracking (`default | file | env:<VAR>`), per-surface handoff overrides, atomic writes, timestamped backups, and portable `export` / `import`.
+  - **6 Named Configuration Presets**: `omni-default`, `omni-autonomous`, `quota-saver`, `paranoid-safe`, `deep-research`, and `manual-only`.
+  - **CLI & MCP Parity**: Exposed via standalone `omni-config show|get|set|reset|preset|presets|schema|export|import|validate`, delegated `omni-wire config ...`, and `omni-harness`'s `omni_surface_wire` tool (`config_*` actions, preserving the `32`-tool harness / `84` native MCP tool budget).
+- **Universal Omni Auto-Handoff Engine (`omni_suite.auto_handoff`, `omni-handoff auto-continue|history|unlock`)**:
+  - **Zero-Copy-Paste Antigravity Continuation**: Calls local `ConversationService/CreateConversation` over loopback Connect HTTP+JSON (preserving `projectId`, tags, model policy, and optional parent archival via `UpdateConversation`), returning clickable `conversation://<new-id>` links and receipts while gracefully falling back to `clipboard_and_file` / `file_only` if unavailable.
+  - **Anti-Loop Defense-in-Depth**: Atomic `O_EXCL` per-conversation idempotency locks (`$OMNI_HOME/state/handoffs/locks/`), global spawn cooldowns (`cooldown_sec`), `max_chain_depth` enforcement (clean degradation to `file_only` when cap is reached), loopback host enforcement, and bounded `<=64 KB` redacted transcript extraction.
+  - **Multi-Surface Continuation Backends**: Configurable `auto_spawn`, `spawn_terminal`, `clipboard_and_file`, `file_only`, `warn_only`, and `off` modes across `antigravity`, `claude-code`, `codex`, `gemini-cli`, `cursor`, and `opencode`.
+  - **Strict `PreInvocation` Protojson Auto-Handoff Integration (`omni_suite.guard`)**: Reads unified `config.json` to respect guard/watchdog/auto-handoff toggles and automatically stages & spawns fresh continuations with clickable `conversation://<new-id>` links while preserving strict Antigravity protojson and bucket debouncing.
+- **7-Tab PySide6 Control Center (`omni-gui`), Doctor v2.0.0 & Tests**:
+  - Added **Tab 7 (`7. Omni Options & Auto-Handoff`)** to `omni-gui` featuring preset switcher, category + search filter across all schema options, inline option editor with live validation/persistence, portable JSON export, and Auto-Handoff dry-run tester & history viewer.
+  - Updated `omni-doctor` (`version="2.0.0"`, `21` CLIs adding `omni-config`, `config_options_count`, `config_presets_count`, `auto_handoff_status`), `render_discipline_rules()`, and added `tests/test_config_and_auto_handoff_v20.py`.
+
 ## [1.9.1] - 2026-12-13
 
 ### Fixed

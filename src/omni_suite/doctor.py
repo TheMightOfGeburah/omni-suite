@@ -49,6 +49,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-parity",
     "omni-auto",
     "omni-wire",
+    "omni-config",
     "omni-gui",
 )
 
@@ -88,6 +89,44 @@ def _count_interchange_formats() -> int:
     except Exception:
         pass
     return 5
+
+
+def _count_config_options() -> int:
+    try:
+        from . import config as omni_config
+
+        return int(omni_config.count_schema_options())
+    except Exception:
+        return 0
+
+
+def _count_config_presets() -> int:
+    try:
+        from . import config as omni_config
+
+        return len(omni_config.CONFIG_PRESETS)
+    except Exception:
+        return 0
+
+
+def _inspect_auto_handoff_status(omni_home: Path) -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        loaded = omni_config.load_config(omni_home=omni_home, apply_env=True, include_sources=True)
+        ah = loaded["config"].get("auto_handoff", {})
+        return {
+            "enabled": bool(ah.get("enabled", True)),
+            "mode": str(ah.get("mode", "auto_spawn")),
+            "warn_tokens": int(ah.get("warn_tokens", 150_000)),
+            "handoff_tokens": int(ah.get("handoff_tokens", 180_000)),
+            "hard_tokens": int(ah.get("hard_tokens", 195_000)),
+            "preset": str(loaded.get("preset", "omni-default")),
+            "config_path": loaded.get("config_path"),
+            "config_exists": bool(loaded.get("file_exists", False)),
+        }
+    except Exception as exc:
+        return {"enabled": False, "mode": "unavailable", "error": str(exc)}
 
 
 def _count_guard_rules() -> int:
@@ -500,6 +539,9 @@ def run_doctor(
         "automation_engine_ready": automation_engine_ready,
         "surfaces_discovered_count": surfaces_discovered_count,
         "watchdog_ready": watchdog_ready,
+        "config_options_count": _count_config_options(),
+        "config_presets_count": _count_config_presets(),
+        "auto_handoff_status": _inspect_auto_handoff_status(omni_home),
         "prompt_patterns_count": prompt_patterns_count,
         "improvement_library_lessons": improvement_library_lessons,
         "harness_tools_count": harness_tools_count,

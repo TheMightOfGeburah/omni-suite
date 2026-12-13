@@ -27,6 +27,7 @@ TAB_TITLES = (
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
     "6. Skills (41), Catalog, Parity, Auto, Wire & Guard",
+    "7. Omni Options & Auto-Handoff",
 )
 
 DARK_STYLESHEET = """
@@ -936,6 +937,89 @@ def _summarize_parity_counts(res: Dict[str, Any]) -> Dict[str, int]:
     return counts
 
 
+def _safe_load_omni_config() -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        loaded = omni_config.load_config(apply_env=True, include_sources=True)
+        schema = omni_config.get_config_schema()
+        return {
+            "ok": True,
+            "config_path": loaded.get("config_path"),
+            "preset": loaded.get("preset", "omni-default"),
+            "options_count": schema.get("options_count", 0),
+            "presets_count": schema.get("presets_count", 0),
+            "presets": list(omni_config.CONFIG_PRESETS.keys()),
+            "categories": list(omni_config.CONFIG_SCHEMA.keys()),
+            "config": loaded.get("config", {}),
+            "sources": loaded.get("sources", {}),
+            "schema": schema.get("schema", {}),
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"config unavailable: {exc}", "options_count": 0, "presets_count": 0}
+
+
+def _safe_set_omni_option(dotted_key: str, raw_value: str) -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        return omni_config.set_option(dotted_key, raw_value)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_apply_omni_preset(preset_name: str) -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        return omni_config.apply_preset(preset_name)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_reset_omni_config(section: Optional[str] = None) -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        return omni_config.reset_config(section=section)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_export_omni_config() -> Dict[str, Any]:
+    try:
+        from . import config as omni_config
+
+        return omni_config.export_config()
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_auto_handoff_dry_run(surface: str = "antigravity", mode: Optional[str] = None) -> Dict[str, Any]:
+    try:
+        from . import auto_handoff
+
+        return auto_handoff.execute_auto_handoff(
+            surface=surface,
+            mode_override=mode or None,
+            goal="GUI dry-run auto-handoff verification",
+            next_step="Continue active slice cleanly in fresh session",
+            active_tokens=185_000,
+            dry_run=True,
+        )
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _safe_handoff_history() -> Dict[str, Any]:
+    try:
+        from . import auto_handoff
+
+        return auto_handoff.list_handoff_history(limit=25)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def _build_control_center_class() -> type:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import (
@@ -1005,6 +1089,7 @@ def _build_control_center_class() -> type:
             self.tabs.addTab(self._build_tab_providers_bridge(), TAB_TITLES[3])
             self.tabs.addTab(self._build_tab_senses(), TAB_TITLES[4])
             self.tabs.addTab(self._build_tab_skills_catalog_guard(), TAB_TITLES[5])
+            self.tabs.addTab(self._build_tab_omni_options(), TAB_TITLES[6])
             root_layout.addWidget(self.tabs, 1)
 
             self.setCentralWidget(central)
@@ -2128,6 +2213,222 @@ def _build_control_center_class() -> type:
             self.refresh_tab_skills_catalog_guard()
 
         # ------------------------------------------------------------------
+        # Tab 7: Omni Options ("Options for Absolutely Everything") & Auto-Handoff
+        # ------------------------------------------------------------------
+        def _build_tab_omni_options(self) -> QWidget:
+            widget = QWidget()
+            layout = QVBoxLayout(widget)
+
+            top_group = QGroupBox("Unified Omni Configuration (~/.omni-suite/config.json) & Presets")
+            top_layout = QVBoxLayout(top_group)
+
+            self.options_banner_lbl = QLabel("Loading Omni configuration schema...")
+            self.options_banner_lbl.setWordWrap(True)
+            top_layout.addWidget(self.options_banner_lbl)
+
+            preset_bar = QHBoxLayout()
+            preset_bar.addWidget(QLabel("Preset:"))
+            self.options_preset_combo = QComboBox()
+            for pname in ("omni-default", "omni-autonomous", "quota-saver", "paranoid-safe", "deep-research", "manual-only"):
+                self.options_preset_combo.addItem(pname)
+            preset_bar.addWidget(self.options_preset_combo)
+
+            self.options_apply_preset_btn = QPushButton("Apply Preset")
+            self.options_apply_preset_btn.clicked.connect(self._on_apply_omni_preset)
+            preset_bar.addWidget(self.options_apply_preset_btn)
+
+            self.options_reset_btn = QPushButton("Reset All Defaults")
+            self.options_reset_btn.clicked.connect(self._on_reset_omni_config)
+            preset_bar.addWidget(self.options_reset_btn)
+
+            self.options_export_btn = QPushButton("Export Portable JSON")
+            self.options_export_btn.clicked.connect(self._on_export_omni_config)
+            preset_bar.addWidget(self.options_export_btn)
+            preset_bar.addStretch(1)
+            top_layout.addLayout(preset_bar)
+
+            filter_bar = QHBoxLayout()
+            filter_bar.addWidget(QLabel("Category:"))
+            self.options_cat_combo = QComboBox()
+            self.options_cat_combo.addItem("all")
+            self.options_cat_combo.currentTextChanged.connect(lambda _: self._populate_options_table())
+            filter_bar.addWidget(self.options_cat_combo)
+
+            self.options_search_input = QLineEdit()
+            self.options_search_input.setPlaceholderText("Filter all options by key or description...")
+            self.options_search_input.textChanged.connect(lambda _: self._populate_options_table())
+            filter_bar.addWidget(self.options_search_input, 1)
+            top_layout.addLayout(filter_bar)
+
+            self.options_table = QTableWidget(0, 5)
+            self.options_table.setHorizontalHeaderLabels(["Option Key", "Value", "Type / Choices", "Source", "Description"])
+            self.options_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+            self.options_table.setAlternatingRowColors(True)
+            self.options_table.cellClicked.connect(self._on_option_row_selected)
+            top_layout.addWidget(self.options_table, 1)
+
+            edit_bar = QHBoxLayout()
+            edit_bar.addWidget(QLabel("Edit Key:"))
+            self.option_key_input = QLineEdit()
+            self.option_key_input.setPlaceholderText("e.g. auto_handoff.handoff_tokens")
+            edit_bar.addWidget(self.option_key_input, 1)
+
+            edit_bar.addWidget(QLabel("Value:"))
+            self.option_val_input = QLineEdit()
+            self.option_val_input.setPlaceholderText("e.g. 180000, true, auto_spawn")
+            self.option_val_input.returnPressed.connect(self._on_set_omni_option)
+            edit_bar.addWidget(self.option_val_input, 1)
+
+            self.option_set_btn = QPushButton("Save Option")
+            self.option_set_btn.clicked.connect(self._on_set_omni_option)
+            edit_bar.addWidget(self.option_set_btn)
+            top_layout.addLayout(edit_bar)
+
+            layout.addWidget(top_group, 3)
+
+            ah_group = QGroupBox("Universal Auto-Handoff Tester & Ledger (Zero-Copy-Paste Continuation)")
+            ah_layout = QVBoxLayout(ah_group)
+            ah_bar = QHBoxLayout()
+            ah_bar.addWidget(QLabel("Surface:"))
+            self.handoff_surface_combo = QComboBox()
+            for sname in ("antigravity", "claude-code", "codex", "gemini-cli", "cursor", "opencode"):
+                self.handoff_surface_combo.addItem(sname)
+            ah_bar.addWidget(self.handoff_surface_combo)
+
+            ah_bar.addWidget(QLabel("Mode:"))
+            self.handoff_mode_combo = QComboBox()
+            for mname in ("auto_spawn", "spawn_terminal", "clipboard_and_file", "file_only", "warn_only", "off"):
+                self.handoff_mode_combo.addItem(mname)
+            ah_bar.addWidget(self.handoff_mode_combo)
+
+            self.handoff_dry_btn = QPushButton("Dry-Run Auto-Handoff")
+            self.handoff_dry_btn.clicked.connect(self._on_auto_handoff_dry_run)
+            ah_bar.addWidget(self.handoff_dry_btn)
+
+            self.handoff_history_btn = QPushButton("View Handoff History")
+            self.handoff_history_btn.clicked.connect(self._on_view_handoff_history)
+            ah_bar.addWidget(self.handoff_history_btn)
+            ah_bar.addStretch(1)
+            ah_layout.addLayout(ah_bar)
+
+            self.options_output = QPlainTextEdit()
+            self.options_output.setReadOnly(True)
+            self.options_output.setMaximumHeight(150)
+            self.options_output.setPlaceholderText("Config updates, portable export JSON, or auto-handoff dry-run receipts...")
+            ah_layout.addWidget(self.options_output, 1)
+            layout.addWidget(ah_group, 2)
+
+            self._cached_options_data: Dict[str, Any] = {}
+            return widget
+
+        def _populate_options_table(self) -> None:
+            data = self._cached_options_data or {}
+            schema = data.get("schema") or {}
+            cfg = data.get("config") or {}
+            sources = data.get("sources") or {}
+            cat_filter = self.options_cat_combo.currentText().strip() if hasattr(self, "options_cat_combo") else "all"
+            query = self.options_search_input.text().strip().lower() if hasattr(self, "options_search_input") else ""
+
+            rows: List[tuple[str, str, str, str, str]] = []
+            for section, fields in schema.items():
+                if cat_filter and cat_filter != "all" and section != cat_filter:
+                    continue
+                sec_vals = cfg.get(section) or {}
+                for field, meta in fields.items():
+                    dotted = f"{section}.{field}"
+                    desc = str(meta.get("description", ""))
+                    if query and query not in dotted.lower() and query not in desc.lower():
+                        continue
+                    val = sec_vals.get(field, meta.get("default"))
+                    val_str = json.dumps(val, ensure_ascii=False) if isinstance(val, (dict, list)) else str(val)
+                    typ = str(meta.get("type", "str"))
+                    if meta.get("choices"):
+                        typ = f"{typ}: {'|'.join(map(str, meta['choices']))}"
+                    elif "min" in meta or "max" in meta:
+                        typ = f"{typ} [{meta.get('min', '')}..{meta.get('max', '')}]"
+                    src = str(sources.get(dotted, "default"))
+                    rows.append((dotted, val_str, typ, src, desc))
+
+            self.options_table.setRowCount(len(rows))
+            for r_idx, (k, v, t, s, d) in enumerate(rows):
+                self.options_table.setItem(r_idx, 0, QTableWidgetItem(k))
+                self.options_table.setItem(r_idx, 1, QTableWidgetItem(v))
+                self.options_table.setItem(r_idx, 2, QTableWidgetItem(t))
+                self.options_table.setItem(r_idx, 3, QTableWidgetItem(s))
+                self.options_table.setItem(r_idx, 4, QTableWidgetItem(d))
+
+        def _on_option_row_selected(self, row: int, _col: int) -> None:
+            k_item = self.options_table.item(row, 0)
+            v_item = self.options_table.item(row, 1)
+            if k_item is not None:
+                self.option_key_input.setText(k_item.text())
+            if v_item is not None:
+                self.option_val_input.setText(v_item.text())
+
+        def _on_set_omni_option(self) -> None:
+            key = self.option_key_input.text().strip()
+            val = self.option_val_input.text().strip()
+            if not key:
+                return
+            res = _safe_set_omni_option(key, val)
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.refresh_tab_omni_options()
+
+        def _on_apply_omni_preset(self) -> None:
+            pname = self.options_preset_combo.currentText().strip()
+            res = _safe_apply_omni_preset(pname)
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.refresh_tab_omni_options()
+
+        def _on_reset_omni_config(self) -> None:
+            res = _safe_reset_omni_config()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+            if res.get("ok"):
+                self.refresh_tab_omni_options()
+
+        def _on_export_omni_config(self) -> None:
+            res = _safe_export_omni_config()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_auto_handoff_dry_run(self) -> None:
+            surf = self.handoff_surface_combo.currentText().strip()
+            mode = self.handoff_mode_combo.currentText().strip()
+            res = _safe_auto_handoff_dry_run(surface=surf, mode=mode)
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def _on_view_handoff_history(self) -> None:
+            res = _safe_handoff_history()
+            self.options_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
+
+        def refresh_tab_omni_options(self) -> None:
+            data = _safe_load_omni_config()
+            self._cached_options_data = data
+            opts_cnt = int(data.get("options_count", 0))
+            presets_cnt = int(data.get("presets_count", 0))
+            cfg = data.get("config") or {}
+            ah = cfg.get("auto_handoff") or {}
+            self._last_state["config_options_count"] = opts_cnt
+            self._last_state["config_presets_count"] = presets_cnt
+            self._last_state["auto_handoff_enabled"] = bool(ah.get("enabled", True))
+            self._last_state["auto_handoff_mode"] = str(ah.get("mode", "auto_spawn"))
+
+            cats = data.get("categories") or []
+            if cats and self.options_cat_combo.count() <= 1:
+                for c in cats:
+                    self.options_cat_combo.addItem(c)
+
+            self.options_banner_lbl.setText(
+                f"Preset: {data.get('preset', 'omni-default')}  |  "
+                f"Options: {opts_cnt} across {len(cats)} categories  |  "
+                f"Auto-Handoff: enabled={ah.get('enabled', True)}, mode={ah.get('mode', 'auto_spawn')}, "
+                f"warn={ah.get('warn_tokens', 150000):,}, handoff={ah.get('handoff_tokens', 180000):,}  |  "
+                f"Config: {data.get('config_path', '')}"
+            )
+            self._populate_options_table()
+
+        # ------------------------------------------------------------------
         # Unified Refresh & Smoke Summary
         # ------------------------------------------------------------------
         def refresh_all(self) -> List[str]:
@@ -2139,6 +2440,7 @@ def _build_control_center_class() -> type:
                 ("tab4_providers_bridge", self.refresh_tab_providers_bridge),
                 ("tab5_senses_lcu", self.refresh_tab_senses),
                 ("tab6_skills_catalog_guard", self.refresh_tab_skills_catalog_guard),
+                ("tab7_omni_options", self.refresh_tab_omni_options),
             ):
                 try:
                     fn()
@@ -2149,7 +2451,7 @@ def _build_control_center_class() -> type:
         def build_smoke_summary(self, errors: Sequence[str]) -> Dict[str, Any]:
             err_list = list(errors)
             return {
-                "ok": len(err_list) == 0 and self.tabs.count() == 6,
+                "ok": len(err_list) == 0 and self.tabs.count() == 7,
                 "version": __version__,
                 "tabs": self.tabs.count(),
                 "tab_titles": [self.tabs.tabText(i) for i in range(self.tabs.count())],
@@ -2166,6 +2468,10 @@ def _build_control_center_class() -> type:
                 "catalog_entries_count": self._last_state.get("catalog_entries_count", 0),
                 "prompt_patterns_count": self._last_state.get("prompt_patterns_count", 0),
                 "improvement_library_lessons": self._last_state.get("improvement_library_lessons", 0),
+                "config_options_count": self._last_state.get("config_options_count", 0),
+                "config_presets_count": self._last_state.get("config_presets_count", 0),
+                "auto_handoff_enabled": self._last_state.get("auto_handoff_enabled", True),
+                "auto_handoff_mode": self._last_state.get("auto_handoff_mode", "auto_spawn"),
                 "harness_tools_count": self._last_state.get("harness_tools_count", 0),
                 "senses_tools_count": self._last_state.get("senses_tools_count", 0),
                 "commander_tools_count": self._last_state.get("commander_tools_count", 0),

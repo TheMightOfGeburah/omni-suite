@@ -1623,6 +1623,42 @@ def _build_cli_parser() -> argparse.ArgumentParser:
     p_adp.add_argument("--per-prompt-compact", action="store_true", dest="per_prompt_compact")
     p_adp.add_argument("--json", action="store_true", dest="as_json")
 
+    p_ac = sub.add_parser(
+        "auto-continue",
+        parents=[fmt_shared],
+        help="Stage <=500-word Phase Handoff and automatically spawn/dispatch continuation across surfaces.",
+    )
+    p_ac.add_argument("--surface", default="antigravity", help="Target surface (antigravity, claude-code, codex, gemini-cli, cursor, opencode).")
+    p_ac.add_argument("--mode", default=None, dest="mode_override", help="Override mode (auto_spawn, spawn_terminal, clipboard_and_file, file_only, warn_only, off).")
+    p_ac.add_argument("--conversation-id", default=None, dest="conversation_id")
+    p_ac.add_argument("--transcript", default=None, dest="transcript_path")
+    p_ac.add_argument("--handoff-file", default=None, dest="handoff_file")
+    p_ac.add_argument("--goal", default=None)
+    p_ac.add_argument("--completed-phase", default=None, dest="completed_phase")
+    p_ac.add_argument("--next-step", default=None, dest="next_step")
+    p_ac.add_argument("--workspace", default=None)
+    p_ac.add_argument("--output-dir", default=None, dest="output_dir")
+    p_ac.add_argument("--title", default=None)
+    p_ac.add_argument("--tokens", type=int, default=None, dest="active_tokens")
+    p_ac.add_argument("--chain-depth", type=int, default=None, dest="chain_depth")
+    p_ac.add_argument("--config-path", default=None, dest="config_path")
+    p_ac.add_argument("--omni-home", default=None, dest="omni_home")
+    p_ac.add_argument("--force", action="store_true")
+    p_ac.add_argument("--dry-run", action="store_true", dest="dry_run")
+    p_ac.add_argument("--json", action="store_true", dest="as_json")
+
+    p_hist = sub.add_parser("history", parents=[fmt_shared], help="Show recent auto-handoff receipts and active locks.")
+    p_hist.add_argument("--limit", type=int, default=25)
+    p_hist.add_argument("--omni-home", default=None, dest="omni_home")
+    p_hist.add_argument("--json", action="store_true", dest="as_json")
+
+    p_unl = sub.add_parser("unlock", parents=[fmt_shared], help="Clear auto-handoff idempotency lock(s) or reset cooldown.")
+    p_unl.add_argument("--conversation-id", default=None, dest="conversation_id")
+    p_unl.add_argument("--all", action="store_true", dest="clear_all")
+    p_unl.add_argument("--reset-cooldown", action="store_true", dest="reset_cooldown")
+    p_unl.add_argument("--omni-home", default=None, dest="omni_home")
+    p_unl.add_argument("--json", action="store_true", dest="as_json")
+
     return parser
 
 
@@ -1817,6 +1853,76 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"  - {reason}")
                 for warn in result["warnings"]:
                     print(f"  ! {warn}")
+            return 0
+
+        if args.command == "auto-continue":
+            from . import auto_handoff
+
+            result = auto_handoff.execute_auto_handoff(
+                surface=args.surface,
+                conversation_id=args.conversation_id,
+                transcript_path=args.transcript_path,
+                handoff_file=args.handoff_file,
+                goal=args.goal,
+                completed_phase=args.completed_phase,
+                next_step=args.next_step,
+                workspace=args.workspace,
+                output_dir=args.output_dir,
+                title=args.title,
+                mode_override=args.mode_override,
+                active_tokens=args.active_tokens,
+                chain_depth=args.chain_depth,
+                force=bool(args.force),
+                dry_run=bool(args.dry_run),
+                config_path=args.config_path,
+                omni_home=args.omni_home,
+            )
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(result.get("message") or json.dumps(result, indent=2, ensure_ascii=False))
+            return 0 if result.get("ok", True) else 1
+
+        if args.command == "history":
+            from . import auto_handoff
+
+            result = auto_handoff.list_handoff_history(limit=args.limit, omni_home=args.omni_home)
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"[omni-handoff history] entries={result['count']} "
+                    f"active_locks={result['active_locks_count']}"
+                )
+                for item in result["history"]:
+                    print(
+                        f"  - {item.get('timestamp')} [{item.get('surface')}] {item.get('status')} "
+                        f"parent={item.get('parent_id')} -> new={item.get('new_conversation_id') or '-'}"
+                    )
+            return 0
+
+        if args.command == "unlock":
+            from . import auto_handoff
+
+            result = auto_handoff.clear_handoff_lock(
+                conversation_id=args.conversation_id,
+                clear_all=bool(args.clear_all),
+                reset_cooldown=bool(args.reset_cooldown),
+                omni_home=args.omni_home,
+            )
+            if output_format:
+                print(interchange.render_interchange(result, fmt=output_format))
+            elif args.as_json:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"[omni-handoff unlock] removed={result['removed_count']} "
+                    f"cooldown_reset={result['cooldown_reset']}"
+                )
             return 0
 
     except (ValueError, FileExistsError, FileNotFoundError) as exc:

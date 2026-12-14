@@ -21,7 +21,7 @@ Covers:
 11. omni-doctor v1.9.0 counts (version 1.9.0, 41 skills, 5 interchange formats, 20 CLIs, 84 MCP tools).
 12. prompts_and_recursion structured interchange & symbol-map helper functions.
 13. Raw PYTHONUTF8=0 Antigravity protojson CLI subprocess checks (benign allow vs threat deny).
-14. Offscreen PySide6 Tab 6 v1.9.0 smoke test (starter_skills_count=41, interchange_formats_count=5, errors=[]).
+14. Offscreen PySide6 Tab 6 v1.9.0 smoke test (starter_skills_count=43, interchange_formats_count=5, errors=[]).
 """
 
 from __future__ import annotations
@@ -522,7 +522,7 @@ def test_wire_dual_rule_sync_idempotency_and_prose_preservation(tmp_path: Path) 
 
 def test_precision_and_linguistics_skill_trigger_and_pack_counts(tmp_path: Path) -> None:
     listed = starter_skills.list_starter_skills()
-    assert len(listed) == 41
+    assert len(listed) == 43
     names = {item["name"] for item in listed}
     assert "omni-precision-and-linguistics" in names
 
@@ -531,15 +531,15 @@ def test_precision_and_linguistics_skill_trigger_and_pack_counts(tmp_path: Path)
 
     verified = starter_skills.verify_skills_dir()
     assert verified["ok"] is True
-    assert verified["checked"] == 41
-    assert verified["valid"] == 41
+    assert verified["checked"] == 43
+    assert verified["valid"] == 43
 
     matched = starter_skills.match_skill_triggers(
         "precision boundary false positive toon interchange symbol map linguistics",
         limit=5,
     )
     assert matched["ok"] is True
-    assert matched["total_skills"] == 41
+    assert matched["total_skills"] == 43
     assert matched["matched_count"] >= 1
     assert matched["matches"][0]["name"] == "omni-precision-and-linguistics"
 
@@ -687,9 +687,9 @@ def test_doctor_v19_counts_and_interchange_formats(tmp_path: Path) -> None:
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "2.4.0"
+    assert report["version"] == "2.4.1"
     assert len(report["omni_clis"]) == 26
-    assert report["starter_skills_count"] == 41
+    assert report["starter_skills_count"] == 43
     assert report["interchange_formats_count"] == 5
     assert report["catalog_entries_count"] == 45
     assert report["hook_clients_count"] == 5
@@ -791,10 +791,10 @@ def test_gui_tab6_v19_smoke_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "2.4.0"
+        assert summary["version"] == "2.4.1"
         assert summary["tabs"] == 7
-        assert summary["tab_titles"][5] == "6. Skills (41), Catalog, Parity, Auto, Wire & Guard"
-        assert summary["starter_skills_count"] == 41
+        assert summary["tab_titles"][5] == "6. Skills (43), Catalog, Parity, Auto, Wire & Guard"
+        assert summary["starter_skills_count"] == 43
         assert summary["interchange_formats_count"] == 5
         assert summary["catalog_entries_count"] == 45
         assert summary["harness_tools_count"] == 32

@@ -117,7 +117,7 @@ def test_mcp_server_stdio_jsonrpc_and_http_openapi(
     )
     assert call_resp is not None
     status_payload = json.loads(call_resp["result"]["content"][0]["text"])
-    assert status_payload["version"] == "2.4.0"
+    assert status_payload["version"] == "2.4.1"
     assert status_payload["tool_count"] == 32
 
     # Verify omni_token_optimizer exposes all 16 modes within the 32-tool harness

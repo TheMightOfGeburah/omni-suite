@@ -4,6 +4,14 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.1] - 2026-12-14
+
+### Added
+- **2 New Bundled MIT Starter Skills (43 Bundled Starter Skills Total)**:
+  - **`omni-gamedev-curriculum`** (`data/skills/omni-gamedev-curriculum/SKILL.md` + `references/skill_tree.md`): Complete, engine-agnostic 14-domain game development technical skill tree (Programming, Game Engines, Gameplay Programming, 3D Development, 2D Development, Game Physics, Game Audio, Multiplayer Development, UI Development, Game Art & Asset Pipelines, Game Optimization, Game Testing & Debugging, Game Building & Deployment, Software Engineering) plus overlooked studio specialties (fixed-timestep interpolation, floating-origin rebasing, PSO prewarming, binary save migration, determinism engineering, localization/font fallback, input latency & frame pacing), with L1–L4 progression, prerequisite DAG, transferable vs. engine-specific classification, and all 10 required technical dimensions per skill.
+  - **`omni-method-build-for-failure`** (`data/skills/omni-method-build-for-failure/SKILL.md`): Practitioner build-for-failure pre-flight standards (bad-input guards, fail-fast dependency checks, path anchoring, idempotent atomic writes, spec-bug correction), epistemic honesty (confirmed vs. assumed vs. unknown vs. untested), clean architecture & complexity invariants, game-tooling authority separation, open-weight `.gguf`/`.safetensors` ground-truth inspection, and machine-checkable Omni-Method typed JSON receipts.
+- **Packaged Reference Docs (`pyproject.toml`)**: Added `data/skills/*/references/*.md` to setuptools `package-data` so companion skill references ship cleanly in wheels and sdists.
+
 ## [2.4.0] - 2026-12-13
 
 ### Added

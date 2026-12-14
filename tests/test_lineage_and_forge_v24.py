@@ -20,7 +20,7 @@ from omni_suite import permissions as omni_perms
 
 
 def test_v24_config_categories_and_lineage_kinship_graph(tmp_path: Path) -> None:
-    assert omni_suite.__version__ == "2.4.0"
+    assert omni_suite.__version__ == "2.4.1"
     schema = omni_config.get_config_schema()
     assert schema["categories_count"] == 16
     assert schema["options_count"] == 139
@@ -297,3 +297,34 @@ def test_claude_code_permissions_migrates_legacy_wildcards_cleanly(tmp_path: Pat
     assert "Edit" not in p_allow
     assert "Write" not in p_allow
     assert "mcp__omni-harness__*" not in p_allow
+
+
+def test_v241_gamedev_curriculum_and_build_for_failure_starter_skills() -> None:
+    from omni_suite import starter_skills
+
+    listed = starter_skills.list_starter_skills()
+    names = {item["name"] for item in listed}
+    assert len(listed) == 43
+    assert "omni-gamedev-curriculum" in names
+    assert "omni-method-build-for-failure" in names
+
+    verified = starter_skills.verify_skills_dir()
+    assert verified["ok"] is True
+    assert verified["checked"] == 43
+    assert verified["valid"] == 43
+
+    gd = starter_skills.read_starter_skill("omni-gamedev-curriculum")
+    assert gd["ok"] is True
+    ref_path = Path(gd["path"]).parent / "references" / "skill_tree.md"
+    assert ref_path.is_file()
+    ref_text = ref_path.read_text(encoding="utf-8")
+    for domain_idx in range(1, 15):
+        assert f"## Domain {domain_idx}:" in ref_text
+    assert "Transferable" in ref_text
+    assert "Engine-Specific" in ref_text
+
+    bff = starter_skills.read_starter_skill("omni-method-build-for-failure")
+    assert bff["ok"] is True
+    assert "Build for Failure" in bff["content"]
+    assert "fresh_process" in bff["content"]
+

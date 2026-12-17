@@ -744,6 +744,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "lineage_graph | lineage_recall | lineage_should_consult | "
             "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
             "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
+            "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -775,6 +776,11 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "bots_route",
                         "bots_drop",
                         "bots_playbooks",
+                        "bots_sandbox",
+                        "bots_usage",
+                        "schema_codegen",
+                        "schema_validate",
+                        "guard_inspect_rights",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -2072,7 +2078,15 @@ class OmniHarnessServer:
                         omni_home=self.engine.omni_home,
                     )
                 return omni_forge.verify_forged_capability(Path(str(merged.get("quarantine_dir") or "")))
-            if action in ("bots_roster", "bots_create", "bots_route", "bots_drop", "bots_playbooks"):
+            if action in (
+                "bots_roster",
+                "bots_create",
+                "bots_route",
+                "bots_drop",
+                "bots_playbooks",
+                "bots_sandbox",
+                "bots_usage",
+            ):
                 from . import bots as omni_bots
 
                 if action == "bots_roster":
@@ -2111,10 +2125,52 @@ class OmniHarnessServer:
                         tags=merged.get("tags"),
                         omni_home=self.engine.omni_home,
                     )
+                if action == "bots_sandbox":
+                    return omni_bots.plan_docker_sandbox(
+                        str(merged.get("bot") or ""),
+                        workspace=merged.get("workspace") or merged.get("workspace_root"),
+                        command=merged.get("command"),
+                        image=str(merged.get("image") or "python:3.12-slim"),
+                        network=str(merged.get("network") or "none"),
+                        cpus=str(merged.get("cpus") or "2.0"),
+                        memory=str(merged.get("memory") or "2g"),
+                        pids_limit=int(merged.get("pids_limit", 128)),
+                        read_only_workspace=bool(merged.get("read_only_workspace", True)),
+                        dry_run=bool(merged.get("dry_run", True)),
+                        timeout=int(merged.get("timeout", 120)),
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "bots_usage":
+                    return omni_bots.usage_summary(
+                        bot_slug=merged.get("bot") or merged.get("bot_slug"),
+                        provider=merged.get("provider"),
+                        omni_home=self.engine.omni_home,
+                    )
                 return omni_bots.list_playbooks(
                     category=merged.get("category"),
                     query=str(merged.get("query") or ""),
                 )
+            if action in ("schema_codegen", "schema_validate"):
+                from . import schema_and_audit
+
+                schema_src = merged.get("schema")
+                if schema_src is None:
+                    schema_src = merged.get("schema_path") or merged.get("path") or ""
+                if action == "schema_codegen":
+                    return schema_and_audit.generate_schema_code(
+                        schema_src,
+                        target=str(merged.get("target") or "python"),
+                    )
+                return schema_and_audit.validate_entity_payload(
+                    schema_src,
+                    str(merged.get("entity_name") or merged.get("entity") or ""),
+                    merged.get("payload") or {},
+                )
+            if action == "guard_inspect_rights":
+                from . import guard as omni_guard
+
+                target_path = merged.get("target_path") or merged.get("path") or merged.get("workspace_root") or ""
+                return omni_guard.inspect_source_rights(str(target_path))
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2469,7 +2525,14 @@ class OmniHarnessServer:
             else os.environ.get("OMNI_HARNESS_TOKEN", "").strip() or None
         )
         _privileged_wire_actions = frozenset(
-            {"permissions_sync", "run_elevated", "open_elevated_terminal", "forge_scaffold", "bots_create"}
+            {
+                "permissions_sync",
+                "run_elevated",
+                "open_elevated_terminal",
+                "forge_scaffold",
+                "bots_create",
+                "bots_sandbox",
+            }
         )
 
         class _Handler(BaseHTTPRequestHandler):

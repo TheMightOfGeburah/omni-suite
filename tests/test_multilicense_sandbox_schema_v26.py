@@ -203,3 +203,80 @@ entities:
     assert dos["finding_count"] == 2
     assert dos["severity_counts"]["high"] == 1
     assert "| F-002 | high |" in dos["markdown"]
+
+
+def test_v26_mcp_actions_and_sandbox_http_gate(tmp_path: Path) -> None:
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from omni_suite import mcp_server as omni_mcp
+
+    omni_home = tmp_path / "omni_home_mcp_v26"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    bots.seed_starter_roster(omni_home=omni_home)
+    bots.record_usage(
+        "engineer",
+        provider="claude",
+        model="claude-code-sub",
+        input_tokens=200,
+        output_tokens=50,
+        billing_class="subscription",
+        omni_home=omni_home,
+    )
+
+    srv = omni_mcp.OmniHarnessServer(workspace=str(tmp_path), omni_home=str(omni_home))
+
+    # 1. Direct MCP actions: bots_sandbox, bots_usage, schema_codegen, schema_validate, guard_inspect_rights
+    sb = srv.call_tool(
+        "omni_surface_wire",
+        {"action": "bots_sandbox", "params": {"bot": "engineer", "workspace": str(ws), "dry_run": True}},
+    )
+    assert sb["ok"] is True and "--network=none" in sb["argv"]
+
+    usg = srv.call_tool("omni_surface_wire", {"action": "bots_usage", "params": {"bot": "engineer"}})
+    assert usg["ok"] is True and usg["events"] == 1
+
+    schema_obj = {
+        "schema_version": "1.0.0",
+        "entities": {"Item": {"fields": {"id": {"type": "string", "required": True}}}},
+    }
+    cg = srv.call_tool(
+        "omni_surface_wire",
+        {"action": "schema_codegen", "params": {"schema": schema_obj, "target": "typescript"}},
+    )
+    assert cg["ok"] is True and "export interface Item" in cg["code"]
+
+    val = srv.call_tool(
+        "omni_surface_wire",
+        {"action": "schema_validate", "params": {"schema": schema_obj, "entity_name": "Item", "payload": {"id": "x1"}}},
+    )
+    assert val["ok"] is True
+
+    rights = srv.call_tool(
+        "omni_surface_wire",
+        {"action": "guard_inspect_rights", "params": {"target_path": str(REPO_ROOT)}},
+    )
+    assert rights["ok"] is True and rights["integration_lane"] == "direct_core_compatible"
+
+    # 2. Fail-closed HTTP 403 gate on unauthenticated bots_sandbox
+    httpd = srv.create_http_server(host="127.0.0.1", port=0, allow_http_elevation=False)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/v1/tools/omni_surface_wire",
+            data=json.dumps({"action": "bots_sandbox", "bot": "engineer"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            raise AssertionError("Expected HTTP 403 for unauthenticated bots_sandbox")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

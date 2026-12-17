@@ -1030,6 +1030,65 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Require Omni-Method verification receipts for bot-executed engineering tasks.",
         ),
     },
+    "cua_driver": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable Computer-Use 2.0 orchestration (Cua Driver + Gemini CUA + DeepSeek DSH CUA + Kinetic).",
+            env="OMNI_CUA_ENABLED",
+        ),
+        "preferred_backend": _spec(
+            "enum",
+            "cua_driver",
+            "Preferred CUA execution backend (cua_driver | deepseek_cua | gemini_cua | omni_senses).",
+            choices=("cua_driver", "deepseek_cua", "gemini_cua", "omni_senses"),
+        ),
+        "consent_mode": _spec(
+            "enum",
+            "elicit",
+            "Default per-app CUA consent policy (elicit | allow | deny).",
+            choices=("elicit", "allow", "deny"),
+            env="DSH_CUA_CONSENT",
+        ),
+        "background_first": _spec(
+            "bool",
+            True,
+            "Prefer background OS accessibility actions via element_token over focus-stealing mouse coordinates.",
+        ),
+        "require_screenshot_for_coords": _spec(
+            "bool",
+            True,
+            "Enforce SCREENSHOT_REQUIRED & WINDOW_CHANGED geometry checks before coordinate fallback clicks.",
+        ),
+        "cjk_clipboard_input": _spec(
+            "bool",
+            True,
+            "Automatically route CJK / non-ASCII text input through clipboard paste (DSH invariant).",
+        ),
+        "gemini_coord_scale": _spec(
+            "int",
+            999,
+            "Normalized coordinate grid ceiling used by Gemini Computer Use translation.",
+            min_val=100,
+            max_val=10_000,
+        ),
+        "show_agent_cursor_overlay": _spec(
+            "bool",
+            True,
+            "Allow session-colored agent cursor overlays during background Cua Driver operations.",
+        ),
+        "kinetic_default_format": _spec(
+            "enum",
+            "horizontal",
+            "Default video format for Kinetic narrated motion-graphics projects (horizontal | vertical).",
+            choices=("horizontal", "vertical"),
+        ),
+        "audit_operation_events": _spec(
+            "bool",
+            True,
+            "Record cua/operation-submit and consent audit events to ~/.omni-suite/cua/events.jsonl.",
+        ),
+    },
 }
 
 CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {

@@ -107,5 +107,8 @@ jobs:
           omni-schema codegen --target go --json
           omni-schema codegen --target typescript --json
           omni-schema ftest --json
+          omni-cua detect --json
+          omni-cua mcp-config --json
+          omni-cua kinetic-plan --id ci-demo --title "CI Demo" --format vertical --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

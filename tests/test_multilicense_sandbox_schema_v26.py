@@ -18,8 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_v26_multilicense_reuse_and_cli_surface() -> None:
-    assert __version__ == "2.6.0"
-    assert len(doctor.OMNI_CLIS) == 28
+    assert __version__ == "2.7.0"
+    assert len(doctor.OMNI_CLIS) == 29
     assert "omni-schema" in doctor.OMNI_CLIS
 
     assert (REPO_ROOT / "REUSE.toml").is_file()

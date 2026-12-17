@@ -100,11 +100,11 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     skills_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.starter_skills", "list", "--json")
     assert skills_res["ok"] is True
-    assert skills_res["count"] == 44
+    assert skills_res["count"] == 46
 
     doctor_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.doctor", "--json")
     assert doctor_res["version"] == __version__
-    assert doctor_res["starter_skills_count"] == 44
+    assert doctor_res["starter_skills_count"] == 46
     assert doctor_res["hook_clients_count"] == 5
     assert doctor_res["lifecycle_hook_events_count"] == 6
     assert doctor_res["risk_tiers_count"] == 4

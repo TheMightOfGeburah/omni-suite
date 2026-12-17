@@ -4,6 +4,17 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-17
+
+### Added
+- **Unified Computer-Use 2.0 & Kinetic Video Studio Planner (`omni_suite.cua`, `omni-cua` — 37 Modules, 29 CLIs)**:
+  - **Multi-Backend Detection (`omni-cua detect`)**: Live discovery of native `cua-driver` binary & Python SDK, DeepSeek Harness (`dsh --profile cua-mcp`), Gemini Computer Use (`0..999` grid), `omni-senses`, and Kinetic video studio (`kinetic` + Node + FFmpeg).
+  - **Background-First Action Ladder & Geometry Invariants (`plan_cua_action`)**: Prefers background OS accessibility actions (`element_token`, `steals_focus=False`), automatically routes CJK/non-ASCII text via clipboard paste (`clipboard_paste_cjk`), and enforces strict `SCREENSHOT_REQUIRED` / `WINDOW_CHANGED` checks before coordinate fallbacks.
+  - **Per-App Consent Policy & Audit Log (`omni-cua consent`)**: Implements `DSH_CUA_CONSENT` (`elicit` default, `allow`, `deny`, `revoke`) with persisted per-app grants (`$OMNI_HOME/cua/consent.json`) and `cua/operation-submit` audit trail (`events.jsonl`).
+  - **Cross-Provider Action Translator & MCP Config Renderer (`omni-cua translate`, `omni-cua mcp-config`)**: Translates canonical actions across Cua Driver, Gemini Computer Use (`0..999` normalized coordinates), DeepSeek Computer Use (`holdMs` + `use_clipboard`), and OmniSenses; renders stdio MCP configs for `cua-driver mcp` and `dsh --profile cua-mcp`.
+  - **Kinetic Motion-Graphics Video Planner (`omni-cua kinetic-plan`)**: Validates and structures 16:9 horizontal and 9:16 vertical narrated Canvas 2D motion-graphics projects across all 8 producer stages.
+  - **Config, MCP & Skills Expansion**: Added Category 18 `cua_driver` (10 options -> **18 categories / 159 options**), wired 6 MCP actions (`cua_detect`, `cua_plan`, `cua_consent_list`, `cua_consent_set` with fail-closed HTTP `403` gate, `cua_translate`, `kinetic_plan`), and added 2 bundled MIT starter skills (#45 `omni-cua-driver`, #46 `omni-kinetic-video`).
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

@@ -745,6 +745,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
             "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
             "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | "
+            "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | kinetic_plan | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -781,6 +782,12 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "schema_codegen",
                         "schema_validate",
                         "guard_inspect_rights",
+                        "cua_detect",
+                        "cua_plan",
+                        "cua_consent_list",
+                        "cua_consent_set",
+                        "cua_translate",
+                        "kinetic_plan",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -2171,6 +2178,62 @@ class OmniHarnessServer:
 
                 target_path = merged.get("target_path") or merged.get("path") or merged.get("workspace_root") or ""
                 return omni_guard.inspect_source_rights(str(target_path))
+            if action in (
+                "cua_detect",
+                "cua_plan",
+                "cua_consent_list",
+                "cua_consent_set",
+                "cua_translate",
+                "kinetic_plan",
+            ):
+                from . import cua as omni_cua
+
+                if action == "cua_detect":
+                    return omni_cua.detect_cua_backends(omni_home=self.engine.omni_home)
+                if action == "cua_consent_list":
+                    return omni_cua.list_app_consents(omni_home=self.engine.omni_home)
+                if action == "cua_consent_set":
+                    return omni_cua.set_app_consent(
+                        str(merged.get("app_id") or merged.get("app") or ""),
+                        str(merged.get("decision") or ""),
+                        reason=str(merged.get("reason") or ""),
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "cua_plan":
+                    return omni_cua.plan_cua_action(
+                        str(merged.get("app_id") or merged.get("app") or ""),
+                        str(merged.get("cua_action") or merged.get("op") or ""),
+                        element_token=merged.get("element_token"),
+                        x=merged.get("x"),
+                        y=merged.get("y"),
+                        text=merged.get("text"),
+                        key=merged.get("key"),
+                        hold_ms=int(merged.get("hold_ms", 0)),
+                        window_bounds=merged.get("window_bounds"),
+                        screenshot_id=merged.get("screenshot_id"),
+                        session_id=str(merged.get("session_id") or "default"),
+                        consent_mode=merged.get("consent_mode"),
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "cua_translate":
+                    return omni_cua.translate_cua_action(
+                        str(merged.get("provider") or "cua_driver"),
+                        str(merged.get("cua_action") or merged.get("op") or ""),
+                        element_token=merged.get("element_token"),
+                        x=merged.get("x"),
+                        y=merged.get("y"),
+                        viewport_width=int(merged.get("viewport_width", 1920)),
+                        viewport_height=int(merged.get("viewport_height", 1080)),
+                        text=merged.get("text"),
+                        key=merged.get("key"),
+                        hold_ms=int(merged.get("hold_ms", 0)),
+                    )
+                return omni_cua.plan_kinetic_project(
+                    str(merged.get("project_id") or merged.get("id") or ""),
+                    str(merged.get("title") or ""),
+                    video_format=str(merged.get("format") or merged.get("video_format") or "horizontal"),
+                    duration_seconds=int(merged.get("duration_seconds", 180)),
+                )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2532,6 +2595,7 @@ class OmniHarnessServer:
                 "forge_scaffold",
                 "bots_create",
                 "bots_sandbox",
+                "cua_consent_set",
             }
         )
 

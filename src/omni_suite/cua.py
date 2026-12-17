@@ -140,6 +140,14 @@ def detect_cua_backends(
     node_bin = shutil.which("node")
     agy_bin = shutil.which("agy") or shutil.which("agy.exe")
     omni_senses_bin = shutil.which("omni-senses") or shutil.which("omni-senses.cmd")
+    browser_use_bin = shutil.which("browser-use") or shutil.which("browser-use.exe") or shutil.which("bu")
+
+    chrome_canary = ""
+    if platform.system().lower() == "windows":
+        local_app = env_map.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        cand = Path(local_app) / "Google" / "Chrome SxS" / "Application" / "chrome.exe"
+        if cand.is_file():
+            chrome_canary = str(cand)
 
     cua_py_sdk = False
     cua_py_version = None
@@ -199,6 +207,11 @@ def detect_cua_backends(
                 "available": bool(omni_senses_bin),
                 "binary": omni_senses_bin or "",
                 "capabilities": ["uia", "ocr", "dhash", "scan_code_motor"],
+            },
+            "browser_use": {
+                "available": bool(browser_use_bin),
+                "binary": browser_use_bin or "",
+                "chrome_canary": chrome_canary,
             },
         },
         "kinetic_studio": {

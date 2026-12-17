@@ -138,6 +138,7 @@ def test_v27_mcp_actions_and_http_403_consent_gate(tmp_path: Path) -> None:
 
     det = srv.call_tool("omni_surface_wire", {"action": "cua_detect"})
     assert det["ok"] is True and "backends" in det and "kinetic_studio" in det
+    assert "browser_use" in det["backends"]
 
     set_res = srv.call_tool(
         "omni_surface_wire",

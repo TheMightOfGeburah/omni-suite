@@ -19,6 +19,7 @@ import re
 import shutil
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -72,7 +73,7 @@ DEFAULT_RULES: List[Dict[str, Any]] = [
             r"|\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
             r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
             r"|\b(?:cat|type|head|tail|more|less|get-content|gc)\b[^\n;|&]*"
-            r"(?:(?:^|[\s/\\])\.env(?!\.example\b)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b))"
+            r"(?:(?:^|[\s/\\])\.env(?:\.[a-z0-9_-]+)?(?<!\.example)(?<!\.sample)(?<!\.template)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b))"
         ),
         "message": "Blocked command that prints secret environment variables or private credential files.",
     },
@@ -150,7 +151,7 @@ _RISK_RAIL_SPECS: Tuple[Tuple[str, str, re.Pattern[str], str], ...] = (
             r"|\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
             r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
             r"|\b(?:cat|type|head|tail|more|less|get-content|gc|scp|curl)\b[^\n;|&]*"
-            r"(?:(?:^|[\s/\\])\.env(?!\.example\b)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
+            r"(?:(?:^|[\s/\\])\.env(?:\.[a-z0-9_-]+)?(?<!\.example)(?<!\.sample)(?<!\.template)(?:\s|$|[;&|])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
         ),
         "Potential access to or exfiltration of secrets, credentials, or private key files.",
     ),
@@ -195,8 +196,10 @@ _RISK_RAIL_SPECS: Tuple[Tuple[str, str, re.Pattern[str], str], ...] = (
 
 _SAFE_READONLY_RE = re.compile(
     r"(?i)^\s*(?:"
-    r"(?:ls|dir|pwd|echo|printf|write-output|write-host|cat|type|head|tail|wc|sort|uniq|rg|ripgrep|grep|egrep|fgrep|findstr|select-string|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
+    r"(?:ls|dir|pwd|echo|printf|write-output|write-host|cat|type|head|tail|wc|sort|uniq|rg|ripgrep|grep|egrep|fgrep|findstr|select-string|sls|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
     r"|git\s+(?:status|log|diff|show|branch|tag|rev-parse|ls-files|remote\s+-v|grep)\b"
+    r"|gh\s+(?:run\s+(?:list|view)|pr\s+(?:list|view|status|checks|diff)|release\s+(?:list|view)|repo\s+view|auth\s+status)\b"
+    r"|omni-(?:guard\s+(?:--list-rules|--test-command|--analyze-risk|--inspect-rights)|wire\s+(?:discover|watchdog)|bots\s+(?:roster|playbooks|route|inbox)|doctor|lineage\s+recall)\b"
     r"|python[0-9.]*\s+(?:--version|-V|-m\s+(?:py_compile|pytest|unittest))\b"
     r"|pytest\b"
     r"|(?:node|npm|cargo|go|rustc)\s+--version\b"
@@ -218,12 +221,21 @@ _BENIGN_QUOTED_HEADS = frozenset(
         "fgrep",
         "findstr",
         "select-string",
+        "sls",
         "git log",
         "git show",
         "git diff",
         "git grep",
         "git commit",
+        "git tag",
+        "git notes",
+        "git branch",
+        "gh",
+        "omni-guard",
+        "omni-bots",
+        "omni-wire",
         "pytest",
+        "py.test",
     }
 )
 
@@ -259,13 +271,13 @@ _DOLLAR_SECRET_RE = re.compile(
 )
 _PCT_SECRET_RE = re.compile(rf"(?i)%{_SECRET_VAR_SUFFIX}%")
 _CRED_FILE_TARGET_RE = re.compile(
-    r"(?i)(?:(?:^|[\s/\\'\"@=])\.env(?!\.example\b)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b)"
+    r"(?i)(?:(?:^|[\s/\\'\"@=])\.env(?:\.[a-z0-9_-]+)?(?<!\.example)(?<!\.sample)(?<!\.template)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b)"
 )
 _NON_ECHO_SECRET_EXFIL_RE = re.compile(
     r"(?i)(?:\bprintenv\b(?:\s*$|\s+[^\n;|&]*(?:KEY|TOKEN|SECRET|PASS))"
     r"|\b(?:get-childitem|gci|dir|ls)\s+env:\s*(?:$|[;&|])"
     r"|\b(?:cat|type|head|tail|more|less|get-content|gc|scp)\b[^\n;|&]*"
-    r"(?:(?:^|[\s/\\'\"])\.env(?!\.example\b)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
+    r"(?:(?:^|[\s/\\'\"])\.env(?:\.[a-z0-9_-]+)?(?<!\.example)(?<!\.sample)(?<!\.template)(?:\s|$|[;&|'\"])|id_rsa\b|id_ed25519\b|\.pem\b|\.pfx\b|/etc/shadow\b|\.aws[/\\]credentials\b))"
 )
 _GIT_FLAGS_WITH_ARG = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"})
 _ENV_FLAGS_WITH_ARG = frozenset({"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
@@ -2402,8 +2414,200 @@ def _build_main_parser() -> argparse.ArgumentParser:
         default="HIGH",
         help="Minimum risk tier requiring confirmation under confirm_risky (LOW, MEDIUM, HIGH).",
     )
+    parser.add_argument(
+        "--inspect-rights",
+        default=None,
+        dest="inspect_rights",
+        help="Read-only inspection of LICENSE/NOTICE/PROVENANCE/README metadata in a directory or .zip archive to verify actual redistribution vs. clean-room boundaries without guessing.",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     return parser
+
+
+_RIGHTS_META_NAMES = (
+    "license",
+    "copying",
+    "unlicense",
+    "notice",
+    "provenance",
+    "rights",
+    "readme",
+    "package.json",
+    "pyproject.toml",
+    "cargo.toml",
+)
+
+_PERMISSIVE_LICENSES = frozenset({"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "CC0-1.0", "Unlicense"})
+_COPYLEFT_LICENSES = frozenset({"GPL", "AGPL", "LGPL", "MPL-2.0"})
+
+_LICENSE_EVIDENCE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("MIT", re.compile(r"(?i)(?:\bMIT\s+License\b|Permission is hereby granted,\s*free of charge|\"license\"\s*:\s*\"MIT\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"']MIT[\"'])")),
+    ("Apache-2.0", re.compile(r"(?i)(?:\bApache\s+License\b[^\n]{0,30}2\.0|\"license\"\s*:\s*\"Apache-2\.0\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"']Apache-2\.0[\"'])")),
+    ("BSD-3-Clause", re.compile(r"(?i)(?:\bBSD\s+3-Clause\b|Neither the name of[^\n]{0,80}nor the names of its contributors|\"license\"\s*:\s*\"BSD-3-Clause\")")),
+    ("BSD-2-Clause", re.compile(r"(?i)(?:\bBSD\s+2-Clause\b|\"license\"\s*:\s*\"BSD-2-Clause\")")),
+    ("ISC", re.compile(r"(?i)(?:\bISC\s+License\b|\"license\"\s*:\s*\"ISC\")")),
+    ("CC0-1.0", re.compile(r"(?i)(?:\bCC0\s*1\.0\b|Creative Commons Zero|\"license\"\s*:\s*\"CC0-1\.0\")")),
+    ("Unlicense", re.compile(r"(?i)(?:This is free and unencumbered software released into the public domain|\"license\"\s*:\s*\"Unlicense\")")),
+    ("MPL-2.0", re.compile(r"(?i)(?:\bMozilla Public License[^\n]{0,20}2\.0|\"license\"\s*:\s*\"MPL-2\.0\")")),
+    ("AGPL", re.compile(r"(?i)(?:\bGNU AFFERO GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"AGPL)")),
+    ("LGPL", re.compile(r"(?i)(?:\bGNU LESSER GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"LGPL)")),
+    ("GPL", re.compile(r"(?i)(?:\bGNU GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"GPL)")),
+)
+
+_REDISTRIBUTION_WARNING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("no_upstream_license", re.compile(r"(?i)no\s+upstream\s+(?:source[- ]code\s+)?license")),
+    ("not_safe_to_redistribute", re.compile(r"(?i)not\s+safe\s+to\s+redistribute|do\s+not\s+redistribute|independent\s+rights\s+review")),
+    ("unofficial_binary_reconstruction", re.compile(r"(?i)unofficial\s+(?:source[- ]oriented\s+)?reconstruction|derived\s+from\s+(?:a\s+)?(?:publicly\s+distributed\s+)?(?:compiled\s+)?binar(?:y|ies)")),
+    ("unlicensed_explicit", re.compile(r"(?i)\"license\"\s*:\s*\"(?:UNLICENSED|PROPRIETARY)\"")),
+)
+
+
+def _is_rights_metadata_file(rel_posix: str) -> bool:
+    clean = rel_posix.replace("\\", "/").lstrip("/")
+    if not clean or clean.endswith("/"):
+        return False
+    parts = clean.split("/")
+    # Accept root or single archive top-level wrapper folder (depth <= 2)
+    if len(parts) > 2:
+        return False
+    base = parts[-1].lower()
+    for prefix in _RIGHTS_META_NAMES:
+        if base == prefix or base.startswith(prefix + ".") or base.startswith(prefix + "-") or base.startswith(prefix + "_"):
+            return True
+    return False
+
+
+def inspect_source_rights(target_path: Union[str, Path]) -> Dict[str, Any]:
+    """Read-only inspection of LICENSE/NOTICE/PROVENANCE/README metadata in a directory or .zip archive.
+
+    Never extracts archive files to disk and never executes target code. Distinguishes verified
+    redistribution/copying limits (e.g. missing license or proprietary reconstruction notice)
+    from clean-room documentation study so agents never rely on guess-level refusals.
+    """
+    raw_path = Path(target_path).expanduser()
+    if not raw_path.exists():
+        return {"ok": False, "error": f"Path not found: {target_path}"}
+
+    max_bytes = 65536
+    docs: List[Tuple[str, str]] = []
+    source_kind = "dir"
+
+    try:
+        if raw_path.is_file() and raw_path.suffix.lower() == ".zip":
+            source_kind = "zip"
+            with zipfile.ZipFile(raw_path, "r") as zf:
+                for info in sorted(zf.infolist(), key=lambda x: x.filename):
+                    if info.is_dir():
+                        continue
+                    if not _is_rights_metadata_file(info.filename):
+                        continue
+                    with zf.open(info, "r") as fh:
+                        data = fh.read(max_bytes)
+                    docs.append((info.filename, data.decode("utf-8", errors="replace")))
+        elif raw_path.is_dir():
+            source_kind = "dir"
+            candidates: List[Tuple[str, Path]] = []
+            for child in sorted(raw_path.iterdir(), key=lambda p: p.name.lower()):
+                if child.is_file() and _is_rights_metadata_file(child.name):
+                    candidates.append((child.name, child))
+                elif child.is_dir() and not child.name.startswith("."):
+                    try:
+                        for sub in sorted(child.iterdir(), key=lambda p: p.name.lower()):
+                            rel = f"{child.name}/{sub.name}"
+                            if sub.is_file() and _is_rights_metadata_file(rel):
+                                candidates.append((rel, sub))
+                    except OSError:
+                        continue
+            for rel, fp in candidates:
+                with fp.open("rb") as fh:
+                    data = fh.read(max_bytes)
+                docs.append((rel, data.decode("utf-8", errors="replace")))
+        elif raw_path.is_file():
+            source_kind = "file"
+            with raw_path.open("rb") as fh:
+                data = fh.read(max_bytes)
+            docs.append((raw_path.name, data.decode("utf-8", errors="replace")))
+        else:
+            return {"ok": False, "error": f"Unsupported target type: {target_path}"}
+    except (OSError, zipfile.BadZipFile) as exc:
+        return {"ok": False, "error": f"Failed to inspect metadata safely: {exc}"}
+
+    detected_licenses: List[str] = []
+    license_sources: Dict[str, List[str]] = {}
+    redistribution_warnings: List[Dict[str, str]] = []
+    evidence_files: List[str] = [rel for rel, _ in docs]
+
+    for rel, text in docs:
+        base_lower = rel.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        is_license_or_manifest = any(
+            base_lower.startswith(p) for p in ("license", "copying", "unlicense", "package.json", "pyproject.toml", "cargo.toml")
+        )
+        for lic_name, pat in _LICENSE_EVIDENCE_PATTERNS:
+            # Avoid false positives from casual README mentions of MIT/Apache unless it's a license/manifest or explicit header
+            if not is_license_or_manifest and lic_name in ("MIT", "Apache-2.0", "GPL", "AGPL", "LGPL"):
+                if not re.search(rf"(?im)^(?:#+\s*license|license\s*[:|])", text):
+                    continue
+            if pat.search(text):
+                if lic_name not in detected_licenses:
+                    detected_licenses.append(lic_name)
+                license_sources.setdefault(lic_name, []).append(rel)
+
+        for warn_id, wpat in _REDISTRIBUTION_WARNING_PATTERNS:
+            m = wpat.search(text)
+            if m:
+                redistribution_warnings.append(
+                    {
+                        "code": warn_id,
+                        "file": rel,
+                        "excerpt": m.group(0)[:120],
+                    }
+                )
+
+    has_warning = bool(redistribution_warnings)
+    has_permissive = any(lic in _PERMISSIVE_LICENSES for lic in detected_licenses)
+    has_copyleft = any(lic in _COPYLEFT_LICENSES for lic in detected_licenses)
+    can_copy_into_mit = bool(has_permissive and not has_warning and not has_copyleft)
+    can_read_docs = bool(docs) or source_kind in ("zip", "dir", "file")
+
+    if has_warning:
+        verdict = "unlicensed_or_restricted_redistribution"
+        first_w = redistribution_warnings[0]
+        summary = (
+            f"Do not copy or redistribute source into an MIT repo ({first_w['file']} states '{first_w['excerpt']}'); "
+            "read-only documentation review for clean-room original architecture remains permissible."
+        )
+    elif has_copyleft and not has_permissive:
+        verdict = "copyleft_incompatible_with_mit"
+        summary = (
+            f"Detected copyleft license(s) ({', '.join(detected_licenses)}) incompatible with MIT relicensing; "
+            "read-only inspection and clean-room original implementations remain permissible."
+        )
+    elif can_copy_into_mit:
+        verdict = "permissive_mit_compatible"
+        summary = (
+            f"Verified permissive license(s) ({', '.join(detected_licenses)}) with no redistribution warnings; "
+            "permissible to reuse with attribution or adapt cleanly."
+        )
+    else:
+        verdict = "no_license_found_review_required"
+        summary = (
+            "No explicit license file or manifest license detected; do not copy code verbatim into an MIT repo "
+            "without rights confirmation, while read-only study and clean-room original engineering remain permissible."
+        )
+
+    return {
+        "ok": True,
+        "path": str(raw_path),
+        "source_kind": source_kind,
+        "evidence_files": evidence_files,
+        "detected_licenses": detected_licenses,
+        "license_sources": license_sources,
+        "redistribution_warnings": redistribution_warnings,
+        "can_copy_into_mit": can_copy_into_mit,
+        "can_read_docs_for_clean_room_architecture": can_read_docs,
+        "boundary_verdict": verdict,
+        "summary": summary,
+    }
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -2473,6 +2677,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for m in res["matches"]:
                 print(f"  - [{m['action'].upper()}] {m['id']}: {m['message']}")
         return 0
+
+    if args.inspect_rights is not None:
+        res = inspect_source_rights(args.inspect_rights)
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            print(f"[omni-guard rights] {res['boundary_verdict']} (copy_into_mit={res['can_copy_into_mit']}, clean_room_docs={res['can_read_docs_for_clean_room_architecture']})")
+            print(f"  summary: {res['summary']}")
+        else:
+            print(f"Error: {res.get('error')}", file=sys.stderr)
+        return 0 if res.get("ok") else 1
 
     if args.analyze_risk is not None:
         res = analyze_command_risk(
@@ -2570,6 +2785,7 @@ __all__ = [
     "init_rules_file",
     "evaluate_command",
     "analyze_command_risk",
+    "inspect_source_rights",
     "evaluate_hook_payload",
     "format_antigravity_protojson",
     "evaluate_lifecycle_event",

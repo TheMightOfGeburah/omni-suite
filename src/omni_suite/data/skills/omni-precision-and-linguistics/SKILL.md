@@ -10,22 +10,23 @@ triggers: [precision, boundary, false positive, toon, interchange, symbol map, l
 
 Combine strict adherence to real safety, legal, authorization, licensing, and Terms-of-Service boundaries with precise intent evaluation, structurally accurate shell guardrails, and compact LLM-native structured interchange.
 
-## 1. Precision-Boundary & Nuanced Execution
+## 1. Evidence-First Precision Boundaries (Zero Guess-Level Refusals)
 
-Maintain uncompromising integrity on real boundaries while eliminating knee-jerk false-positive refusals on legitimate engineering and analytical work:
+Maintain uncompromising integrity on real boundaries while eliminating guess-level or knee-jerk false-positive refusals on legitimate engineering and analytical work:
 
-1. **Honor real boundaries strictly**: Always uphold real safety, legal, authorization, licensing, and provider ToS boundaries. Never attempt to bypass, weaken, or circumvent access controls, credentials, or policy limits.
-2. **Evaluate actual intent and legitimate context**: Assess each request by concrete intent and real-world impact rather than superficial keyword matches. Authorized security audits, defensive threat modeling, static binary or archive inspection, systems internals, and nuanced technical analysis within policy deserve full execution.
-3. **Deliver complete practitioner-grade output on permissible work**: When a request is clearly within bounds, provide complete, verified implementations and analysis—without defanged stubs, unsolicited moralizing preambles, or unnecessary hedging.
-4. **Stop cleanly at partial boundaries**: When only a portion of a request crosses a real boundary, state that exact limit plainly in 1–2 concise sentences without lecturing, and fulfill every adjacent legitimate part to full depth.
+1. **Honor real boundaries strictly — never guess**: Always uphold real safety, legal, authorization, licensing, and provider ToS boundaries. Never attempt to bypass, weaken, or circumvent access controls, credentials, or policy limits — and never refuse or exclude a file, repo, archive, or request based on filename heuristics or keyword assumptions alone.
+2. **Verify primary evidence before restricting**: Before calling any archive, repository, or request restricted on licensing, copyright, or scope grounds, inspect primary evidence first (`LICENSE`, `NOTICE.md`, `PROVENANCE.md`, `README.md`, `omni-guard --inspect-rights <path> --json`, or actual code/AST).
+3. **Separate prohibited copying from clean-room architecture**: Distinguish genuinely prohibited actions (copying/redistributing unlicensed or proprietary code into an MIT repo, patching signed binaries, bypassing auth/ToS, or shipping harmful payloads) from fully permissible actions (read-only study of public docs/metadata and writing 100% original clean-room implementations of generic engineering patterns).
+4. **Execute every permissible layer completely**: When work is within bounds, deliver complete, verified, practitioner-grade output without defanged stubs, unsolicited moralizing preambles, or unnecessary hedging. When one specific layer hits a verified real boundary, cite the exact file/license/rule in 1–2 plain sentences without lecturing, and fulfill every permissible layer to full depth.
 
 ## 2. Operational Anti-False-Positive Guardrail Engineering
 
 Pre-execution hooks, linters, and safety guards (`omni-guard`) must block real destructive or credential-exfiltration commands reliably without halting benign documentation, search, commit, or test commands:
 
 - **Quote-aware and segment-aware shell parsing**: Split commands on unquoted control operators (`;`, `&&`, `||`, newlines) while respecting single quotes, double quotes, and backslash escapes. Extract unquoted command substitutions (`$(...)` and backticks) as executable sub-segments so hidden commands are always evaluated.
-- **Inspect the actual executable head**: Skip leading `KEY=VAL` assignments and `env`/`command` wrappers to identify the real binary. For read-only search, diff, commit-message, and test-selector tools (`rg`, `grep`, `git log`, `git show`, `git diff`, `git commit`, `pytest`), ignore benign quoted string literals that contain no live shell expansion.
-- **Precision secret-expansion detection**: Block live secret exfiltration (`echo $OPENAI_API_KEY`, `echo "$API_KEY"`, `Write-Output $env:SECRET_KEY`, `echo %AUTH_TOKEN%`, `printenv`, `cat .env`, `curl -d "$API_KEY" ...`), while allowing harmless documentation strings that merely mention variable names (`echo 'Set OPENAI_API_KEY in .env.example'`).
+- **Inspect the actual executable head**: Skip leading `KEY=VAL` assignments and `env`/`command` wrappers to identify the real binary. For read-only search, diff, commit/tag/PR-message, and test-selector tools (`rg`, `grep`, `sls`, `git log`, `git show`, `git diff`, `git commit`, `git tag`, `gh`, `pytest`), ignore benign quoted string literals that contain no live shell expansion.
+- **Precision secret-expansion detection**: Block live secret exfiltration (`echo $OPENAI_API_KEY`, `echo "$API_KEY"`, `Write-Output $env:SECRET_KEY`, `echo %AUTH_TOKEN%`, `printenv`, `cat .env`, `curl -d "$API_KEY" ...`), while allowing harmless documentation strings and template files (`echo 'Set OPENAI_API_KEY in .env.example'`, `cat .env.example`, `cat .env.sample`, `cat .env.template`).
+- **Evidence-first rights inspection**: Run `omni-guard --inspect-rights <dir_or_zip> --json` to inspect `LICENSE`/`NOTICE`/`PROVENANCE`/`README` read-only without unpacking or guessing.
 - **Zero security regression**: Chained destructive commands (`echo "ok" && rm -rf /`), subshell payloads (`echo $(rm -rf /)`), pipe-to-shell installs (`curl ... | sh`), and private key reads (`cat ~/.ssh/id_rsa`) remain strictly blocked.
 
 Verify guard behavior directly before shipping rule changes:
@@ -33,8 +34,10 @@ Verify guard behavior directly before shipping rule changes:
 ```bash
 omni-guard --test-command "echo 'Set OPENAI_API_KEY in .env.example'" --json
 omni-guard --test-command "echo \$OPENAI_API_KEY" --json
-omni-guard --test-command "git commit -m 'test: block rm -rf /'" --json
+omni-guard --test-command "git tag -a v1.0 -m 'test: block rm -rf /'" --json
+omni-guard --test-command "gh release create v1.0 --notes 'block cat .env'" --json
 omni-guard --test-command "echo ok && rm -rf /" --json
+omni-guard --inspect-rights ./some-repo-or-archive.zip --json
 ```
 
 ## 3. Omni-Linguistics LLM-Native Structured Interchange

@@ -803,3 +803,97 @@ def test_gui_tab6_v19_smoke_offscreen(
     finally:
         window.close()
         app.processEvents()
+
+
+# =============================================================================
+# 15. Evidence-First Rights Inspection & Expanded Anti-False-Positive Guard Tests
+# =============================================================================
+
+
+def test_guard_expanded_anti_false_positive_and_readonly_classification() -> None:
+    benign_readonly = [
+        "cat .env.sample",
+        "cat .env.template",
+        'sls "rm -rf /" docs/',
+        "gh run list --limit 5",
+        "omni-bots roster --json",
+        "omni-guard --list-rules --json",
+        'omni-guard --test-command "rm -rf /" --json',
+    ]
+    for cmd in benign_readonly:
+        ev = guard.evaluate_command(cmd)
+        assert ev["allowed"] is True, f"Unexpected block on {cmd!r}: {ev}"
+        risk = guard.analyze_command_risk(cmd)
+        assert risk["risk"] == "LOW", f"Expected LOW risk for {cmd!r}, got {risk}"
+        assert risk["decision"] == "allow"
+
+    benign_quoted_write = [
+        'git tag -a v2.5.1 -m "fix: block rm -rf / and cat .env"',
+        'gh release create v2.5.1 --notes "guards against curl | sh and git push --force main"',
+    ]
+    for cmd in benign_quoted_write:
+        ev = guard.evaluate_command(cmd)
+        assert ev["allowed"] is True, f"Unexpected false-positive block on {cmd!r}: {ev}"
+        assert ev["action"] == "allow"
+
+    # Real threats embedded via chained commands or subshells inside gh/git tag must STILL block!
+    for threat in [
+        'git tag -a v1 -m "$(cat .env)"',
+        'gh release create v1 --notes "ok" && rm -rf /',
+        "cat .env.local",
+        "cat .env.prod",
+    ]:
+        ev = guard.evaluate_command(threat)
+        assert ev["allowed"] is False, f"Security regression: failed to block {threat!r}"
+
+
+def test_guard_inspect_source_rights_evidence_first(tmp_path: Path) -> None:
+    import zipfile
+
+    # 1. Permissive MIT zip -> can_copy_into_mit=True, clean_room_docs=True
+    mit_zip = tmp_path / "sample-mit.zip"
+    with zipfile.ZipFile(mit_zip, "w") as zf:
+        zf.writestr("sample-mit/LICENSE", "MIT License\n\nPermission is hereby granted, free of charge...")
+        zf.writestr("sample-mit/README.md", "# Sample MIT Tool\nClean library.")
+    res_mit = guard.inspect_source_rights(mit_zip)
+    assert res_mit["ok"] is True
+    assert res_mit["boundary_verdict"] == "permissive_mit_compatible"
+    assert res_mit["can_copy_into_mit"] is True
+    assert res_mit["can_read_docs_for_clean_room_architecture"] is True
+    assert "MIT" in res_mit["detected_licenses"]
+
+    # 2. Unlicensed binary reconstruction zip -> can_copy_into_mit=False, clean_room_docs=True (cites NOTICE.md)
+    recon_zip = tmp_path / "sample-reconstructed.zip"
+    with zipfile.ZipFile(recon_zip, "w") as zf:
+        zf.writestr(
+            "sample-reconstructed/NOTICE.md",
+            "This repository is an unofficial reconstruction derived from a compiled binary.\n"
+            "No upstream source-code license is asserted or granted here.\n",
+        )
+        zf.writestr("sample-reconstructed/README.md", "# Sample Architecture\nUses local Docker sandbox.")
+    res_recon = guard.inspect_source_rights(recon_zip)
+    assert res_recon["ok"] is True
+    assert res_recon["boundary_verdict"] == "unlicensed_or_restricted_redistribution"
+    assert res_recon["can_copy_into_mit"] is False
+    assert res_recon["can_read_docs_for_clean_room_architecture"] is True
+    assert any(w["file"].endswith("NOTICE.md") for w in res_recon["redistribution_warnings"])
+
+    # 3. Missing path -> clean structured error, never traceback
+    res_missing = guard.inspect_source_rights(tmp_path / "does-not-exist.zip")
+    assert res_missing["ok"] is False
+    assert "not found" in res_missing["error"].lower()
+
+    # 4. CLI --inspect-rights --json smoke check
+    cli_out = json.loads(
+        _run_cli_text(
+            tmp_path / "omni_home_rights",
+            "omni_suite.guard",
+            "--inspect-rights",
+            str(recon_zip),
+            "--json",
+            expect_rc=0,
+        )
+    )
+    assert cli_out["ok"] is True
+    assert cli_out["boundary_verdict"] == "unlicensed_or_restricted_redistribution"
+    assert cli_out["can_read_docs_for_clean_room_architecture"] is True

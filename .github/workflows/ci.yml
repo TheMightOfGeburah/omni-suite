@@ -96,5 +96,7 @@ jobs:
           omni-lineage should-consult --conversation-id ci-test --event handoff_start --json
           omni-forge routes --json
           omni-forge resolve "novel quantum telemetry adapter" --json
+          omni-bots roster --seed --json
+          omni-bots playbooks --query "pr release" --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

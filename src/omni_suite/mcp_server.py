@@ -743,6 +743,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "permissions_discover | permissions_sync | run_elevated | open_elevated_terminal | "
             "lineage_graph | lineage_recall | lineage_should_consult | "
             "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
+            "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -769,6 +770,11 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "forge_routes",
                         "forge_scaffold",
                         "forge_verify",
+                        "bots_roster",
+                        "bots_create",
+                        "bots_route",
+                        "bots_drop",
+                        "bots_playbooks",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -2066,6 +2072,49 @@ class OmniHarnessServer:
                         omni_home=self.engine.omni_home,
                     )
                 return omni_forge.verify_forged_capability(Path(str(merged.get("quarantine_dir") or "")))
+            if action in ("bots_roster", "bots_create", "bots_route", "bots_drop", "bots_playbooks"):
+                from . import bots as omni_bots
+
+                if action == "bots_roster":
+                    return omni_bots.list_bots(
+                        omni_home=self.engine.omni_home,
+                        auto_seed=bool(merged.get("seed", False)),
+                    )
+                if action == "bots_create":
+                    return omni_bots.create_bot(
+                        name=str(merged.get("name") or ""),
+                        role=str(merged.get("role") or ""),
+                        slug=merged.get("slug"),
+                        provider=str(merged.get("provider") or "auto"),
+                        model=str(merged.get("model") or "auto"),
+                        effort=str(merged.get("effort") or "medium"),
+                        billing_policy=merged.get("billing_policy"),
+                        playbooks=merged.get("playbooks"),
+                        omni_home=self.engine.omni_home,
+                        overwrite=bool(merged.get("overwrite", False)),
+                    )
+                if action == "bots_route":
+                    return omni_bots.route_bot_model(
+                        str(merged.get("bot") or ""),
+                        provider=merged.get("provider"),
+                        model=merged.get("model"),
+                        effort=merged.get("effort"),
+                        billing_policy=merged.get("billing_policy"),
+                        omni_home=self.engine.omni_home,
+                    )
+                if action == "bots_drop":
+                    return omni_bots.drop_context(
+                        str(merged.get("bot") or ""),
+                        text=str(merged.get("text") or ""),
+                        files=merged.get("files"),
+                        channel=str(merged.get("channel") or "cli"),
+                        tags=merged.get("tags"),
+                        omni_home=self.engine.omni_home,
+                    )
+                return omni_bots.list_playbooks(
+                    category=merged.get("category"),
+                    query=str(merged.get("query") or ""),
+                )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2420,7 +2469,7 @@ class OmniHarnessServer:
             else os.environ.get("OMNI_HARNESS_TOKEN", "").strip() or None
         )
         _privileged_wire_actions = frozenset(
-            {"permissions_sync", "run_elevated", "open_elevated_terminal", "forge_scaffold"}
+            {"permissions_sync", "run_elevated", "open_elevated_terminal", "forge_scaffold", "bots_create"}
         )
 
         class _Handler(BaseHTTPRequestHandler):

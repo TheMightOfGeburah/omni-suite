@@ -150,7 +150,7 @@ def test_v22_config_13_categories_mcp_32_tool_invariant_and_cli(
 ) -> None:
     """Config has 13 categories / 108+ options, MCP stays at 32 tools, and omni-models CLI works."""
     schema = omni_config.get_config_schema()
-    assert schema["categories_count"] == 16
+    assert schema["categories_count"] == 17
     assert schema["options_count"] >= 108
     assert "model_routing" in schema["schema"]
 
@@ -165,7 +165,7 @@ def test_v22_config_13_categories_mcp_32_tool_invariant_and_cli(
     assert cli_out["ok"] is True
 
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.4.1"
+    assert doc["version"] == "2.5.0"
     assert "omni-models" in doc["omni_clis"]
     assert doc["config_options_count"] >= 108
 

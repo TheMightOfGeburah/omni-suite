@@ -4,6 +4,16 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-16
+
+### Added
+- **Omni Bot Fleet — Persistent AI Employees, Per-Bot Model Router, Anywhere Context Inbox & Playbooks (`omni_suite.bots`, `omni-bots` — 35 Modules, 27 CLIs)**:
+  - **Named Persistent Teammate Roster**: Manage isolated persistent bots under `$OMNI_HOME/bots/<slug>/` (`profile.json`, append-only `memory.jsonl`, bounded `inbox.jsonl`) with 5 pre-seeded starter specialists (`engineer`, `reviewer`, `researcher`, `ops-automator`, `personal-chief`).
+  - **Per-Bot Subscription-First Model Routing (`route_bot_model`)**: Bind every bot independently to any provider/model (`claude`, `codex`, `agy`, `gemini`, `opencode`, `ollama`/local servers, or authorized APIs) while failing closed on paid API fallback unless `billing_policy=allow_paid_api` is explicitly set.
+  - **Anywhere Context Drop (`drop_context`)**: Ingest sanitized text and SHA-256-hashed, `~`-normalized file pointers from CLI, file drop, clipboard, chat, webhook, or cron into any bot's inbox with zero-PII/secret scrubbing and `untrusted_data: true` tagging.
+  - **12 Decoupled MIT Playbooks**: Built-in searchable playbooks spanning PR Watch & CI Triage, Release Engineering, Multi-Model Peer Review, Anywhere Context Triage, Daily Ops Briefing, Research Dossiers, Bug Repro & Regression, Game-Dev Asset Validation, Cloud Watchdog, Dependency Hygiene, Test Suite Pruning, and Memory Curation.
+  - **Expanded Unified Config Schema (17 Categories, 149 Options)**: Added `bot_fleet` (10 options), 5 MCP actions (`bots_roster`, `bots_create`, `bots_route`, `bots_drop`, `bots_playbooks`) in `omni_surface_wire` (with `bots_create` protected by the HTTP `403` gate), and bundled MIT starter skill #44 (`omni-bot-fleet`).
+
 ## [2.4.1] - 2026-12-14
 
 ### Added

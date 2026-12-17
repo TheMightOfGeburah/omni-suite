@@ -970,6 +970,66 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Require machine-checkable Omni-Method typed JSON verification receipts on forged capabilities.",
         ),
     },
+    "bot_fleet": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable Omni Bot Fleet persistent named AI employees, per-bot routing, anywhere inbox, and playbooks.",
+            env="OMNI_BOT_FLEET_ENABLED",
+        ),
+        "default_billing_policy": _spec(
+            "enum",
+            "subscription_first",
+            "Default per-bot billing policy (subscription_first | local_only | allow_paid_api).",
+            choices=("subscription_first", "local_only", "allow_paid_api"),
+        ),
+        "default_provider": _spec(
+            "str",
+            "auto",
+            "Default provider for newly created bots (auto, claude, codex, agy, gemini, opencode, ollama).",
+        ),
+        "default_model": _spec(
+            "str",
+            "auto",
+            "Default model ID or 'auto' adaptive routing for newly created bots.",
+        ),
+        "max_concurrent_bots": _spec(
+            "int",
+            4,
+            "Maximum concurrent bots dispatched in parallel.",
+            min_val=1,
+            max_val=16,
+        ),
+        "inbox_max_items": _spec(
+            "int",
+            200,
+            "Maximum retained anywhere-drop items per bot inbox.jsonl.",
+            min_val=10,
+            max_val=5_000,
+        ),
+        "memory_max_entries": _spec(
+            "int",
+            500,
+            "Maximum retained lesson entries per bot memory.jsonl.",
+            min_val=20,
+            max_val=10_000,
+        ),
+        "auto_route_by_task": _spec(
+            "bool",
+            True,
+            "Allow automatic specialist bot selection based on dropped task/playbook triggers.",
+        ),
+        "allow_anywhere_context_drop": _spec(
+            "bool",
+            True,
+            "Allow dropping sanitized files, clipboard text, and CLI context into bot inboxes from any folder.",
+        ),
+        "require_omni_method_receipt": _spec(
+            "bool",
+            True,
+            "Require Omni-Method verification receipts for bot-executed engineering tasks.",
+        ),
+    },
 }
 
 CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {

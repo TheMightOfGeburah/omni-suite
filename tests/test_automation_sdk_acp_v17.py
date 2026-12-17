@@ -842,7 +842,7 @@ def test_gui_tab6_auto_acp_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "2.5.0"
+        assert summary["version"] == "2.6.0"
         assert summary["tab_titles"][5] == "6. Skills (44), Catalog, Parity, Auto, Wire & Guard"
 
         window.auto_acp_btn.click()

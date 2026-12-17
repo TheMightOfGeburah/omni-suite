@@ -1,0 +1,21 @@
+Omni Suite
+Copyright 2026 Omni Suite Contributors
+
+This product is multi-licensed under your choice of any of the following
+OSI-approved permissive licenses (SPDX expression):
+
+  Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD
+
+Full canonical SPDX license texts are provided in the LICENSES/ directory:
+  - LICENSES/Apache-2.0.txt
+  - LICENSES/MIT.txt
+  - LICENSES/BSD-3-Clause.txt
+  - LICENSES/ISC.txt
+  - LICENSES/0BSD.txt
+
+Architecture & Ecosystem Notes:
+  - Core Omni Suite modules are 100% original pure-Python standard library code.
+  - External copyleft tools (e.g., GPL / AGPL CLIs or MCP servers) are never
+    copied or linked into the core package; they are orchestrated strictly
+    across decoupled CLI / MCP stdio / local HTTP process boundaries.
+  - See REUSE.toml for machine-readable REUSE 3.3 SPDX coverage.

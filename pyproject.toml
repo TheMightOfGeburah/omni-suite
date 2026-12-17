@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-suite"
-version = "2.5.0"
+version = "2.6.0"
 description = "Universal MCP Gateway, Token Optimizer, Cross-Platform Agent Harness, and Multi-Agent Collaborator"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD" }
 authors = [
     { name = "Omni Suite Maintainers", email = "maintainers@example.com" },
 ]
@@ -25,7 +25,11 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
     "License :: OSI Approved :: MIT License",
+    "License :: OSI Approved :: BSD License",
+    "License :: OSI Approved :: ISC License (ISCL)",
+    "License :: OSI Approved :: Zero-Clause BSD (0BSD)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -71,6 +75,7 @@ omni-elevate = "omni_suite.permissions:main_elevate"
 omni-lineage = "omni_suite.lineage:main"
 omni-forge = "omni_suite.forge:main"
 omni-bots = "omni_suite.bots:main"
+omni-schema = "omni_suite.schema_and_audit:main"
 omni-gui = "omni_suite.gui:main"
 
 [tool.setuptools]

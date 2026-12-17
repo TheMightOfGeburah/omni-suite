@@ -56,6 +56,7 @@ OMNI_CLIS: Tuple[str, ...] = (
     "omni-lineage",
     "omni-forge",
     "omni-bots",
+    "omni-schema",
     "omni-gui",
 )
 

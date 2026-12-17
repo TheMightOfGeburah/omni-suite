@@ -746,6 +746,227 @@ def dispatch_bot_task(
     }
 
 
+def plan_docker_sandbox(
+    bot_slug: str,
+    *,
+    workspace: Optional[str] = None,
+    command: Optional[Sequence[str]] = None,
+    image: str = "python:3.12-slim",
+    network: str = "none",
+    cpus: str = "2.0",
+    memory: str = "2g",
+    pids_limit: int = 128,
+    read_only_workspace: bool = True,
+    dry_run: bool = True,
+    timeout: int = 120,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Plan (or run when ``dry_run=False``) an isolated local Docker sandbox for a bot task.
+
+    Clean-room stdlib implementation using strict argv (never shell=True), bounded CPU/RAM/PIDs,
+    ``--network none`` default, and non-root / read-only root filesystem hygiene.
+    """
+    slug = slugify(bot_slug)
+    roster = _load_roster(omni_home)
+    if slug not in roster["bots"]:
+        return {"ok": False, "error": f"Unknown bot '{bot_slug}'."}
+
+    net_mode = str(network or "none").strip().lower()
+    if net_mode not in ("none", "bridge"):
+        return {"ok": False, "error": f"Unsupported sandbox network '{network}'. Allowed: none, bridge."}
+    clean_img = sanitize_text(image, max_lines=1, max_chars=128)
+    if not clean_img or not re.match(r"^[A-Za-z0-9._/@:-]+$", clean_img):
+        return {"ok": False, "error": f"Invalid container image identifier: {image!r}"}
+
+    ws_path = Path(workspace).expanduser().resolve() if workspace else Path.cwd().resolve()
+    if not ws_path.exists():
+        return {"ok": False, "error": f"Workspace path does not exist: {workspace}"}
+    mount_mode = "ro" if read_only_workspace else "rw"
+    docker_bin = shutil.which("docker")
+    cmd_args = [str(x) for x in (command or ["python3", "--version"]) if str(x).strip()]
+
+    argv: List[str] = [
+        docker_bin or "docker",
+        "run",
+        "--rm",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        f"--network={net_mode}",
+        f"--cpus={str(cpus).strip()}",
+        f"--memory={str(memory).strip()}",
+        f"--pids-limit={max(16, int(pids_limit))}",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=256m",
+        "-v",
+        f"{ws_path}:/workspace:{mount_mode}",
+        "-w",
+        "/workspace",
+        clean_img,
+        *cmd_args,
+    ]
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "bot": slug,
+            "docker_available": bool(docker_bin),
+            "image": clean_img,
+            "network": net_mode,
+            "workspace": sanitize_path_display(ws_path),
+            "workspace_mode": mount_mode,
+            "argv": argv,
+        }
+
+    if not docker_bin:
+        return {
+            "ok": False,
+            "dry_run": False,
+            "bot": slug,
+            "docker_available": False,
+            "error": "Docker CLI not found in PATH. Install Docker Desktop / Engine or run with dry_run=True.",
+        }
+
+    proc = subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        timeout=max(10, int(timeout)),
+        check=False,
+    )
+    return {
+        "ok": proc.returncode == 0,
+        "dry_run": False,
+        "bot": slug,
+        "docker_available": True,
+        "image": clean_img,
+        "network": net_mode,
+        "exit_code": proc.returncode,
+        "stdout": (proc.stdout or "")[:4000],
+        "stderr": (proc.stderr or "")[:1000],
+    }
+
+
+def _usage_ledger_path(omni_home: Optional[Path] = None) -> Path:
+    return _bots_root(omni_home) / "usage.jsonl"
+
+
+def record_usage(
+    bot_slug: str,
+    *,
+    provider: str,
+    model: str = "auto",
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    cached_tokens: int = 0,
+    billing_class: str = "subscription",
+    estimated_usd: float = 0.0,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Append a local per-bot, per-provider usage/cost entry to ``$OMNI_HOME/bots/usage.jsonl``."""
+    slug = slugify(bot_slug)
+    bclass = str(billing_class or "subscription").strip().lower()
+    if bclass not in ("subscription", "local", "paid_api"):
+        return {"ok": False, "error": f"Invalid billing_class '{billing_class}'. Allowed: subscription, local, paid_api."}
+
+    in_tok = max(0, int(input_tokens))
+    out_tok = max(0, int(output_tokens))
+    cache_tok = max(0, int(cached_tokens))
+    usd = 0.0 if bclass in ("subscription", "local") else max(0.0, round(float(estimated_usd), 6))
+
+    entry = {
+        "timestamp": _utc_now_iso(),
+        "bot": slug,
+        "provider": sanitize_text(provider, max_lines=1, max_chars=48).lower() or "unknown",
+        "model": sanitize_text(model, max_lines=1, max_chars=96) or "auto",
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "cached_tokens": cache_tok,
+        "total_tokens": in_tok + out_tok,
+        "billing_class": bclass,
+        "estimated_usd": usd,
+    }
+    path = _usage_ledger_path(omni_home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return {"ok": True, "entry": entry, "ledger_path": sanitize_path_display(path)}
+
+
+def usage_summary(
+    *,
+    bot_slug: Optional[str] = None,
+    provider: Optional[str] = None,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Aggregate local per-provider and per-bot token/cost totals from ``usage.jsonl``."""
+    path = _usage_ledger_path(omni_home)
+    filter_bot = slugify(bot_slug) if bot_slug else None
+    filter_prov = provider.strip().lower() if provider else None
+
+    entries: List[Dict[str, Any]] = []
+    if path.is_file():
+        for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                rec = json.loads(ln)
+            except Exception:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if filter_bot and rec.get("bot") != filter_bot:
+                continue
+            if filter_prov and rec.get("provider") != filter_prov:
+                continue
+            entries.append(rec)
+
+    by_provider: Dict[str, Dict[str, Any]] = {}
+    by_bot: Dict[str, Dict[str, Any]] = {}
+    tot_in = tot_out = tot_cache = 0
+    tot_usd = 0.0
+
+    for rec in entries:
+        p = str(rec.get("provider") or "unknown")
+        b = str(rec.get("bot") or "unknown")
+        it = int(rec.get("input_tokens") or 0)
+        ot = int(rec.get("output_tokens") or 0)
+        ct = int(rec.get("cached_tokens") or 0)
+        usd = float(rec.get("estimated_usd") or 0.0)
+        tot_in += it
+        tot_out += ot
+        tot_cache += ct
+        tot_usd += usd
+
+        for bucket, key in ((by_provider, p), (by_bot, b)):
+            row = bucket.setdefault(
+                key,
+                {"events": 0, "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "estimated_usd": 0.0},
+            )
+            row["events"] += 1
+            row["input_tokens"] += it
+            row["output_tokens"] += ot
+            row["cached_tokens"] += ct
+            row["estimated_usd"] = round(row["estimated_usd"] + usd, 6)
+
+    cache_hit_pct = round((tot_cache / tot_in) * 100.0, 2) if tot_in > 0 else 0.0
+    return {
+        "ok": True,
+        "events": len(entries),
+        "totals": {
+            "input_tokens": tot_in,
+            "output_tokens": tot_out,
+            "cached_tokens": tot_cache,
+            "total_tokens": tot_in + tot_out,
+            "cache_hit_pct": cache_hit_pct,
+            "estimated_usd": round(tot_usd, 6),
+        },
+        "by_provider": by_provider,
+        "by_bot": by_bot,
+    }
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(
@@ -801,6 +1022,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_run.add_argument("--execute", action="store_true")
     p_run.add_argument("--json", action="store_true", dest="as_json")
 
+    p_sb = sub.add_parser("sandbox", help="Plan or run a local Docker sandbox for a bot workspace.")
+    p_sb.add_argument("bot")
+    p_sb.add_argument("--workspace", default=None)
+    p_sb.add_argument("--image", default="python:3.12-slim")
+    p_sb.add_argument("--network", default="none", choices=("none", "bridge"))
+    p_sb.add_argument("--cpus", default="2.0")
+    p_sb.add_argument("--memory", default="2g")
+    p_sb.add_argument("--rw", action="store_true")
+    p_sb.add_argument("--execute", action="store_true")
+    p_sb.add_argument("--json", action="store_true", dest="as_json")
+
+    p_usg = sub.add_parser("usage", help="Record or summarize per-provider local bot usage and costs.")
+    p_usg.add_argument("--record", action="store_true")
+    p_usg.add_argument("--bot", default=None)
+    p_usg.add_argument("--provider", default=None)
+    p_usg.add_argument("--model", default="auto")
+    p_usg.add_argument("--input-tokens", type=int, default=0)
+    p_usg.add_argument("--output-tokens", type=int, default=0)
+    p_usg.add_argument("--cached-tokens", type=int, default=0)
+    p_usg.add_argument("--billing-class", default="subscription", choices=("subscription", "local", "paid_api"))
+    p_usg.add_argument("--usd", type=float, default=0.0)
+    p_usg.add_argument("--json", action="store_true", dest="as_json")
+
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "roster":
         res = list_bots(auto_seed=args.seed)
@@ -831,6 +1075,31 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         res = read_inbox(args.bot, limit=args.limit)
     elif args.command == "playbooks":
         res = list_playbooks(category=args.category, query=args.query)
+    elif args.command == "sandbox":
+        res = plan_docker_sandbox(
+            args.bot,
+            workspace=args.workspace,
+            image=args.image,
+            network=args.network,
+            cpus=args.cpus,
+            memory=args.memory,
+            read_only_workspace=not args.rw,
+            dry_run=not args.execute,
+        )
+    elif args.command == "usage":
+        if args.record:
+            res = record_usage(
+                args.bot or "personal-chief",
+                provider=args.provider or "auto",
+                model=args.model,
+                input_tokens=args.input_tokens,
+                output_tokens=args.output_tokens,
+                cached_tokens=args.cached_tokens,
+                billing_class=args.billing_class,
+                estimated_usd=args.usd,
+            )
+        else:
+            res = usage_summary(bot_slug=args.bot, provider=args.provider)
     else:
         res = dispatch_bot_task(args.bot, args.prompt, dry_run=not args.execute)
 

@@ -343,7 +343,7 @@ def test_mcp_wire_config_presets_and_cli_integration(
     doc = doctor.run_doctor(home_dir=fake_home)
     assert "omni-permissions" in doc["omni_clis"]
     assert "omni-elevate" in doc["omni_clis"]
-    assert len(doc["omni_clis"]) == 27
+    assert len(doc["omni_clis"]) == 28
     assert doc["elevation_status"]["ok"] is True
 
 

@@ -16,7 +16,7 @@ from omni_suite import starter_skills
 
 
 def test_v25_config_bot_fleet_roster_routing_inbox_and_playbooks(tmp_path: Path) -> None:
-    assert omni_suite.__version__ == "2.5.0"
+    assert omni_suite.__version__ == "2.6.0"
     schema = omni_config.get_config_schema()
     assert schema["categories_count"] == 17
     assert schema["options_count"] == 149

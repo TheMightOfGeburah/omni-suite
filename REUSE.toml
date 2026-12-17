@@ -1,0 +1,10 @@
+version = 1
+SPDX-PackageName = "omni-suite"
+SPDX-PackageSupplier = "Omni Suite Contributors"
+SPDX-PackageDownloadLocation = "https://github.com/TheMightOfGeburah/omni-suite"
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Omni Suite Contributors"
+SPDX-License-Identifier = "Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD"

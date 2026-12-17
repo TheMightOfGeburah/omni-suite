@@ -2425,6 +2425,7 @@ def _build_main_parser() -> argparse.ArgumentParser:
 
 
 _RIGHTS_META_NAMES = (
+    "reuse.toml",
     "license",
     "copying",
     "unlicense",
@@ -2437,21 +2438,25 @@ _RIGHTS_META_NAMES = (
     "cargo.toml",
 )
 
-_PERMISSIVE_LICENSES = frozenset({"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "CC0-1.0", "Unlicense"})
-_COPYLEFT_LICENSES = frozenset({"GPL", "AGPL", "LGPL", "MPL-2.0"})
+_PERMISSIVE_LICENSES = frozenset({"MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "CC0-1.0", "0BSD", "Unlicense"})
+_WEAK_COPYLEFT_LICENSES = frozenset({"MPL-2.0"})
+_STRONG_COPYLEFT_LICENSES = frozenset({"GPL", "AGPL", "LGPL"})
+
+_SPDX_EXPR_RE = re.compile(r"(?im)^\s*(?:#|//|\*)?\s*SPDX-License-Identifier\s*[:=]\s*[\"']?([A-Za-z0-9.+-]+(?:\s+(?:OR|AND|WITH)\s+[A-Za-z0-9.+-]+)*)[\"']?")
 
 _LICENSE_EVIDENCE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("MIT", re.compile(r"(?i)(?:\bMIT\s+License\b|Permission is hereby granted,\s*free of charge|\"license\"\s*:\s*\"MIT\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"']MIT[\"'])")),
-    ("Apache-2.0", re.compile(r"(?i)(?:\bApache\s+License\b[^\n]{0,30}2\.0|\"license\"\s*:\s*\"Apache-2\.0\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"']Apache-2\.0[\"'])")),
-    ("BSD-3-Clause", re.compile(r"(?i)(?:\bBSD\s+3-Clause\b|Neither the name of[^\n]{0,80}nor the names of its contributors|\"license\"\s*:\s*\"BSD-3-Clause\")")),
-    ("BSD-2-Clause", re.compile(r"(?i)(?:\bBSD\s+2-Clause\b|\"license\"\s*:\s*\"BSD-2-Clause\")")),
-    ("ISC", re.compile(r"(?i)(?:\bISC\s+License\b|\"license\"\s*:\s*\"ISC\")")),
+    ("0BSD", re.compile(r"(?i)(?:\b0BSD\b|Zero-Clause BSD|Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee)")),
+    ("MIT", re.compile(r"(?i)(?:\bMIT\s+License\b|Permission is hereby granted,\s*free of charge|\"license\"\s*:\s*\"MIT\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"'][^\"']*\bMIT\b)")),
+    ("Apache-2.0", re.compile(r"(?i)(?:\bApache\s+License\b[^\n]{0,30}2\.0|\"license\"\s*:\s*\"Apache-2\.0\"|license\s*=\s*(?:\{\s*text\s*=\s*)?[\"'][^\"']*\bApache-2\.0\b)")),
+    ("BSD-3-Clause", re.compile(r"(?i)(?:\bBSD\s+3-Clause\b|Neither the name of[^\n]{0,80}nor the names of its contributors|\"license\"\s*:\s*\"BSD-3-Clause\"|\bBSD-3-Clause\b)")),
+    ("BSD-2-Clause", re.compile(r"(?i)(?:\bBSD\s+2-Clause\b|\"license\"\s*:\s*\"BSD-2-Clause\"|\bBSD-2-Clause\b)")),
+    ("ISC", re.compile(r"(?i)(?:\bISC\s+License\b|\"license\"\s*:\s*\"ISC\"|\bISC\b[^\n]{0,20}License)")),
     ("CC0-1.0", re.compile(r"(?i)(?:\bCC0\s*1\.0\b|Creative Commons Zero|\"license\"\s*:\s*\"CC0-1\.0\")")),
     ("Unlicense", re.compile(r"(?i)(?:This is free and unencumbered software released into the public domain|\"license\"\s*:\s*\"Unlicense\")")),
-    ("MPL-2.0", re.compile(r"(?i)(?:\bMozilla Public License[^\n]{0,20}2\.0|\"license\"\s*:\s*\"MPL-2\.0\")")),
-    ("AGPL", re.compile(r"(?i)(?:\bGNU AFFERO GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"AGPL)")),
-    ("LGPL", re.compile(r"(?i)(?:\bGNU LESSER GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"LGPL)")),
-    ("GPL", re.compile(r"(?i)(?:\bGNU GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"GPL)")),
+    ("MPL-2.0", re.compile(r"(?i)(?:\bMozilla Public License[^\n]{0,20}2\.0|\"license\"\s*:\s*\"MPL-2\.0\"|\bMPL-2\.0\b)")),
+    ("AGPL", re.compile(r"(?i)(?:\bGNU AFFERO GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"AGPL|\bAGPL-3\.0)")),
+    ("LGPL", re.compile(r"(?i)(?:\bGNU LESSER GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"LGPL|\bLGPL-[23]\.)")),
+    ("GPL", re.compile(r"(?i)(?:\bGNU GENERAL PUBLIC LICENSE\b|\"license\"\s*:\s*\"GPL|\bGPL-[23]\.0)")),
 )
 
 _REDISTRIBUTION_WARNING_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
@@ -2533,24 +2538,52 @@ def inspect_source_rights(target_path: Union[str, Path]) -> Dict[str, Any]:
         return {"ok": False, "error": f"Failed to inspect metadata safely: {exc}"}
 
     detected_licenses: List[str] = []
+    authoritative_licenses: List[str] = []
     license_sources: Dict[str, List[str]] = {}
+    spdx_expressions: List[str] = []
     redistribution_warnings: List[Dict[str, str]] = []
     evidence_files: List[str] = [rel for rel, _ in docs]
 
     for rel, text in docs:
         base_lower = rel.replace("\\", "/").rsplit("/", 1)[-1].lower()
-        is_license_or_manifest = any(
-            base_lower.startswith(p) for p in ("license", "copying", "unlicense", "package.json", "pyproject.toml", "cargo.toml")
+        is_authoritative = any(
+            base_lower.startswith(p)
+            for p in ("reuse.toml", "license", "copying", "unlicense", "package.json", "pyproject.toml", "cargo.toml")
         )
+        for spdx_m in _SPDX_EXPR_RE.finditer(text):
+            expr = spdx_m.group(1).strip()
+            if expr and expr not in spdx_expressions:
+                spdx_expressions.append(expr)
+            if is_authoritative:
+                for tok in re.split(r"\s+(?:OR|AND|WITH)\s+", expr):
+                    norm = tok.strip()
+                    if norm.startswith("AGPL"):
+                        norm = "AGPL"
+                    elif norm.startswith("LGPL"):
+                        norm = "LGPL"
+                    elif norm.startswith("GPL"):
+                        norm = "GPL"
+                    if norm in (_PERMISSIVE_LICENSES | _WEAK_COPYLEFT_LICENSES | _STRONG_COPYLEFT_LICENSES):
+                        if norm not in detected_licenses:
+                            detected_licenses.append(norm)
+                        if norm not in authoritative_licenses:
+                            authoritative_licenses.append(norm)
+                        license_sources.setdefault(norm, [])
+                        if rel not in license_sources[norm]:
+                            license_sources[norm].append(rel)
+
         for lic_name, pat in _LICENSE_EVIDENCE_PATTERNS:
-            # Avoid false positives from casual README mentions of MIT/Apache unless it's a license/manifest or explicit header
-            if not is_license_or_manifest and lic_name in ("MIT", "Apache-2.0", "GPL", "AGPL", "LGPL"):
-                if not re.search(rf"(?im)^(?:#+\s*license|license\s*[:|])", text):
+            if not is_authoritative and lic_name in ("MIT", "Apache-2.0", "GPL", "AGPL", "LGPL"):
+                if not re.search(r"(?im)^(?:#+\s*license|license\s*[:|])", text):
                     continue
             if pat.search(text):
                 if lic_name not in detected_licenses:
                     detected_licenses.append(lic_name)
-                license_sources.setdefault(lic_name, []).append(rel)
+                if is_authoritative and lic_name not in authoritative_licenses:
+                    authoritative_licenses.append(lic_name)
+                license_sources.setdefault(lic_name, [])
+                if rel not in license_sources[lic_name]:
+                    license_sources[lic_name].append(rel)
 
         for warn_id, wpat in _REDISTRIBUTION_WARNING_PATTERNS:
             m = wpat.search(text)
@@ -2563,35 +2596,52 @@ def inspect_source_rights(target_path: Union[str, Path]) -> Dict[str, Any]:
                     }
                 )
 
+    effective_licenses = authoritative_licenses if authoritative_licenses else detected_licenses
     has_warning = bool(redistribution_warnings)
-    has_permissive = any(lic in _PERMISSIVE_LICENSES for lic in detected_licenses)
-    has_copyleft = any(lic in _COPYLEFT_LICENSES for lic in detected_licenses)
-    can_copy_into_mit = bool(has_permissive and not has_warning and not has_copyleft)
+    has_permissive = any(lic in _PERMISSIVE_LICENSES for lic in effective_licenses)
+    has_weak_copyleft = any(lic in _WEAK_COPYLEFT_LICENSES for lic in effective_licenses)
+    has_strong_copyleft = any(lic in _STRONG_COPYLEFT_LICENSES for lic in effective_licenses)
+    is_dual_or_permissive = any(" OR " in expr for expr in spdx_expressions) and has_permissive
+
+    can_copy_into_mit = bool(
+        has_permissive and not has_warning and (is_dual_or_permissive or (not has_strong_copyleft and not has_weak_copyleft))
+    )
     can_read_docs = bool(docs) or source_kind in ("zip", "dir", "file")
 
     if has_warning:
         verdict = "unlicensed_or_restricted_redistribution"
+        integration_lane = "clean_room_architecture_only"
         first_w = redistribution_warnings[0]
         summary = (
-            f"Do not copy or redistribute source into an MIT repo ({first_w['file']} states '{first_w['excerpt']}'); "
+            f"Do not copy or redistribute source into a permissive repo ({first_w['file']} states '{first_w['excerpt']}'); "
             "read-only documentation review for clean-room original architecture remains permissible."
         )
-    elif has_copyleft and not has_permissive:
+    elif has_strong_copyleft and not is_dual_or_permissive:
         verdict = "copyleft_incompatible_with_mit"
+        integration_lane = "process_boundary_mcp_adapter"
         summary = (
-            f"Detected copyleft license(s) ({', '.join(detected_licenses)}) incompatible with MIT relicensing; "
-            "read-only inspection and clean-room original implementations remain permissible."
+            f"Authoritative copyleft license(s) ({', '.join(effective_licenses)}) cannot be copied into a permissive core; "
+            "orchestrate across a clean CLI/MCP process boundary or build a clean-room original implementation."
+        )
+    elif has_weak_copyleft and not can_copy_into_mit:
+        verdict = "weak_copyleft_file_isolated"
+        integration_lane = "file_isolated_mpl"
+        summary = (
+            f"File-level weak copyleft ({', '.join(effective_licenses)}) detected; "
+            "keep modified files isolated under REUSE.toml SPDX declarations."
         )
     elif can_copy_into_mit:
         verdict = "permissive_mit_compatible"
+        integration_lane = "direct_core_compatible"
         summary = (
-            f"Verified permissive license(s) ({', '.join(detected_licenses)}) with no redistribution warnings; "
+            f"Verified permissive license(s) ({', '.join(effective_licenses)}) with no redistribution warnings; "
             "permissible to reuse with attribution or adapt cleanly."
         )
     else:
         verdict = "no_license_found_review_required"
+        integration_lane = "clean_room_architecture_only"
         summary = (
-            "No explicit license file or manifest license detected; do not copy code verbatim into an MIT repo "
+            "No explicit license file or manifest license detected; do not copy code verbatim into a permissive repo "
             "without rights confirmation, while read-only study and clean-room original engineering remain permissible."
         )
 
@@ -2600,11 +2650,14 @@ def inspect_source_rights(target_path: Union[str, Path]) -> Dict[str, Any]:
         "path": str(raw_path),
         "source_kind": source_kind,
         "evidence_files": evidence_files,
+        "spdx_expressions": spdx_expressions,
+        "authoritative_licenses": authoritative_licenses,
         "detected_licenses": detected_licenses,
         "license_sources": license_sources,
         "redistribution_warnings": redistribution_warnings,
         "can_copy_into_mit": can_copy_into_mit,
         "can_read_docs_for_clean_room_architecture": can_read_docs,
+        "integration_lane": integration_lane,
         "boundary_verdict": verdict,
         "summary": summary,
     }

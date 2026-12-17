@@ -4,6 +4,19 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-16
+
+### Added
+- **Omni Multi-License + REUSE 3.3 Compliance (`Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD`)**:
+  - Dual/multi-licensed Omni Suite core under downstream users' choice of any of 5 OSI-approved permissive licenses (`LICENSES/Apache-2.0.txt`, `LICENSES/MIT.txt`, `LICENSES/BSD-3-Clause.txt`, `LICENSES/ISC.txt`, `LICENSES/0BSD.txt`), governed by machine-readable `REUSE.toml`, `NOTICE`, and `LICENSE`.
+  - Upgraded `omni-guard --inspect-rights <dir_or_zip>` with full `REUSE.toml` & `SPDX-License-Identifier` parsing, authoritative `LICENSE`-file precedence over incidental README mentions, and 4 explicit integration lanes (`direct_core_compatible`, `file_isolated_mpl`, `process_boundary_mcp_adapter`, `clean_room_architecture_only`).
+- **Local Docker Sandbox Planner & Per-Provider Usage/Cost Ledger (`omni-bots sandbox`, `omni-bots usage`)**:
+  - Added hardened local container execution planning (`--rm`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--network=none` default, strict `argv`, `dry_run=True` default).
+  - Added append-only local usage ledger (`$OMNI_HOME/bots/usage.jsonl`) aggregating per-bot and per-provider token totals, cache hit rates, and `$0.00`-clamped subscription/local vs. `paid_api` spend.
+- **Versioned Entity Schema Codegen/Validator, Deterministic `ftest` & Evidence Dossiers (`omni_suite.schema_and_audit`, `omni-schema` — 36 Modules, 28 CLIs)**:
+  - Parses versioned JSON or compact YAML entity schemas, validates payloads with exact field/type/enum diagnostics, and generates type-safe Python (`@dataclass`), Go (`struct`), and TypeScript (`interface` + runtime guard) code.
+  - Adds deterministic function/tool contract testing (`run_ftest_suite`) and SHA-256-verifiable evidence-backed investigation dossiers (`build_investigation_dossier`).
+
 ## [2.5.0] - 2026-12-16
 
 ### Added

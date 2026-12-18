@@ -910,13 +910,13 @@ def test_doctor_v18_fields_and_surface_wiring_skill_match(tmp_path: Path) -> Non
     fake_home.mkdir()
     report = doctor.run_doctor(home_dir=fake_home)
     assert report["ok"] is True
-    assert report["version"] == "2.7.0"
-    assert len(report["omni_clis"]) == 29
+    assert report["version"] == "2.8.0"
+    assert len(report["omni_clis"]) == 30
     assert "omni-wire" in report["omni_clis"]
     assert report["surfaces_discovered_count"] == 9
     assert report["watchdog_ready"] is True
     assert report["hook_clients_count"] == 5
-    assert report["starter_skills_count"] == 46
+    assert report["starter_skills_count"] == 47
     assert report["interchange_formats_count"] == 5
     assert report["harness_tools_count"] == 32
     assert report["total_native_mcp_tools"] == 84
@@ -925,7 +925,7 @@ def test_doctor_v18_fields_and_surface_wiring_skill_match(tmp_path: Path) -> Non
         "wire antigravity protojson hooks watchdog discipline rules", limit=5
     )
     assert matched["ok"] is True
-    assert matched["total_skills"] == 46
+    assert matched["total_skills"] == 47
     assert matched["matched_count"] >= 1
     assert matched["matches"][0]["name"] == "omni-surface-auto-wiring"
 
@@ -955,9 +955,9 @@ def test_gui_tab6_wire_watchdog_button_offscreen(
 
         summary = window.build_smoke_summary(errors)
         assert summary["ok"] is True
-        assert summary["version"] == "2.7.0"
-        assert summary["tab_titles"][5] == "6. Skills (46), Catalog, Parity, Auto, Wire & Guard"
-        assert summary["starter_skills_count"] == 46
+        assert summary["version"] == "2.8.0"
+        assert summary["tab_titles"][5] == "6. Skills (47), Catalog, Parity, Auto, Wire & Guard"
+        assert summary["starter_skills_count"] == 47
         assert summary["interchange_formats_count"] == 5
         assert summary["hook_clients_count"] == 5
         assert summary["harness_tools_count"] == 32

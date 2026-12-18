@@ -1,8 +1,8 @@
-"""Regression tests for OmniSuite v"2.7.0":
+"""Regression tests for OmniSuite v"2.8.0":
 - Unified Computer-Use 2.0 (omni-cua): Cua Driver + Gemini CUA + DeepSeek DSH CUA + OmniSenses
 - Background-first action ladder, per-app consent policy, WINDOW_CHANGED / SCREENSHOT_REQUIRED guard, CJK clipboard routing
 - Kinetic narrated motion-graphics video studio planner
-- Category 18 cua_driver (18 categories / 159 options), 29 CLIs, 46 starter skills, MCP actions & HTTP 403 consent gate
+- Category 18 cua_driver (18 categories / 169 options), 29 CLIs, 46 starter skills, MCP actions & HTTP 403 consent gate
 """
 
 from __future__ import annotations
@@ -17,20 +17,20 @@ from omni_suite import __version__, config, cua, doctor, mcp_server, starter_ski
 
 
 def test_v27_surface_counts() -> None:
-    assert __version__ == "2.7.0"
-    assert len(doctor.OMNI_CLIS) == 29
+    assert __version__ == "2.8.0"
+    assert len(doctor.OMNI_CLIS) == 30
     assert "omni-cua" in doctor.OMNI_CLIS
     listed = starter_skills.list_starter_skills()
     names = {s["name"] for s in listed}
-    assert len(listed) == 46
+    assert len(listed) == 47
     assert "omni-cua-driver" in names
     assert "omni-kinetic-video" in names
     schema = config.get_schema_summary() if hasattr(config, "get_schema_summary") else {
         "categories_count": len(config.CONFIG_SCHEMA),
         "options_count": sum(len(v) for v in config.CONFIG_SCHEMA.values()),
     }
-    assert schema["categories_count"] == 18
-    assert schema["options_count"] == 159
+    assert schema["categories_count"] == 19
+    assert schema["options_count"] == 169
 
 
 def test_cua_consent_ladder_window_guard_and_cjk(tmp_path: Path) -> None:

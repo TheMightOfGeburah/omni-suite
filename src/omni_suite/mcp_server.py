@@ -746,6 +746,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
             "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | guard_audit_purity | "
             "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | kinetic_plan | "
+            "workspace_stats | workspace_policy_eval | workspace_pr_plan | workspace_canvas | "
+            "workspace_completion | workspace_plugin_list | workspace_plugin_register | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -789,6 +791,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "cua_consent_set",
                         "cua_translate",
                         "kinetic_plan",
+                        "workspace_stats",
+                        "workspace_policy_eval",
+                        "workspace_pr_plan",
+                        "workspace_canvas",
+                        "workspace_completion",
+                        "workspace_plugin_list",
+                        "workspace_plugin_register",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -2246,6 +2255,68 @@ class OmniHarnessServer:
                     video_format=str(merged.get("format") or merged.get("video_format") or "horizontal"),
                     duration_seconds=int(merged.get("duration_seconds", 180)),
                 )
+            if action in (
+                "workspace_stats",
+                "workspace_policy_eval",
+                "workspace_pr_plan",
+                "workspace_canvas",
+                "workspace_completion",
+                "workspace_plugin_list",
+                "workspace_plugin_register",
+            ):
+                from . import workspace as omni_ws
+
+                if action == "workspace_stats":
+                    return omni_ws.collect_workspace_stats(omni_home=self.engine.omni_home)
+                if action == "workspace_policy_eval":
+                    return omni_ws.evaluate_tool_policy(
+                        str(merged.get("tool") or ""),
+                        str(merged.get("arg") or merged.get("argument") or ""),
+                        allow_rules=merged.get("allow_rules"),
+                        deny_rules=merged.get("deny_rules"),
+                        default_effect=str(merged.get("default_effect") or "ask"),
+                    )
+                if action == "workspace_pr_plan":
+                    return omni_ws.plan_pr_review(
+                        int(merged.get("pr_number") or merged.get("number") or 0),
+                        repo=str(merged.get("repo") or ""),
+                        workspace=merged.get("workspace") or merged.get("workspace_root"),
+                    )
+                if action == "workspace_canvas":
+                    op = str(merged.get("op") or "list").strip().lower()
+                    if op == "save":
+                        return omni_ws.canvas_save(
+                            str(merged.get("artifact_id") or merged.get("id") or ""),
+                            str(merged.get("content") or ""),
+                            title=str(merged.get("title") or ""),
+                            kind=str(merged.get("kind") or "markdown"),
+                            note=str(merged.get("note") or ""),
+                            omni_home=self.engine.omni_home,
+                        )
+                    if op == "diff":
+                        return omni_ws.canvas_diff(
+                            str(merged.get("artifact_id") or merged.get("id") or ""),
+                            from_rev=merged.get("from_rev"),
+                            to_rev=merged.get("to_rev"),
+                            omni_home=self.engine.omni_home,
+                        )
+                    if op == "rollback":
+                        return omni_ws.canvas_rollback(
+                            str(merged.get("artifact_id") or merged.get("id") or ""),
+                            int(merged.get("target_rev") or merged.get("rev") or 1),
+                            omni_home=self.engine.omni_home,
+                        )
+                    return omni_ws.canvas_list(omni_home=self.engine.omni_home)
+                if action == "workspace_completion":
+                    return omni_ws.generate_shell_completion(str(merged.get("shell") or "powershell"))
+                if action == "workspace_plugin_list":
+                    return omni_ws.plugin_list(omni_home=self.engine.omni_home)
+                return omni_ws.plugin_register(
+                    str(merged.get("name") or ""),
+                    str(merged.get("path") or merged.get("source_path") or ""),
+                    enabled=bool(merged.get("enabled", True)),
+                    omni_home=self.engine.omni_home,
+                )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -2608,6 +2679,7 @@ class OmniHarnessServer:
                 "bots_create",
                 "bots_sandbox",
                 "cua_consent_set",
+                "workspace_plugin_register",
             }
         )
 

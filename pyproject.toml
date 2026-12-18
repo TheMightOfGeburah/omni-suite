@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-suite"
-version = "2.7.0"
+version = "2.8.0"
 description = "Universal MCP Gateway, Token Optimizer, Cross-Platform Agent Harness, and Multi-Agent Collaborator"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -77,6 +77,7 @@ omni-forge = "omni_suite.forge:main"
 omni-bots = "omni_suite.bots:main"
 omni-cua = "omni_suite.cua:main"
 omni-schema = "omni_suite.schema_and_audit:main"
+omni-workspace = "omni_suite.workspace:main"
 omni-gui = "omni_suite.gui:main"
 
 [tool.setuptools]

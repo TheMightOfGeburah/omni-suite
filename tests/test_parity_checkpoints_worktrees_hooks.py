@@ -646,7 +646,7 @@ def test_full_streaming_inspect_asar_metadata_and_capability_signals(tmp_path: P
     pkg_json = json.dumps(
         {
             "name": "omni-demo-electron",
-            "version": "2.7.0",
+            "version": "2.8.0",
             "main": "dist/main.js",
             "dependencies": {"zod": "^3.23.0", "ws": "^8.18.0"},
             "devDependencies": {"typescript": "^5.6.0"},
@@ -706,7 +706,7 @@ def test_full_streaming_inspect_asar_metadata_and_capability_signals(tmp_path: P
     meta = res["package_metadata"]
     assert meta is not None
     assert meta["name"] == "omni-demo-electron"
-    assert meta["version"] == "2.7.0"
+    assert meta["version"] == "2.8.0"
     assert meta["main"] == "dist/main.js"
     assert meta["dependencies_count"] == 2
     assert meta["scripts"] == ["build", "start", "test"]

@@ -4,6 +4,19 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-18
+
+### Added
+- **Universal Agent Workspace (`omni_suite.workspace`, `omni-workspace` — 38 Modules, 30 CLIs)**:
+  - **Headless HTTP + Built-In Dark Web UI & Remote Attach (`serve`, `attach`)**: Local thread-safe HTTP workspace exposing `/api/health`, `/api/stats`, `/api/canvas`, `/api/parity`, and a dark HTML dashboard with Bearer token auth.
+  - **Scoped Tool-Allowlist & Multi-Directory Containment (`policy`)**: Pattern-matched allow/deny tool scoping (`shell(git *)`, `file_write(src/*)`) with deny precedence and symlink/traversal-safe multi-directory access checks.
+  - **Versioned Canvas Artifacts (`canvas`)**: Immutable local revision history (`save`, `list`, `diff`, `rollback`) with unified diffs and automatic Python AST / JSON syntax validation.
+  - **Isolated GitHub PR Worktree Review Planner (`pr`)**: Structured `omni-wt/pr-<n>` inspection + deterministic diff review + strict AST purity audit plan.
+  - **Unified Analytics, Shell Completions & Verified Plugin Manager (`stats`, `completion`, `plugin`)**: Aggregates SQLite compression telemetry, bot usage, and canvas counts; generates PowerShell/Bash/Zsh completions across all 30 CLIs; runs `omni-guard --inspect-rights` + `--audit-purity` prior to registering plugin bundles (with `workspace_plugin_register` guarded by fail-closed HTTP `403`).
+- **AST Code-Purity Auditor (`omni-guard --audit-purity`, MCP `guard_audit_purity`)**:
+  - Static AST scanner verifying zero synthetic shortcuts, syntax errors, hardcoded runtime user paths (docstring anti-false-positive safe), `NotImplementedError` stubs, strict `np.clip` calls, forbidden terms, and optional `--check-pycache`.
+- **Config & Skills Expansion**: Added Category 19 `agent_workspace` (10 options -> **19 categories / 169 options**), 7 workspace MCP actions, and Bundled MIT Starter Skill #47 (`omni-agent-workspace`).
+
 ## [2.7.0] - 2026-12-17
 
 ### Added

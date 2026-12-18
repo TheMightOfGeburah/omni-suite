@@ -20,10 +20,10 @@ from omni_suite import permissions as omni_perms
 
 
 def test_v24_config_categories_and_lineage_kinship_graph(tmp_path: Path) -> None:
-    assert omni_suite.__version__ == "2.7.0"
+    assert omni_suite.__version__ == "2.8.0"
     schema = omni_config.get_config_schema()
-    assert schema["categories_count"] == 18
-    assert schema["options_count"] == 159
+    assert schema["categories_count"] == 19
+    assert schema["options_count"] == 169
     assert "lineage_kinship" in schema["schema"]
     assert "capability_forge" in schema["schema"]
 
@@ -304,14 +304,14 @@ def test_v241_gamedev_curriculum_and_build_for_failure_starter_skills() -> None:
 
     listed = starter_skills.list_starter_skills()
     names = {item["name"] for item in listed}
-    assert len(listed) == 46
+    assert len(listed) == 47
     assert "omni-gamedev-curriculum" in names
     assert "omni-method-build-for-failure" in names
 
     verified = starter_skills.verify_skills_dir()
     assert verified["ok"] is True
-    assert verified["checked"] == 46
-    assert verified["valid"] == 46
+    assert verified["checked"] == 47
+    assert verified["valid"] == 47
 
     gd = starter_skills.read_starter_skill("omni-gamedev-curriculum")
     assert gd["ok"] is True

@@ -1089,6 +1089,33 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             "Record cua/operation-submit and consent audit events to ~/.omni-suite/cua/events.jsonl.",
         ),
     },
+    "agent_workspace": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable Omni Universal Agent Workspace (headless serve/attach, PR review, scoped tool policies, Canvas, completions, plugins).",
+            env="OMNI_WORKSPACE_ENABLED",
+        ),
+        "default_host": _spec("str", "127.0.0.1", "Default bind host for headless omni-workspace serve."),
+        "default_port": _spec("int", 8787, "Default port for headless omni-workspace serve.", min_val=1024, max_val=65535),
+        "require_bearer_auth": _spec("bool", True, "Require Bearer token authorization on non-health workspace HTTP endpoints."),
+        "default_policy_effect": _spec(
+            "enum",
+            "ask",
+            "Fallback policy decision when no explicit allow/deny tool rule matches (allow | deny | ask).",
+            choices=("allow", "deny", "ask"),
+        ),
+        "canvas_validate_syntax": _spec("bool", True, "Validate Python/JSON syntax automatically on every Canvas revision save."),
+        "pr_worktree_isolation": _spec("bool", True, "Isolate GitHub PR reviews inside omni-wt/pr-<n> worktrees instead of mutating main."),
+        "plugin_require_purity": _spec("bool", True, "Require both rights inspection and AST purity audit before registering local plugins."),
+        "completion_default_shell": _spec(
+            "enum",
+            "powershell",
+            "Default shell target for omni-workspace completion (powershell | bash | zsh).",
+            choices=("powershell", "bash", "zsh"),
+        ),
+        "stats_include_telemetry": _spec("bool", True, "Include SQLite token compression telemetry inside omni-workspace stats."),
+    },
 }
 
 CONFIG_PRESETS: Dict[str, Dict[str, Any]] = {

@@ -199,7 +199,7 @@ _SAFE_READONLY_RE = re.compile(
     r"(?:ls|dir|pwd|echo|printf|write-output|write-host|cat|type|head|tail|wc|sort|uniq|rg|ripgrep|grep|egrep|fgrep|findstr|select-string|sls|find|which|where|whoami|hostname|date|uname|id|stat|file|tree|get-childitem|gci|get-content|gc|get-location|gl)\b"
     r"|git\s+(?:status|log|diff|show|branch|tag|rev-parse|ls-files|remote\s+-v|grep)\b"
     r"|gh\s+(?:run\s+(?:list|view)|pr\s+(?:list|view|status|checks|diff)|release\s+(?:list|view)|repo\s+view|auth\s+status)\b"
-    r"|omni-(?:guard\s+(?:--list-rules|--test-command|--analyze-risk|--inspect-rights)|wire\s+(?:discover|watchdog)|bots\s+(?:roster|playbooks|route|inbox)|doctor|lineage\s+recall)\b"
+    r"|omni-(?:guard\s+(?:--list-rules|--test-command|--analyze-risk|--inspect-rights|--audit-purity)|wire\s+(?:discover|watchdog)|bots\s+(?:roster|playbooks|route|inbox)|doctor|lineage\s+recall)\b"
     r"|python[0-9.]*\s+(?:--version|-V|-m\s+(?:py_compile|pytest|unittest))\b"
     r"|pytest\b"
     r"|(?:node|npm|cargo|go|rustc)\s+--version\b"
@@ -2420,6 +2420,27 @@ def _build_main_parser() -> argparse.ArgumentParser:
         dest="inspect_rights",
         help="Read-only inspection of LICENSE/NOTICE/PROVENANCE/README metadata in a directory or .zip archive to verify actual redistribution vs. clean-room boundaries without guessing.",
     )
+    parser.add_argument(
+        "--audit-purity",
+        default=None,
+        dest="audit_purity",
+        help="AST-based static purity audit of Python files/directories for synthetic shortcuts, stubs, hardcoded user paths, __pycache__ pollution, and optional strict checks.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Enable strict AST purity checks (e.g., disallow np.clip calls and NotImplementedError stubs).",
+    )
+    parser.add_argument(
+        "--forbid-terms",
+        default="",
+        help="Comma-separated list of domain/character-specific terms forbidden inside universal codebases during --audit-purity.",
+    )
+    parser.add_argument(
+        "--check-pycache",
+        action="store_true",
+        help="Flag __pycache__ directories as violations during --audit-purity (useful for clean addon/release trees).",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
     return parser
 
@@ -2663,6 +2684,188 @@ def inspect_source_rights(target_path: Union[str, Path]) -> Dict[str, Any]:
     }
 
 
+_SYNTHETIC_SHORTCUT_NAMES = frozenset(
+    {
+        "render_2d_plasma_saber_and_arc",
+        "render_2d_plasma",
+        "build_velocity_blade_trail",
+        "write_aseprite_rgba32",
+        "secondary_rig_solver",
+        "draw_synthetic_smear",
+        "fake_fallback",
+        "stub_pixel_patch",
+    }
+)
+_USER_HOME_LITERAL_RE = re.compile(r"(?:[A-Za-z]:\\Users\\|/Users/|/home/)[A-Za-z0-9._-]{2,}[\\/]")
+
+
+def audit_code_purity(
+    target_path: Union[str, Path],
+    *,
+    strict: bool = False,
+    forbid_terms: Optional[Sequence[str]] = None,
+    check_user_paths: bool = True,
+    check_pycache: bool = False,
+) -> Dict[str, Any]:
+    """AST-based static purity auditor verifying zero synthetic/fake shortcuts, syntax errors, or hardcoded leaks."""
+    import ast as _ast
+
+    root = Path(target_path).expanduser()
+    if not root.exists():
+        return {"ok": False, "error": f"Path not found: {root}", "verdict": "ERROR"}
+
+    terms = [t.strip() for t in (forbid_terms or []) if str(t).strip()]
+    term_res = [(t, re.compile(rf"\b{re.escape(t)}\b", re.IGNORECASE)) for t in terms]
+
+    violations: List[Dict[str, Any]] = []
+    py_files: List[Path] = []
+    if root.is_file():
+        if root.suffix.lower() == ".py":
+            py_files.append(root)
+    else:
+        for p in sorted(root.rglob("*")):
+            if any(part in (".venv", "venv", "node_modules", ".git", ".pytest_cache") for part in p.parts):
+                continue
+            if check_pycache and p.is_dir() and p.name == "__pycache__":
+                violations.append(
+                    {
+                        "kind": "pycache_pollution",
+                        "file": str(p.relative_to(root)).replace("\\", "/"),
+                        "line": 0,
+                        "detail": "__pycache__ directory present inside target tree",
+                    }
+                )
+                continue
+            if p.is_file() and p.suffix.lower() == ".py" and "__pycache__" not in p.parts:
+                py_files.append(p)
+
+    for py in py_files:
+        rel = py.name if root.is_file() else str(py.relative_to(root)).replace("\\", "/")
+        try:
+            src = py.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            violations.append({"kind": "read_error", "file": rel, "line": 0, "detail": str(exc)})
+            continue
+
+        try:
+            tree = _ast.parse(src, filename=rel)
+        except SyntaxError as exc:
+            violations.append(
+                {
+                    "kind": "syntax_error",
+                    "file": rel,
+                    "line": int(exc.lineno or 0),
+                    "detail": str(exc.msg),
+                }
+            )
+            continue
+
+        # Check forbidden terms in full source (including comments) when requested
+        if term_res:
+            for lineno, line in enumerate(src.splitlines(), 1):
+                for raw_term, tre in term_res:
+                    if tre.search(line):
+                        violations.append(
+                            {
+                                "kind": "forbidden_term",
+                                "file": rel,
+                                "line": lineno,
+                                "detail": f"Forbidden term '{raw_term}' detected",
+                            }
+                        )
+
+        # Collect docstring Constant node ids so documentation references do not false-positive as hardcoded runtime paths
+        docstring_ids = set()
+        for owner in _ast.walk(tree):
+            if isinstance(owner, (_ast.Module, _ast.ClassDef, _ast.FunctionDef, _ast.AsyncFunctionDef)):
+                if owner.body and isinstance(owner.body[0], _ast.Expr) and isinstance(owner.body[0].value, _ast.Constant):
+                    docstring_ids.add(id(owner.body[0].value))
+
+        # AST walk — distinguishes actual code constructs from benign docstrings/comments
+        for node in _ast.walk(tree):
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                if node.name in _SYNTHETIC_SHORTCUT_NAMES:
+                    violations.append(
+                        {
+                            "kind": "synthetic_shortcut_def",
+                            "file": rel,
+                            "line": int(getattr(node, "lineno", 0)),
+                            "detail": f"Banned synthetic helper '{node.name}' defined",
+                        }
+                    )
+            elif isinstance(node, _ast.Call):
+                fn_name = ""
+                if isinstance(node.func, _ast.Name):
+                    fn_name = node.func.id
+                elif isinstance(node.func, _ast.Attribute):
+                    fn_name = node.func.attr
+                    if strict and fn_name == "clip":
+                        base = node.func.value
+                        if isinstance(base, _ast.Name) and base.id in ("np", "numpy"):
+                            violations.append(
+                                {
+                                    "kind": "clamping_hack",
+                                    "file": rel,
+                                    "line": int(getattr(node, "lineno", 0)),
+                                    "detail": f"Strict purity forbids '{base.id}.clip(...)' call",
+                                }
+                            )
+                if fn_name in _SYNTHETIC_SHORTCUT_NAMES:
+                    violations.append(
+                        {
+                            "kind": "synthetic_shortcut_call",
+                            "file": rel,
+                            "line": int(getattr(node, "lineno", 0)),
+                            "detail": f"Banned synthetic call '{fn_name}'",
+                        }
+                    )
+            elif strict and isinstance(node, _ast.Raise) and node.exc is not None:
+                exc_name = ""
+                if isinstance(node.exc, _ast.Name):
+                    exc_name = node.exc.id
+                elif isinstance(node.exc, _ast.Call) and isinstance(node.exc.func, _ast.Name):
+                    exc_name = node.exc.func.id
+                if exc_name == "NotImplementedError":
+                    violations.append(
+                        {
+                            "kind": "not_implemented_stub",
+                            "file": rel,
+                            "line": int(getattr(node, "lineno", 0)),
+                            "detail": "NotImplementedError stub present",
+                        }
+                    )
+            elif check_user_paths and isinstance(node, _ast.Constant) and isinstance(node.value, str) and id(node) not in docstring_ids:
+                m = _USER_HOME_LITERAL_RE.search(node.value)
+                if m and not any(tok in node.value for tok in ("example", "alice", "bob", "sample", "placeholder")):
+                    # Skip guard.py's own regex pattern definitions or self-tests
+                    if "Users\\\\" not in node.value or "\\" in m.group(0):
+                        if "[A-Za-z]" not in node.value and "(?:" not in node.value:
+                            violations.append(
+                                {
+                                    "kind": "hardcoded_user_path",
+                                    "file": rel,
+                                    "line": int(getattr(node, "lineno", 0)),
+                                    "detail": f"Hardcoded user home path literal matching '{m.group(0)}'",
+                                }
+                            )
+
+    by_kind: Dict[str, int] = {}
+    for v in violations:
+        k = str(v["kind"])
+        by_kind[k] = by_kind.get(k, 0) + 1
+
+    return {
+        "ok": True,
+        "path": str(root),
+        "strict": bool(strict),
+        "files_scanned": len(py_files),
+        "violation_count": len(violations),
+        "by_kind": by_kind,
+        "verdict": "CLEAN" if not violations else "VIOLATIONS_FOUND",
+        "violations": violations[:200],
+    }
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
@@ -2741,6 +2944,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             print(f"Error: {res.get('error')}", file=sys.stderr)
         return 0 if res.get("ok") else 1
+
+    if args.audit_purity is not None:
+        forbid_list = [t.strip() for t in str(args.forbid_terms or "").split(",") if t.strip()]
+        res = audit_code_purity(
+            args.audit_purity,
+            strict=bool(args.strict),
+            forbid_terms=forbid_list or None,
+            check_pycache=bool(args.check_pycache),
+        )
+        if args.as_json:
+            print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            print(
+                f"[omni-guard purity] {res['verdict']} "
+                f"(files={res['files_scanned']}, violations={res['violation_count']}, strict={res['strict']})"
+            )
+            for v in res["violations"][:20]:
+                print(f"  - [{v['kind']}] {v['file']}:{v['line']} {v['detail']}")
+        else:
+            print(f"Error: {res.get('error')}", file=sys.stderr)
+        return 0 if (res.get("ok") and res.get("violation_count", 1) == 0) else 1
 
     if args.analyze_risk is not None:
         res = analyze_command_risk(
@@ -2839,6 +3063,7 @@ __all__ = [
     "evaluate_command",
     "analyze_command_risk",
     "inspect_source_rights",
+    "audit_code_purity",
     "evaluate_hook_payload",
     "format_antigravity_protojson",
     "evaluate_lifecycle_event",

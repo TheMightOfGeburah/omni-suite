@@ -187,3 +187,54 @@ def test_v27_mcp_actions_and_http_403_consent_gate(tmp_path: Path) -> None:
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_guard_audit_code_purity_and_mcp(tmp_path: Path) -> None:
+    from omni_suite import guard
+
+    # 1. Clean tree passes strict AST purity (even if docstring mentions np.clip)
+    clean_dir = tmp_path / "clean_pkg"
+    clean_dir.mkdir()
+    (clean_dir / "engine.py").write_text(
+        '"""Uses zero np.clip calls."""\ndef scale(x: float) -> float:\n    return x * 2.0\n',
+        encoding="utf-8",
+    )
+    ok_res = guard.audit_code_purity(clean_dir, strict=True, forbid_terms=["kylo", "ben_solo"])
+    assert ok_res["ok"] is True
+    assert ok_res["verdict"] == "CLEAN"
+    assert ok_res["violation_count"] == 0
+
+    # 2. Dirty tree catches synthetic call, np.clip, stub, hardcoded path, forbidden term, and __pycache__
+    dirty_dir = tmp_path / "dirty_pkg"
+    dirty_dir.mkdir()
+    (dirty_dir / "__pycache__").mkdir()
+    bad_code = (
+        "import numpy as np\n"
+        "def render_2d_plasma_saber_and_arc(x):\n"
+        "    # kylo hack\n"
+        '    p = "C:\\\\Users\\\\devuser\\\\secret"\n'
+        "    return np.clip(x, 0, 1)\n"
+        "def stub_fn():\n"
+        "    raise NotImplementedError()\n"
+    )
+    (dirty_dir / "bad.py").write_text(bad_code, encoding="utf-8")
+    bad_res = guard.audit_code_purity(dirty_dir, strict=True, forbid_terms=["kylo"], check_pycache=True)
+    assert bad_res["ok"] is True
+    assert bad_res["verdict"] == "VIOLATIONS_FOUND"
+    kinds = set(bad_res["by_kind"].keys())
+    assert "pycache_pollution" in kinds
+    assert "synthetic_shortcut_def" in kinds
+    assert "clamping_hack" in kinds
+    assert "not_implemented_stub" in kinds
+    assert "forbidden_term" in kinds
+
+    # 3. MCP guard_audit_purity works cleanly on OmniSuite-Public/src/omni_suite
+    srv = mcp_server.OmniHarnessServer(workspace=str(tmp_path), omni_home=str(tmp_path / "oh"))
+    mcp_res = srv.call_tool(
+        "omni_surface_wire",
+        {
+            "action": "guard_audit_purity",
+            "params": {"target_path": str(clean_dir), "strict": True, "forbid_terms": ["kylo"]},
+        },
+    )
+    assert mcp_res["ok"] is True and mcp_res["verdict"] == "CLEAN"

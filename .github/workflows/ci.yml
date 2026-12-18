@@ -60,6 +60,7 @@ jobs:
           omni-guard --test-command "cat .env.sample" --json
           omni-guard --analyze-risk "git status" --json
           omni-guard --inspect-rights . --json
+          omni-guard --audit-purity src/omni_suite --strict --json
           echo '{}' | omni-guard --event SessionStart --json
           echo '{}' | omni-guard --harness antigravity --event Stop
           omni-catalog list --json

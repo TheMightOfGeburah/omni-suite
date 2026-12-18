@@ -744,7 +744,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "lineage_graph | lineage_recall | lineage_should_consult | "
             "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
             "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
-            "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | "
+            "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | guard_audit_purity | "
             "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | kinetic_plan | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
@@ -782,6 +782,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "schema_codegen",
                         "schema_validate",
                         "guard_inspect_rights",
+                        "guard_audit_purity",
                         "cua_detect",
                         "cua_plan",
                         "cua_consent_list",
@@ -2178,6 +2179,17 @@ class OmniHarnessServer:
 
                 target_path = merged.get("target_path") or merged.get("path") or merged.get("workspace_root") or ""
                 return omni_guard.inspect_source_rights(str(target_path))
+            if action == "guard_audit_purity":
+                from . import guard as omni_guard
+
+                target_path = merged.get("target_path") or merged.get("path") or merged.get("workspace_root") or ""
+                return omni_guard.audit_code_purity(
+                    str(target_path),
+                    strict=bool(merged.get("strict", False)),
+                    forbid_terms=merged.get("forbid_terms"),
+                    check_user_paths=bool(merged.get("check_user_paths", True)),
+                    check_pycache=bool(merged.get("check_pycache", True)),
+                )
             if action in (
                 "cua_detect",
                 "cua_plan",

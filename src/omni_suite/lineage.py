@@ -32,13 +32,12 @@ import hashlib
 import json
 import os
 import re
-import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import configure_utf8_stdio, ensure_omni_dirs, get_omni_home
+from . import configure_utf8_stdio, ensure_omni_dirs
 
 KIN_RELATIONS: Tuple[str, ...] = (
     "self",

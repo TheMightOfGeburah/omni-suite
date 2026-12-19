@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import difflib
-import os
 import re
 import subprocess
 from pathlib import Path

@@ -748,6 +748,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | kinetic_plan | "
             "workspace_stats | workspace_policy_eval | workspace_pr_plan | workspace_canvas | "
             "workspace_completion | workspace_plugin_list | workspace_plugin_register | "
+            "radar_scan | radar_verify | radar_premortem | "
             "config_show | config_get | config_set | config_reset | config_preset | config_schema | "
             "config_export | config_import | config_validate)."
         ),
@@ -798,6 +799,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "workspace_completion",
                         "workspace_plugin_list",
                         "workspace_plugin_register",
+                        "radar_scan",
+                        "radar_verify",
+                        "radar_premortem",
                         "config_show",
                         "config_get",
                         "config_set",
@@ -2316,6 +2320,30 @@ class OmniHarnessServer:
                     str(merged.get("path") or merged.get("source_path") or ""),
                     enabled=bool(merged.get("enabled", True)),
                     omni_home=self.engine.omni_home,
+                )
+            if action in ("radar_scan", "radar_verify", "radar_premortem"):
+                from . import radar as omni_radar
+
+                if action == "radar_scan":
+                    return omni_radar.scan_ecosystem(
+                        omni_home=self.engine.omni_home,
+                        repo_paths=merged.get("repo_paths"),
+                    )
+                if action == "radar_verify":
+                    target_path = merged.get("target_path") or merged.get("path") or merged.get("workspace_root") or ""
+                    return omni_radar.verify_repository(
+                        str(target_path),
+                        strict_purity=bool(merged.get("strict_purity", merged.get("strict", True))),
+                        run_ruff=bool(merged.get("run_ruff", True)),
+                        run_bandit=bool(merged.get("run_bandit", False)),
+                        run_ty=bool(merged.get("run_ty", False)),
+                        forbid_terms=merged.get("forbid_terms"),
+                    )
+                return omni_radar.generate_premortem(
+                    str(merged.get("task") or ""),
+                    domain=str(merged.get("domain") or "software_engineering"),
+                    files=merged.get("files"),
+                    risk_level=str(merged.get("risk_level") or merged.get("risk") or "high"),
                 )
         except Exception as exc:
             return {"ok": False, "error": str(exc)}

@@ -1,0 +1,674 @@
+# SPDX-FileCopyrightText: 2026 Omni Suite Maintainers
+# SPDX-License-Identifier: Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD
+"""Proactive Ecosystem Radar, Multi-Gate Adversarial Verifier & Pre-Mortem Engine (``omni-radar``).
+
+Closes verification-generation asymmetry by chaining real static analysis,
+purity auditing, ecosystem drift detection, and structured adversarial
+pre-mortem generation into one pure-stdlib CLI and MCP surface.
+
+Core module requires zero external dependencies (pure Python >= 3.10 stdlib).
+External verification binaries (``ruff``, ``ty``, ``mypy``, ``pyright``,
+``bandit``, ``vulture``, ``ast-grep``, ``pytest``) and ``hypothesis`` are
+discovered dynamically on ``PATH`` or inside the active interpreter's
+``Scripts``/``bin`` directory and invoked safely without a shell.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from . import __version__, configure_utf8_stdio, get_omni_home
+from . import doctor as omni_doctor
+from . import guard as omni_guard
+
+AUDIT_TOOL_SPECS: Tuple[Tuple[str, str, str], ...] = (
+    ("ruff", "cli", "Fast Python linter & bugbear static analyzer"),
+    ("ty", "cli", "Astral Rust-based Python type checker"),
+    ("mypy", "cli", "Gradual static type checker for Python"),
+    ("pyright", "cli", "Strict static type checker for Python"),
+    ("bandit", "cli", "Python AST security (SAST) scanner"),
+    ("vulture", "cli", "Dead/unreachable Python code detector"),
+    ("sg", "cli", "ast-grep structural AST pattern search & rewrite"),
+    ("pytest", "cli", "Automated test & regression runner"),
+    ("hypothesis", "python_module", "Property-based adversarial fuzz testing engine"),
+)
+
+PREMORTEM_DOMAINS: Tuple[str, ...] = (
+    "software_engineering",
+    "mcp_harness",
+    "security_audit",
+    "release_publish",
+    "system_ops",
+    "media_pipeline",
+)
+
+_CMD_TARGET_RE = re.compile(r'"([A-Za-z]:\\[^"\r\n]+?\.(?:exe|py|cmd|bat))"')
+_STALE_LOCK_AGE_SEC = 300.0
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _find_tool_binary(name: str) -> Optional[str]:
+    """Locate an executable on PATH or alongside the active Python interpreter."""
+    found = shutil.which(name)
+    if found:
+        return found
+    py_dir = Path(sys.executable).resolve().parent
+    candidates = [py_dir / name]
+    if os.name == "nt":
+        candidates.extend([py_dir / f"{name}.exe", py_dir / f"{name}.cmd", py_dir / f"{name}.bat"])
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def detect_audit_toolchain() -> Dict[str, Any]:
+    """Probe installed static analysis, SAST, typechecking, and fuzzing tools."""
+    tools: Dict[str, Dict[str, Any]] = {}
+    installed_count = 0
+    missing: List[str] = []
+
+    for name, kind, purpose in AUDIT_TOOL_SPECS:
+        if kind == "python_module":
+            spec = importlib.util.find_spec(name)
+            available = spec is not None
+            location = getattr(spec, "origin", None) if spec is not None else None
+        else:
+            location = _find_tool_binary(name)
+            available = location is not None
+        if available:
+            installed_count += 1
+        else:
+            missing.append(name)
+        tools[name] = {
+            "available": available,
+            "kind": kind,
+            "location": location,
+            "purpose": purpose,
+        }
+
+    return {
+        "installed_count": installed_count,
+        "total_count": len(AUDIT_TOOL_SPECS),
+        "missing": missing,
+        "tools": tools,
+    }
+
+
+def _scan_broken_shims(bin_dirs: Sequence[Path]) -> List[Dict[str, Any]]:
+    """Detect Windows .cmd shims pointing to missing executables or scripts."""
+    broken: List[Dict[str, Any]] = []
+    seen_dirs: set[str] = set()
+    for raw_dir in bin_dirs:
+        try:
+            bdir = raw_dir.expanduser().resolve()
+        except OSError:
+            continue
+        key = str(bdir).lower()
+        if key in seen_dirs or not bdir.is_dir():
+            continue
+        seen_dirs.add(key)
+        for shim in sorted(bdir.glob("*.cmd")):
+            try:
+                text = shim.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            unique_targets = list(dict.fromkeys(m.group(1) for m in _CMD_TARGET_RE.finditer(text)))
+            if not unique_targets:
+                continue
+            if any(Path(t).exists() for t in unique_targets):
+                continue
+            broken.append(
+                {
+                    "category": "broken_shim",
+                    "severity": "medium",
+                    "shim": str(shim),
+                    "missing_target": unique_targets[0],
+                    "remediation": f"Regenerate or remove stale shim {shim.name}",
+                }
+            )
+    return broken
+
+
+def _scan_stale_git_locks(repo_paths: Sequence[Path], *, stale_age_sec: float = _STALE_LOCK_AGE_SEC) -> List[Dict[str, Any]]:
+    """Detect stale .git/*.lock files left behind by crashed git processes."""
+    findings: List[Dict[str, Any]] = []
+    now = time.time()
+    seen: set[str] = set()
+    for raw in repo_paths:
+        try:
+            root = raw.expanduser().resolve()
+        except OSError:
+            continue
+        git_dir = root / ".git"
+        if not git_dir.is_dir():
+            continue
+        key = str(git_dir).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        for lock_file in git_dir.rglob("*.lock"):
+            try:
+                age = max(0.0, now - float(lock_file.stat().st_mtime))
+            except OSError:
+                continue
+            if age >= stale_age_sec:
+                findings.append(
+                    {
+                        "category": "stale_git_lock",
+                        "severity": "high",
+                        "path": str(lock_file),
+                        "age_seconds": round(age, 1),
+                        "remediation": f"Verify no git process holds {lock_file.name}, then remove it.",
+                    }
+                )
+    return findings
+
+
+def scan_ecosystem(
+    *,
+    omni_home: Optional[Union[str, Path]] = None,
+    repo_paths: Optional[Sequence[Union[str, Path]]] = None,
+    shim_dirs: Optional[Sequence[Union[str, Path]]] = None,
+) -> Dict[str, Any]:
+    """Run a proactive, zero-blind-spot live ecosystem & verification readiness scan."""
+    home = Path(omni_home).expanduser() if omni_home is not None else get_omni_home()
+    toolchain = detect_audit_toolchain()
+
+    cli_status: Dict[str, Optional[str]] = {}
+    missing_clis: List[str] = []
+    for cli_name in omni_doctor.OMNI_CLIS:
+        loc = _find_tool_binary(cli_name)
+        cli_status[cli_name] = loc
+        if loc is None:
+            missing_clis.append(cli_name)
+
+    extras_status: Dict[str, bool] = {}
+    missing_extras: List[str] = []
+    for pkg_name, mod_name in omni_doctor.OPTIONAL_EXTRA_SPECS:
+        ok = importlib.util.find_spec(mod_name) is not None
+        extras_status[pkg_name] = ok
+        if not ok:
+            missing_extras.append(pkg_name)
+
+    default_shim_dirs: List[Path]
+    if shim_dirs is not None:
+        default_shim_dirs = [Path(p) for p in shim_dirs]
+    else:
+        user_home = Path.home()
+        default_shim_dirs = [
+            user_home / ".local" / "bin",
+            user_home / ".gemini" / "antigravity" / "bin",
+        ]
+
+    scan_repos: List[Path] = [Path(p) for p in (repo_paths or [])]
+    if not scan_repos:
+        cwd = Path.cwd()
+        if (cwd / ".git").is_dir():
+            scan_repos.append(cwd)
+
+    findings: List[Dict[str, Any]] = []
+    findings.extend(_scan_broken_shims(default_shim_dirs))
+    findings.extend(_scan_stale_git_locks(scan_repos))
+
+    if missing_clis:
+        findings.append(
+            {
+                "category": "missing_omni_cli",
+                "severity": "medium",
+                "missing": missing_clis,
+                "remediation": "Reinstall omni-suite (`pip install -e .`) or refresh PATH shims.",
+            }
+        )
+
+    critical_audit_tools = [t for t in ("ruff", "pytest", "hypothesis") if t in toolchain["missing"]]
+    if critical_audit_tools:
+        findings.append(
+            {
+                "category": "missing_audit_tools",
+                "severity": "low",
+                "missing": critical_audit_tools,
+                "remediation": "Install verification stack: `pip install -e .[dev,audit]`",
+            }
+        )
+
+    config_path = home / "config.json"
+    config_ok = True
+    if config_path.is_file():
+        try:
+            json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            config_ok = False
+            findings.append(
+                {
+                    "category": "corrupt_config",
+                    "severity": "high",
+                    "path": str(config_path),
+                    "error": str(exc),
+                    "remediation": "Run `omni-config reset` or repair JSON syntax.",
+                }
+            )
+
+    total_clis = len(omni_doctor.OMNI_CLIS)
+    cli_ratio = (total_clis - len(missing_clis)) / max(1, total_clis)
+    audit_ratio = toolchain["installed_count"] / max(1, toolchain["total_count"])
+    extras_ratio = (len(extras_status) - len(missing_extras)) / max(1, len(extras_status))
+    penalty = sum(15 if f.get("severity") == "high" else 5 if f.get("severity") == "medium" else 0 for f in findings)
+    readiness_score = max(0, min(100, round(cli_ratio * 45 + audit_ratio * 35 + extras_ratio * 20 - penalty)))
+
+    drift_count = len([f for f in findings if f.get("severity") in {"high", "medium"}])
+    status = "OPTIMAL" if drift_count == 0 and config_ok else "DRIFT_DETECTED"
+
+    return {
+        "ok": True,
+        "version": __version__,
+        "timestamp": _now_iso(),
+        "status": status,
+        "readiness_score": readiness_score,
+        "drift_count": drift_count,
+        "omni_home": str(home),
+        "config_valid": config_ok,
+        "clis": {
+            "available_count": total_clis - len(missing_clis),
+            "total_count": total_clis,
+            "missing": missing_clis,
+        },
+        "optional_extras": {
+            "available_count": len(extras_status) - len(missing_extras),
+            "total_count": len(extras_status),
+            "missing": missing_extras,
+            "details": extras_status,
+        },
+        "audit_toolchain": toolchain,
+        "findings": findings,
+    }
+
+
+def _run_ruff_gate(target: Path, *, timeout_sec: int = 60) -> Dict[str, Any]:
+    ruff_bin = _find_tool_binary("ruff")
+    if not ruff_bin:
+        return {"gate": "ruff", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
+    cmd = [ruff_bin, "check", str(target), "--select", "F,E9,B", "--output-format", "json"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+    except Exception as exc:
+        return {"gate": "ruff", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
+
+    parsed: List[Dict[str, Any]] = []
+    raw_out = (proc.stdout or "").strip()
+    if raw_out:
+        try:
+            items = json.loads(raw_out)
+            if isinstance(items, list):
+                for item in items:
+                    loc = item.get("location") or {}
+                    parsed.append(
+                        {
+                            "gate": "ruff",
+                            "code": str(item.get("code") or ""),
+                            "file": str(item.get("filename") or ""),
+                            "line": int(loc.get("row") or 0),
+                            "message": str(item.get("message") or ""),
+                        }
+                    )
+        except json.JSONDecodeError:
+            pass
+    status = "pass" if proc.returncode == 0 and not parsed else "fail"
+    return {
+        "gate": "ruff",
+        "status": status,
+        "returncode": proc.returncode,
+        "findings_count": len(parsed),
+        "findings": parsed[:50],
+    }
+
+
+def _run_bandit_gate(target: Path, *, timeout_sec: int = 90) -> Dict[str, Any]:
+    bandit_bin = _find_tool_binary("bandit")
+    if not bandit_bin:
+        return {"gate": "bandit", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
+    cmd = [bandit_bin, "-r", str(target), "-ll", "-f", "json", "-q"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+    except Exception as exc:
+        return {"gate": "bandit", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
+
+    parsed: List[Dict[str, Any]] = []
+    raw_out = (proc.stdout or "").strip()
+    if raw_out:
+        try:
+            payload = json.loads(raw_out)
+            for item in payload.get("results", []):
+                parsed.append(
+                    {
+                        "gate": "bandit",
+                        "code": str(item.get("test_id") or ""),
+                        "severity": str(item.get("issue_severity") or ""),
+                        "confidence": str(item.get("issue_confidence") or ""),
+                        "file": str(item.get("filename") or ""),
+                        "line": int(item.get("line_number") or 0),
+                        "message": str(item.get("issue_text") or ""),
+                    }
+                )
+        except json.JSONDecodeError:
+            pass
+    status = "pass" if len(parsed) == 0 else "fail"
+    return {
+        "gate": "bandit",
+        "status": status,
+        "returncode": proc.returncode,
+        "findings_count": len(parsed),
+        "findings": parsed[:50],
+    }
+
+
+def _run_ty_gate(target: Path, *, extra_search_path: Optional[Path] = None, timeout_sec: int = 90) -> Dict[str, Any]:
+    ty_bin = _find_tool_binary("ty")
+    if not ty_bin:
+        return {"gate": "ty", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
+    cmd = [ty_bin, "check"]
+    if extra_search_path is not None and extra_search_path.is_dir():
+        cmd.extend(["--extra-search-path", str(extra_search_path)])
+    cmd.append(str(target))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+    except Exception as exc:
+        return {"gate": "ty", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
+
+    combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+    error_lines = [ln.strip() for ln in combined.splitlines() if ln.strip().startswith("error[")]
+    status = "pass" if proc.returncode == 0 else "fail"
+    return {
+        "gate": "ty",
+        "status": status,
+        "returncode": proc.returncode,
+        "findings_count": len(error_lines) if error_lines else (0 if proc.returncode == 0 else 1),
+        "findings": [{"gate": "ty", "message": ln} for ln in error_lines[:30]],
+    }
+
+
+def verify_repository(
+    repo_path: Union[str, Path],
+    *,
+    strict_purity: bool = True,
+    run_ruff: bool = True,
+    run_bandit: bool = False,
+    run_ty: bool = False,
+    forbid_terms: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Execute a multi-gate adversarial verification suite against a file or repository."""
+    target = Path(repo_path).expanduser()
+    if not target.exists():
+        return {
+            "ok": False,
+            "verdict": "ERROR",
+            "error": f"Target path does not exist: {target}",
+            "target": str(target),
+            "gates": [],
+            "total_findings": 0,
+        }
+
+    resolved = target.resolve()
+    gates: List[Dict[str, Any]] = []
+
+    # Gate 1: Code Purity & Anti-Stub Audit (always available, pure stdlib)
+    purity = omni_guard.audit_code_purity(resolved, strict=strict_purity, forbid_terms=forbid_terms)
+    purity_violations = purity.get("violations") or []
+    purity_findings = [
+        {
+            "gate": "purity",
+            "code": str(v.get("kind") or v.get("rule_id") or "PURITY"),
+            "file": str(v.get("file") or ""),
+            "line": int(v.get("line") or 0),
+            "message": str(v.get("detail") or v.get("reason") or ""),
+        }
+        for v in purity_violations
+    ]
+    purity_failed = not bool(purity.get("ok", True)) or bool(purity_findings)
+    gates.append(
+        {
+            "gate": "purity",
+            "status": "fail" if purity_failed else "pass",
+            "files_scanned": int(purity.get("files_scanned") or 0),
+            "findings_count": len(purity_findings),
+            "findings": purity_findings[:50],
+        }
+    )
+
+    # Gate 2: Ruff bugbear/pyflakes static analysis
+    if run_ruff:
+        gates.append(_run_ruff_gate(resolved))
+
+    # Gate 3: Optional ty type checking
+    if run_ty:
+        search_root = resolved.parent if (resolved.is_dir() and (resolved / "__init__.py").is_file()) else None
+        gates.append(_run_ty_gate(resolved, extra_search_path=search_root))
+
+    # Gate 4: Optional Bandit SAST scan
+    if run_bandit:
+        gates.append(_run_bandit_gate(resolved))
+
+    gates_passed = [g["gate"] for g in gates if g["status"] == "pass"]
+    gates_failed = [g["gate"] for g in gates if g["status"] in {"fail", "error"}]
+    gates_skipped = [g["gate"] for g in gates if g["status"] == "skipped_not_installed"]
+    all_findings: List[Dict[str, Any]] = []
+    for g in gates:
+        if g["status"] == "fail":
+            all_findings.extend(g.get("findings") or [])
+
+    verdict = "PASS" if not gates_failed else "DEFECTS_FOUND"
+    return {
+        "ok": verdict == "PASS",
+        "verdict": verdict,
+        "timestamp": _now_iso(),
+        "target": str(resolved),
+        "gates_run": len(gates) - len(gates_skipped),
+        "gates_passed": gates_passed,
+        "gates_failed": gates_failed,
+        "gates_skipped": gates_skipped,
+        "total_findings": len(all_findings),
+        "gates": gates,
+        "findings": all_findings[:100],
+    }
+
+
+def generate_premortem(
+    task: str,
+    *,
+    domain: str = "software_engineering",
+    files: Optional[Sequence[str]] = None,
+    risk_level: str = "high",
+) -> Dict[str, Any]:
+    """Generate a structured Pre-Mortem & Adversarial Falsification Brief before shipping."""
+    clean_task = str(task or "").strip()
+    if not clean_task:
+        return {"ok": False, "error": "Task description must be non-empty."}
+
+    norm_domain = str(domain or "software_engineering").strip().lower()
+    if norm_domain not in PREMORTEM_DOMAINS:
+        norm_domain = "software_engineering"
+    norm_risk = str(risk_level or "high").strip().lower()
+    if norm_risk not in {"low", "medium", "high", "critical"}:
+        norm_risk = "high"
+
+    target_files = [str(f).strip() for f in (files or []) if str(f).strip()]
+
+    domain_specific_blind_spots: Dict[str, List[str]] = {
+        "software_engineering": [
+            "Unit tests pass on happy paths while edge inputs (empty strings, non-ASCII, Windows spaces/paths, None) crash at runtime.",
+            "Multi-commit evolution silently breaks an upstream caller or invariant (SWE-CI regression failure mode).",
+            "Loop-variable closures, unchained exceptions (`raise X` without `from exc`), or mismatched `zip()` lengths fail only on rare branches.",
+        ],
+        "mcp_harness": [
+            "Adding or modifying MCP tool actions without regenerating host schema mirrors (`antigravity*/mcp/*/omni_config.json`) causes silent mirror drift.",
+            "Console output on Windows without `configure_utf8_stdio()` crashes on non-CP1252 glyphs.",
+            "Optional dependencies imported at top level break fresh zero-dependency CI installs.",
+        ],
+        "security_audit": [
+            "Static guard regexes trigger false positives on benign docs/comments/tests or miss obfuscated shell chaining.",
+            "Public release files leak local usernames, absolute home paths, or high-entropy credentials.",
+            "Subprocess invocations with `shell=True` or unvalidated URL schemes (`file://`) expose command/SSRF vectors.",
+        ],
+        "release_publish": [
+            "Version bump missed in `__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, or test assertions.",
+            "New CLI script added to `pyproject.toml` but omitted from `doctor.py::OMNI_CLIS`, CI smoke steps, or local PATH shims.",
+            "Tag pushed before verifying exact commit SHA passes every OS/Python matrix job on GitHub Actions.",
+        ],
+        "system_ops": [
+            "Stale lock files or broken `.cmd` shims silently shadow newly installed binaries on PATH.",
+            "PowerShell 5.1 quoting differences break inline scripts that work in bash or PowerShell 7.",
+            "Power/driver/service changes lack a verifiable rollback checkpoint.",
+        ],
+        "media_pipeline": [
+            "Synthetic/procedural fallback code masks missing real models, soundfonts, or external asset dependencies.",
+            "Sample-rate, frame-rate, or coordinate-space mismatches produce silent corruption instead of loud errors.",
+            "Asset output claims success without inspecting rendered frames/audio spectrograms.",
+        ],
+    }
+
+    inversion_hypotheses = [
+        f"Assume '{clean_task}' shipped today and broke production 24 hours later — what exact silent assumption failed?",
+        "Which sibling module, mirror schema, CLI count, or CI matrix job (Ubuntu/macOS/Windows, Python 3.11/3.12) was NOT updated in lockstep?",
+        "Where could a test pass via mocks or happy-path inputs while real execution on live state fails?",
+        *domain_specific_blind_spots[norm_domain],
+    ]
+
+    adversarial_fuzz_vectors = [
+        "Empty/whitespace-only inputs, None values, and wrong types.",
+        "Non-ASCII / Unicode / emoji strings under Windows cp1252 stdio.",
+        "Paths containing spaces, parentheses, missing parents, or non-existent targets.",
+        "Idempotency & re-entrancy: running the exact operation twice must match running it once.",
+        "Missing optional dependencies: core path must degrade cleanly (`skipped_not_installed`) without ImportError.",
+        "Boundary values: 0, -1, 1, huge payloads (>1MB), and deeply nested JSON.",
+    ]
+
+    independent_verification_gates = [
+        "omni-radar verify <target> --strict --json",
+        "ruff check <target> --select F,E9,B",
+        "omni-guard --audit-purity <target> --strict --json",
+        "pytest -q (including Hypothesis property-based fuzz tests)",
+        "omni-radar scan --json (confirm 0 high/medium ecosystem drift)",
+    ]
+
+    return {
+        "ok": True,
+        "version": __version__,
+        "timestamp": _now_iso(),
+        "task": clean_task,
+        "domain": norm_domain,
+        "risk_level": norm_risk,
+        "target_files": target_files,
+        "methodology": "First-Principles Inversion + ReVeal Co-Evolving Tests + SWE-CI Regression Guard",
+        "inversion_hypotheses": inversion_hypotheses,
+        "adversarial_fuzz_vectors": adversarial_fuzz_vectors,
+        "independent_verification_gates": independent_verification_gates,
+        "acceptance_rule": "Never declare done until every gate executes cleanly on real code/state and every failure mode above is eliminated or explicitly verified.",
+    }
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="omni-radar",
+        description="Proactive Ecosystem Radar, Multi-Gate Adversarial Verifier & Pre-Mortem Engine.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_scan = sub.add_parser("scan", help="Run a live ecosystem, CLI, shim, lock, and audit-toolchain radar scan.")
+    p_scan.add_argument("--omni-home", default=None, help="Override OMNI_HOME path.")
+    p_scan.add_argument("--repo", action="append", default=[], help="Repository path(s) to check for stale git locks.")
+    p_scan.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    p_verify = sub.add_parser("verify", help="Run multi-gate adversarial verification (purity + ruff + optional ty/bandit).")
+    p_verify.add_argument("path", help="File or directory to verify.")
+    p_verify.add_argument("--strict", action="store_true", default=True, help="Fail on any purity violation (default: true).")
+    p_verify.add_argument("--no-strict", dest="strict", action="store_false", help="Only fail purity gate on high/critical findings.")
+    p_verify.add_argument("--no-ruff", dest="run_ruff", action="store_false", default=True, help="Skip ruff gate.")
+    p_verify.add_argument("--bandit", action="store_true", default=False, help="Include Bandit SAST gate.")
+    p_verify.add_argument("--ty", action="store_true", default=False, help="Include ty static typechecking gate.")
+    p_verify.add_argument("--forbid", action="append", default=[], help="Extra forbidden substring(s) for purity gate.")
+    p_verify.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    p_pre = sub.add_parser("premortem", help="Generate a structured Pre-Mortem & Adversarial Falsification Brief.")
+    p_pre.add_argument("--task", required=True, help="Task or change description to stress-test.")
+    p_pre.add_argument("--domain", default="software_engineering", choices=list(PREMORTEM_DOMAINS), help="Problem domain.")
+    p_pre.add_argument("--risk", default="high", choices=["low", "medium", "high", "critical"], help="Risk tier.")
+    p_pre.add_argument("--file", action="append", default=[], help="Target file(s) touched by the change.")
+    p_pre.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_stdio()
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "scan":
+        result = scan_ecosystem(omni_home=args.omni_home, repo_paths=args.repo or None)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(
+                f"Omni Radar: {result['status']} | readiness={result['readiness_score']}/100 "
+                f"| drift={result['drift_count']} | CLIs={result['clis']['available_count']}/{result['clis']['total_count']} "
+                f"| audit_tools={result['audit_toolchain']['installed_count']}/{result['audit_toolchain']['total_count']}"
+            )
+            for finding in result["findings"]:
+                print(f"  - [{finding.get('severity', 'info')}] {finding.get('category')}: {finding.get('remediation')}")
+        return 0 if result["drift_count"] == 0 else 1
+
+    if args.command == "verify":
+        result = verify_repository(
+            args.path,
+            strict_purity=bool(args.strict),
+            run_ruff=bool(args.run_ruff),
+            run_bandit=bool(args.bandit),
+            run_ty=bool(args.ty),
+            forbid_terms=args.forbid or None,
+        )
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(
+                f"Omni Radar Verify: {result['verdict']} | target={result['target']} "
+                f"| passed={result.get('gates_passed', [])} | failed={result.get('gates_failed', [])} "
+                f"| skipped={result.get('gates_skipped', [])} | findings={result['total_findings']}"
+            )
+            for item in result.get("findings", [])[:20]:
+                loc = f"{item.get('file', '')}:{item.get('line', '')}".strip(":")
+                print(f"  - [{item.get('gate')}/{item.get('code', '')}] {loc} {item.get('message', '')}".strip())
+        return 0 if result.get("verdict") == "PASS" else 1
+
+    if args.command == "premortem":
+        result = generate_premortem(args.task, domain=args.domain, files=args.file or None, risk_level=args.risk)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"Pre-Mortem ({result['domain']} / {result['risk_level']}): {result['task']}")
+            print("Inversion Hypotheses:")
+            for hyp in result["inversion_hypotheses"]:
+                print(f"  - {hyp}")
+            print("Verification Gates:")
+            for gate in result["independent_verification_gates"]:
+                print(f"  - {gate}")
+        return 0 if result.get("ok") else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

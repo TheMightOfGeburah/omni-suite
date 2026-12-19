@@ -1301,7 +1301,7 @@ def query_improvement_library(
     query_lower = query_clean.lower()
 
     scored: List[Tuple[float, int, Dict[str, Any]]] = []
-    for idx, (entry, toks) in enumerate(zip(filtered, docs_tokens)):
+    for idx, (entry, toks) in enumerate(zip(filtered, docs_tokens, strict=True)):
         tf_counts = Counter(toks)
         doc_len = max(1, len(toks))
         bm25_score = 0.0

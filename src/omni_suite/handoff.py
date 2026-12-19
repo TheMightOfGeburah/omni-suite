@@ -27,7 +27,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import __version__, configure_utf8_stdio, interchange
 
@@ -1195,7 +1195,7 @@ def _enforce_word_cap(
         f"- {_truncate_words(cur_checks[0], 6)}",
         f"- {_truncate_words(cur_next, 6)}",
     ]
-    for heading, body in zip(REQUIRED_SECTIONS, section_bodies):
+    for heading, body in zip(REQUIRED_SECTIONS, section_bodies, strict=True):
         minimal_lines.append(f"## {heading}")
         minimal_lines.append(body)
     md = redact_sensitive_text("\n".join(minimal_lines) + "\n")

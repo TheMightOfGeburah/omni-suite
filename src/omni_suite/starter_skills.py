@@ -531,11 +531,15 @@ def match_skill_triggers(
         matched_triggers: List[str] = []
         seen_matched: set[str] = set()
 
-        def _add_matched(label: str) -> None:
+        def _add_matched(
+            label: str,
+            _seen: set[str] = seen_matched,
+            _out: List[str] = matched_triggers,
+        ) -> None:
             key = label.lower()
-            if key not in seen_matched:
-                seen_matched.add(key)
-                matched_triggers.append(label)
+            if key not in _seen:
+                _seen.add(key)
+                _out.append(label)
 
         # 1) Explicit frontmatter triggers / keywords
         for trig in rec.get("triggers", []):

@@ -26,7 +26,7 @@ TAB_TITLES = (
     "3. Token Telemetry & Compressor",
     "4. Providers, Keys & Peer Bridge",
     "5. Computer Use, LCU & Senses",
-    "6. Skills (47), Catalog, Parity, Auto, Wire & Guard",
+    "6. Skills (48), Catalog, Parity, Auto, Wire & Guard",
     "7. Omni Options & Auto-Handoff",
 )
 

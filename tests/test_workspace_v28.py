@@ -18,15 +18,15 @@ from omni_suite import __version__, config, doctor, mcp_server, starter_skills, 
 
 
 def test_v28_surface_counts() -> None:
-    assert __version__ == "2.8.0"
-    assert len(doctor.OMNI_CLIS) == 30
+    assert __version__ == "2.9.0"
+    assert len(doctor.OMNI_CLIS) == 31
     assert "omni-workspace" in doctor.OMNI_CLIS
     listed = starter_skills.list_starter_skills()
     names = {s["name"] for s in listed}
-    assert len(listed) == 47
+    assert len(listed) == 48
     assert "omni-agent-workspace" in names
-    assert len(config.CONFIG_SCHEMA) == 19
-    assert sum(len(v) for v in config.CONFIG_SCHEMA.values()) == 169
+    assert len(config.CONFIG_SCHEMA) == 20
+    assert sum(len(v) for v in config.CONFIG_SCHEMA.values()) == 179
 
 
 def test_workspace_policy_and_dir_containment(tmp_path: Path) -> None:
@@ -70,7 +70,7 @@ def test_workspace_canvas_stats_pr_completions_and_plugins(tmp_path: Path) -> No
     assert lst["count"] == 1
 
     st = workspace.collect_workspace_stats(omni_home=oh)
-    assert st["ok"] is True and st["canvas_count"] == 1 and st["cli_count"] == 30
+    assert st["ok"] is True and st["canvas_count"] == 1 and st["cli_count"] == 31
 
     pr = workspace.plan_pr_review(42, repo="org/repo", workspace=str(tmp_path))
     assert pr["ok"] is True and pr["worktree_branch"] == "omni-wt/pr-42"
@@ -100,7 +100,7 @@ def test_workspace_headless_server_attach_and_mcp_gate(tmp_path: Path) -> None:
         assert unauth["ok"] is False
 
         authed = workspace.attach_workspace(f"http://127.0.0.1:{port}", auth_token="test-tok-v28")
-        assert authed["ok"] is True and authed["stats"]["version"] == "2.8.0"
+        assert authed["ok"] is True and authed["stats"]["version"] == "2.9.0"
 
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/",
@@ -116,7 +116,7 @@ def test_workspace_headless_server_attach_and_mcp_gate(tmp_path: Path) -> None:
     # MCP actions + HTTP 403 gate on workspace_plugin_register
     msrv = mcp_server.OmniHarnessServer(workspace=str(tmp_path), omni_home=str(oh))
     r_stats = msrv.call_tool("omni_surface_wire", {"action": "workspace_stats"})
-    assert r_stats["ok"] is True and r_stats["cli_count"] == 30
+    assert r_stats["ok"] is True and r_stats["cli_count"] == 31
 
     r_pol = msrv.call_tool(
         "omni_surface_wire",

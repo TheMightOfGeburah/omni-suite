@@ -281,7 +281,7 @@ def test_mcp_wire_config_presets_and_cli_integration(
 
     # 1. Config has 14 categories and omni-autonomous sets permissions.profile='autonomous'
     schema = omni_config.get_config_schema()
-    assert schema["categories_count"] == 19
+    assert schema["categories_count"] == 20
     assert "permissions" in schema["schema"]
     assert schema["options_count"] >= 117
 
@@ -343,7 +343,7 @@ def test_mcp_wire_config_presets_and_cli_integration(
     doc = doctor.run_doctor(home_dir=fake_home)
     assert "omni-permissions" in doc["omni_clis"]
     assert "omni-elevate" in doc["omni_clis"]
-    assert len(doc["omni_clis"]) == 30
+    assert len(doc["omni_clis"]) == 31
     assert doc["elevation_status"]["ok"] is True
 
 

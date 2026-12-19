@@ -21,10 +21,9 @@ import datetime as _dt
 import json
 import os
 import shutil
-import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import __version__, configure_utf8_stdio, get_omni_home, interchange
 
@@ -1115,6 +1114,28 @@ CONFIG_SCHEMA: Dict[str, Dict[str, Dict[str, Any]]] = {
             choices=("powershell", "bash", "zsh"),
         ),
         "stats_include_telemetry": _spec("bool", True, "Include SQLite token compression telemetry inside omni-workspace stats."),
+    },
+    "cognitive_radar": {
+        "enabled": _spec(
+            "bool",
+            True,
+            "Enable Proactive Ecosystem Radar, Multi-Gate Adversarial Verification, and Pre-Mortem Engine (omni-radar).",
+            env="OMNI_RADAR_ENABLED",
+        ),
+        "auto_premortem_on_high_risk": _spec("bool", True, "Generate an inversion pre-mortem brief before consequential code/release changes."),
+        "enforce_ruff_gate": _spec("bool", True, "Run ruff --select F,E9,B static analysis during omni-radar verify when installed."),
+        "enforce_purity_strict": _spec("bool", True, "Fail omni-radar verify on any strict AST purity violation."),
+        "enforce_ty_gate": _spec("bool", False, "Include Astral ty static typechecker gate during default omni-radar verify."),
+        "enforce_bandit_gate": _spec("bool", False, "Include Bandit SAST security scanner gate during default omni-radar verify."),
+        "enable_hypothesis_fuzzing": _spec("bool", True, "Run Hypothesis property-based fuzz tests when hypothesis is installed."),
+        "stale_git_lock_minutes": _spec("int", 5, "Age threshold in minutes before flagging stale .git/*.lock files.", min_val=1, max_val=1440),
+        "check_broken_shims": _spec("bool", True, "Inspect user PATH bin directories for broken .cmd/.bat shims pointing to missing binaries."),
+        "default_premortem_domain": _spec(
+            "enum",
+            "software_engineering",
+            "Default domain for omni-radar premortem briefs.",
+            choices=("software_engineering", "mcp_harness", "security_audit", "release_publish", "system_ops", "media_pipeline"),
+        ),
     },
 }
 

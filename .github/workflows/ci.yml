@@ -114,5 +114,8 @@ jobs:
           omni-workspace stats --json
           omni-workspace pr 1 --json
           omni-workspace completion --shell bash --json
+          omni-radar scan --json || true
+          omni-radar verify src/omni_suite --strict --json
+          omni-radar premortem --task "CI verification check" --domain release_publish --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

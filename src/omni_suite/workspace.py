@@ -199,6 +199,7 @@ def canvas_save(
     adir = _canvas_root(omni_home) / slug
     adir.mkdir(parents=True, exist_ok=True)
     meta_path = adir / "meta.json"
+    meta: Dict[str, Any]
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     else:
@@ -542,7 +543,7 @@ def create_workspace_server(
     token = (auth_token or os.environ.get("OMNI_WORKSPACE_TOKEN") or "").strip()
 
     class _Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt: str, *args: Any) -> None:
+        def log_message(self, format: str, *args: Any) -> None:
             return
 
         def _authorized(self) -> bool:

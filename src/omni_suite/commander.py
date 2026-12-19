@@ -34,7 +34,7 @@ from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
 from . import __version__, configure_utf8_stdio, get_omni_home
-from .harness_engine import OmniHarnessEngine, _SKIP_DIRS, _atomic_write_text, _sha256_text
+from .harness_engine import OmniHarnessEngine, _SKIP_DIRS, _atomic_write_text
 
 PROTOCOL_VERSION = "2024-11-05"
 

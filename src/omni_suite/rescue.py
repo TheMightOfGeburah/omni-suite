@@ -33,7 +33,7 @@ import time
 
 _LEDGER_THREAD_LOCK = threading.RLock()
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from . import config as omni_config
 from . import get_omni_home, handoff
@@ -102,7 +102,7 @@ def _mission_ledger_lock(ledger_path: Path) -> Iterator[None]:
                     os.close(fd)
                 acquired = True
                 break
-            except FileExistsError:
+            except FileExistsError as exc:
                 try:
                     age = time.time() - float(lock_path.stat().st_mtime)
                     owner_pid = 0
@@ -117,7 +117,7 @@ def _mission_ledger_lock(ledger_path: Path) -> Iterator[None]:
                 except OSError:
                     pass
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out acquiring Mission Ledger lock: {lock_path}")
+                    raise TimeoutError(f"Timed out acquiring Mission Ledger lock: {lock_path}") from exc
                 time.sleep(0.01)
             except OSError as exc:
                 raise TimeoutError(f"Failed to acquire Mission Ledger lock: {exc}") from exc

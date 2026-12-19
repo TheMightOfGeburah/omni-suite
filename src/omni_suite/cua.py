@@ -21,10 +21,9 @@ import os
 import platform
 import re
 import shutil
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from . import get_omni_home
 from .config import load_config

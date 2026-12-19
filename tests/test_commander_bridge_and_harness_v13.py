@@ -374,8 +374,8 @@ def test_peer_bridge_detect_consult_sync_audit_and_stdio_4_tools(
     # audit_harnesses
     audit = peer_bridge.audit_harnesses(omni_home=isolated_omni_env, env_path=isolated_omni_env / ".env")
     assert audit["ok"] is True
-    assert audit["version"] == "2.8.0"
-    assert audit["bundled_skills_count"] == 47
+    assert audit["version"] == "2.9.0"
+    assert audit["bundled_skills_count"] == 48
     assert audit["catalog_entries_count"] == 45
     assert len(audit["native_mcp_servers"]) == 5
     assert dummy_key not in json.dumps(audit)
@@ -516,7 +516,7 @@ def test_omni_harness_v18_stdio_32_tools_and_expanded_calls(
         # 9. omni_skill_manage (list / create / verify)
         sk_list = _call("omni_skill_manage", {"action": "list"})
         assert sk_list["ok"] is True
-        assert sk_list["count"] == 47
+        assert sk_list["count"] == 48
 
         custom_skills_dir = tmp_path / "custom_skills_dir"
         sk_create = _call(
@@ -540,7 +540,7 @@ def test_omni_harness_v18_stdio_32_tools_and_expanded_calls(
         # 10. omni_harness_audit
         aud_res = _call("omni_harness_audit", {})
         assert aud_res["ok"] is True
-        assert aud_res["bundled_skills_count"] == 47
+        assert aud_res["bundled_skills_count"] == 48
         assert aud_res["catalog_entries_count"] == 45
 
         # 11. omni_mode_model_control

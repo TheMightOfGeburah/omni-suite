@@ -4,6 +4,19 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-18
+
+### Added
+- **Proactive Ecosystem Radar, Multi-Gate Adversarial Verifier & Pre-Mortem Engine (`omni_suite.radar`, `omni-radar` — 39 Modules, 31 CLIs)**:
+  - **Live Ecosystem Radar (`omni-radar scan`)**: Proactively audits all 31 OmniSuite CLIs on PATH, optional extras, 9 static analysis / typechecking / SAST / fuzzing tools (`ruff`, `ty`, `mypy`, `pyright`, `bandit`, `vulture`, `sg`, `pytest`, `hypothesis`), broken Windows `.cmd` shims, stale `.git/*.lock` files, and `~/.omni-suite/config.json` integrity, reporting a single `readiness_score` and exact `drift_count`.
+  - **Multi-Gate Adversarial Verifier (`omni-radar verify`)**: Chains strict AST purity auditing (`omni-guard --audit-purity`) with `ruff check --select F,E9,B` and optional `ty` typechecking / `bandit` SAST gates without shelling out (`shell=False`), cleanly marking uninstalled external tools as `skipped_not_installed` while failing loudly on real findings.
+  - **First-Principles Pre-Mortem Engine (`omni-radar premortem`)**: Generates domain-tailored inversion hypotheses, adversarial fuzz vectors, and runnable verification gates (`software_engineering`, `mcp_harness`, `security_audit`, `release_publish`, `system_ops`, `media_pipeline`) grounded in 2025–2026 `SWE-CI` / `ReVeal` / `SecCodePRM` verification research.
+  - **Optional `[audit]` Extra & Hypothesis Property-Based Fuzzing**: Added `audit` optional dependency group (`ruff`, `ty`, `mypy`, `bandit`, `vulture`, `hypothesis`) and property-based fuzzing tests in `tests/test_radar_and_fuzz_v29.py` (cleanly guarded via `pytest.importorskip("hypothesis")` for zero-dep CI).
+- **Config, MCP & Skills Expansion**: Added Category 20 `cognitive_radar` (10 options -> **20 categories / 179 options**), 3 read-only radar MCP actions (`radar_scan`, `radar_verify`, `radar_premortem`), and Bundled MIT Starter Skill #48 (`omni-first-principles-mastery`).
+
+### Fixed
+- **Zero `ruff --select F,E9,B` Defects Across Entire Core**: Eliminated 17 unused imports (`F401`), 3 loop-variable closure bugs (`B023`) in `starter_skills.py`, 2 unstrict `zip()` calls (`B905`) in `handoff.py` and `prompts_and_recursion.py`, 1 unchained exception re-raise (`B904`) in `rescue.py`, `ty` typing annotations in `workspace.py`, and annotated Docker `--tmpfs` mount flag (`# nosec B108`) in `bots.py`.
+
 ## [2.8.0] - 2026-12-18
 
 ### Added

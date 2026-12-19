@@ -797,7 +797,7 @@ def plan_docker_sandbox(
         f"--memory={str(memory).strip()}",
         f"--pids-limit={max(16, int(pids_limit))}",
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=256m",
+        "/tmp:rw,noexec,nosuid,size=256m",  # nosec B108 - Docker container tmpfs mount spec
         "-v",
         f"{ws_path}:/workspace:{mount_mode}",
         "-w",

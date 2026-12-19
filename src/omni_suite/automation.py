@@ -20,7 +20,6 @@ import re
 import secrets
 import shutil
 import sqlite3
-import sys
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union

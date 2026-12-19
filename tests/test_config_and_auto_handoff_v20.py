@@ -24,7 +24,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from omni_suite import auto_handoff, config, doctor, guard, gui, handoff, mcp_server, wire
+from omni_suite import auto_handoff, config, doctor, guard, gui, mcp_server, wire
 
 
 class _MockConversationServer:

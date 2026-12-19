@@ -46,7 +46,7 @@ flowchart LR
     Auto["omni-auto (Stuck Detector, Atomic Condenser, Cron/KV Automation, Critic & ACP)"]
     Wire["omni-wire (9-Surface Auto-Wiring, Dual Discipline & Precision Rules, Watchdog)"]
     Collab["omni-collab (10-Provider Auto-Router, .env Keys, WAL Queue & --format)"]
-    Ecosystem["omni-skills (41 + Triggers), omni-guard (Anti-FP 6 Rules / 4 Tiers / 5 Clients / 6 Events) & omni-catalog (45)"]
+    Ecosystem["omni-skills (48 + Triggers), omni-guard (Anti-FP 6 Rules / 4 Tiers / 5 Clients / 6 Events) & omni-catalog (45)"]
     Gui["omni-gui (Optional 7-Tab PySide6 Desktop Control Center + Options Editor)"]
     Downstream["Downstream MCP Servers (Lazy-Spawned via registry.json)"]
 
@@ -149,12 +149,12 @@ python -m pip install "omni-suite[browser]"
 python -m pip install "omni-suite[all]"
 ```
 
-## CLI Commands (20 Total)
+## CLI Commands (31 Total)
 
 | Command | Purpose |
 | --- | --- |
 | `omni-setup` | Auto-detect installed AI clients and idempotently configure profiles, pre-wired 5-server `registry.json`, starter skills (`--install-skills`, `--skills-pack full\|core\|<cat>`), safety hooks (`--install-hooks`), cross-agent instruction files (`--sync-instructions`), and one-command cross-surface auto-wiring (`--wire-all`) with golden backups and `--dry-run`. |
-| `omni-doctor` | Inspect OS/Python version, runtimes, all 20 CLIs, detected AI clients, active MCP profile, live stdio MCP fleet health (`--probe-mcps`), native MCP tool totals (`84`), optional extras readiness, 41 skills / 5 interchange formats / 6 guard rules / 5 hook clients / 4 risk tiers / 6 lifecycle hook events / 45 catalog / 9 surfaces & watchdog readiness / 8 ACP agents / 12 prompt pattern counts, masked 10-provider summary, and telemetry health. |
+| `omni-doctor` | Inspect OS/Python version, runtimes, all 31 CLIs, detected AI clients, active MCP profile, live stdio MCP fleet health (`--probe-mcps`), native MCP tool totals (`84`), optional extras readiness, 48 skills / 20 config categories (179 options) / 5 interchange formats / 6 guard rules / 5 hook clients / 4 risk tiers / 6 lifecycle hook events / 45 catalog / 9 surfaces & watchdog readiness / 8 ACP agents / 12 prompt pattern counts, masked 10-provider summary, and telemetry health. |
 | `omni-mcp-profile` | List, estimate, apply, BM25-ranked zero-spawn search, live-probe (`probe`), audit, and restore composable MCP server profiles (`meta-gateway`, `core-coding`, `desktop-cua`, `full-parity`, `full-omni` + 9 domain packs). |
 | `omni-gateway` | Cross-platform stdio JSON-RPC 2.0 MCP multiplexer collapsing any number of downstream MCP servers behind 5 lazy meta-tools. |
 | `omni-harness` | Standalone local harness over stdio MCP or HTTP OpenAPI (`--transport stdio\|http`, `--list-tools`, `--openapi`) exposing 32 tools (including 16-mode token optimizer, PTY, Codex V4A patcher, LCU/senses, browser distiller, long-horizon loop, REA deconstruct & streaming `.asar` inspector, PEAP, peer bridge, skills manager, `omni_session_handoff`, `omni_recursive_harness`, `omni_parity_workflow`, `omni_automation_workflow`, and `omni_surface_wire`). |
@@ -169,10 +169,21 @@ python -m pip install "omni-suite[all]"
 | `omni-run` | Run any shell command while preserving its exit code, compressing verbose/ANSI output losslessly and saving the full raw log to disk. |
 | `omni-tokens` | Inspect token savings ledger (`status`, `history`, `audit`, `profiles`, `bench`, `reset`). |
 | `omni-collab` | 10-provider API key auto-router (`providers`, `keys list\|set\|unset`, `chat --provider auto\|...`), SQLite WAL cross-agent job queue, recursion-guarded peer CLI review dispatcher, and `--format json\|yaml\|markdown\|toon\|symbols` output. |
-| `omni-skills` | List, filter by category, read, search, **progressive-disclosure trigger match** (`match`), verify, create custom `SKILL.md` playbooks (`create`), and install the 41 bundled MIT-licensed skills (`--pack full\|core\|<category>`) into `$OMNI_HOME/skills` or 7 client skill directories (including `openhands`). |
-| `omni-guard` | Structural quote/segment-aware anti-false-positive safety guard with 6 built-in rules, **4-tier shell risk analyzer & 3 confirmation policies** (`--analyze-risk`, `--policy`, `--threshold`), customizable `$OMNI_HOME/guard_rules.json`, **6 lifecycle hook events across 5 clients** (`antigravity` strict camelCase protojson + `gemini-cli`, `claude-code`, `codex`, `cursor`), and idempotent `install-hooks`. |
+| `omni-skills` | List, filter by category, read, search, **progressive-disclosure trigger match** (`match`), verify, create custom `SKILL.md` playbooks (`create`), and install the 48 bundled MIT-licensed skills (`--pack full\|core\|<category>`) into `$OMNI_HOME/skills` or 7 client skill directories (including `openhands`). |
+| `omni-guard` | Structural quote/segment-aware anti-false-positive safety guard with 6 built-in rules, **4-tier shell risk analyzer & 3 confirmation policies** (`--analyze-risk`, `--policy`, `--threshold`), REUSE 3.3 multi-license rights inspector (`--inspect-rights`), AST code-purity auditor (`--audit-purity --strict`), customizable `$OMNI_HOME/guard_rules.json`, **6 lifecycle hook events across 5 clients** (`antigravity` strict camelCase protojson + `gemini-cli`, `claude-code`, `codex`, `cursor`), and idempotent `install-hooks`. |
 | `omni-catalog` | Search (BM25-ranked), inspect, and safely wire 45 curated official upstream & Omni-native MCP servers, harnesses (including 4 MIT OpenHands repos), and Google Research standards into `$OMNI_HOME/registry.json` or `mcp_config.json` with backup and placeholder env vars. |
-| `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`6` tabs covering MCP profiles/gateway, BM25 finder & live prober, token telemetry + compressor + Auto-Compact Preset / `Omni-Adaptive Auto-Tune` controls, providers/keys & peer bridge, computer use/LCU/senses, and 41 skills / 45 catalog / 12 prompts & Harness² dry-run / live 18-cap Parity Matrix / ACP & Automation Engine / Surface Wiring & Watchdog / guard; supports `--smoke-test`). |
+| `omni-config` | Manage the unified **"Options for Absolutely Everything"** configuration schema (`show`, `get`, `set`, `reset`, `preset`, `presets`, `schema`, `export`, `import`, `validate`) spanning **20 categories, 179 options, and 6 presets**. |
+| `omni-models` | Dynamic zero-hardcode model discovery across CLI subscriptions, local/gateway routers, Codexless, and local model weight files, plus universal API key/subscription detection and automatic course-correction. |
+| `omni-permissions` | Discover and idempotently synchronize permission profiles (`standard`, `autonomous`, `full_local`, `paranoid`) across 6 agent surfaces, 4 IDEs, Windows Terminal Admin profiles, and PowerShell execution policy with golden backups. |
+| `omni-elevate` | Run sanctioned OS-native elevated commands (`ShellExecuteExW` UAC on Windows, `sudo` on POSIX) with `--dry-run` preview and fail-closed HTTP `403` protection. |
+| `omni-lineage` | Evidence-derived cross-surface kinship graph (`graph`, `recall`, `should-consult`) classifying Ancestors, Descendants, Siblings, Family, and Cousins across CLIs, IDEs, chats, and clouds. |
+| `omni-forge` | Subscription-first capability resolver (`resolve`, `routes`) and quarantine-verified on-demand Skill + stdio MCP server scaffolder (`scaffold`, `verify`). |
+| `omni-bots` | Persistent named AI employee roster (`roster`, `create`, `route`, `drop`, `playbooks`, `sandbox`, `usage`) with per-bot model routing, isolated memory/inbox, local Docker sandbox planning, usage/cost ledger, and 12 MIT playbooks. |
+| `omni-cua` | Unified Computer-Use 2.0 & Kinetic video studio planner (`detect`, `plan`, `consent`, `translate`, `mcp-config`, `kinetic-plan`) spanning Cua Driver background accessibility trees, Gemini `0..999` grids, and DeepSeek `dsh --profile cua-mcp`. |
+| `omni-schema` | Versioned YAML/JSON entity schema validator & Python/Go/TypeScript code generator (`validate`, `codegen`), deterministic `ftest` tool-contract runner, and SHA-256 investigation dossier builder (`dossier`). |
+| `omni-workspace` | Universal Agent Workspace (`serve`, `attach`, `policy`, `canvas`, `pr`, `stats`, `completion`, `plugin`) with headless HTTP + dark Web UI, scoped tool allow/deny policies, versioned Canvas artifacts, isolated PR worktree plans, shell completions for all 31 CLIs, and purity-verified plugin bundles. |
+| `omni-radar` | Proactive Ecosystem Radar (`scan`), Multi-Gate Adversarial Verifier (`verify` chaining strict AST purity + `ruff` + optional `ty`/`bandit`), and First-Principles Pre-Mortem Engine (`premortem`) catching drift, broken shims, stale git locks, and circular directory symlinks. |
+| `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`7` tabs covering MCP profiles/gateway, BM25 finder & live prober, token telemetry + compressor + Auto-Compact Preset / `Omni-Adaptive Auto-Tune` controls, providers/keys & peer bridge, computer use/LCU/senses, 48 skills / 45 catalog / 12 prompts & Harness² / live 18-cap Parity Matrix / ACP & Automation / Surface Wiring & Watchdog / guard, and Tab 7: Omni Options & Auto-Handoff; supports `--smoke-test`). |
 
 ## Omni-Adaptive Policy Engine, Multi-Harness Presets & Phase Handoffs (`omni-handoff`)
 
@@ -244,7 +255,7 @@ Omni Suite v1.9.1 adds zero-dependency structured interchange utilities and stru
 
 ## Bundled Starter Skills (`omni-skills`, 41 Original MIT Skills)
 
-Omni Suite ships **41 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 5 categories (`--pack core` installs the original 8, `--pack full` installs all 41, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
+Omni Suite ships **48 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 5 categories (`--pack core` installs the original 8, `--pack full` installs all 48, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
 
 - **Core (8):** `omni-gateway-workflow`, `omni-token-efficiency`, `omni-multi-agent-collab`, `omni-safety-guard`, `omni-mcp-fleet-doctor`, `omni-memory-and-todos`, `omni-web-extraction-tiers`, `omni-cua-safety`
 - **Orchestration (15):** `omni-acp-extensions-registry`, `omni-checkpoints-worktrees`, `omni-collaboration`, `omni-cua-senses`, `omni-expert-prompting`, `omni-goal-execution`, `omni-harnesses`, `omni-motherbox-harness`, `omni-openhands-sdk-automation`, `omni-parallel-boost`, `omni-precision-and-linguistics`, `omni-quota-cache-discipline`, `omni-recursive-harness`, `omni-session-handoff`, `omni-surface-auto-wiring`
@@ -298,7 +309,7 @@ omni-bridge audit --json
 omni-bridge consult --peer auto --dry-run --json "Review this pull request"
 omni-bridge sync-instructions --workspace . --dry-run --json
 
-# 5. Inspect, filter, trigger-match, verify, or create skills (41 bundled)
+# 5. Inspect, filter, trigger-match, verify, or create skills (48 bundled)
 omni-skills list --json
 omni-skills list --category orchestration --json
 omni-skills match "precision boundary toon interchange symbol map" --json

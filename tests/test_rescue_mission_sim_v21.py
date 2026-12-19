@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from omni_suite import config, doctor, guard, gui, handoff, mcp_server, rescue, wire
+from omni_suite import config, doctor, guard, handoff, mcp_server, rescue, wire
 
 
 def test_expanded_12_category_config_schema_and_10m_token_bounds(tmp_path: Path) -> None:

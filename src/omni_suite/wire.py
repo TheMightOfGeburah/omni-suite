@@ -202,6 +202,7 @@ def render_discipline_rules() -> str:
             "   - Run `omni-wire watchdog --json` (or `omni_surface_wire(action='watchdog')`) periodically to surface >150K/>180K threads, cold-cache stale sessions, and runaway polling monitors early.",
             "   - Synchronize cross-surface/IDE/terminal permissions via `omni-permissions sync` (or `omni-wire permissions`) and run sanctioned elevated commands via `omni-elevate` when Administrator/root privileges are required.",
             "   - Recall ancestors/siblings/family/cousins across CLIs, chats, and clouds via `omni-lineage recall` and resolve or scaffold missing skills/MCPs in quarantine via `omni-forge resolve|scaffold|verify`.",
+            "   - Run `omni-radar scan --json`, `omni-radar verify <path> --strict --json`, and `omni-radar premortem --task <goal> --json` before shipping to catch drift, broken shims, symlink cycles, and static/purity defects proactively.",
             DISCIPLINE_MARKER_END,
         ]
     )

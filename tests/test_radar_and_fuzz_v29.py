@@ -57,6 +57,20 @@ def test_radar_scan_detects_broken_shim_and_stale_git_lock(tmp_path: Path) -> No
     assert res["drift_count"] >= 2
 
 
+def test_radar_detects_symlink_cycle_when_supported(tmp_path: Path) -> None:
+    root = tmp_path / "cycle_repo"
+    sub = root / "pkg" / "node_modules"
+    sub.mkdir(parents=True)
+    loop_link = sub / "self_loop"
+    try:
+        os.symlink(str(root), str(loop_link), target_is_directory=True)
+    except OSError:
+        pytest.skip("OS policy does not allow creating symlinks in temp directory")
+
+    findings = radar._scan_symlink_cycles([root])
+    assert any(f["category"] == "symlink_cycle" for f in findings)
+
+
 def test_radar_verify_passes_clean_code_and_catches_defects(tmp_path: Path) -> None:
     clean_file = tmp_path / "clean_mod.py"
     clean_file.write_text(

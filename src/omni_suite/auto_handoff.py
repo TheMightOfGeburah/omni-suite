@@ -389,18 +389,22 @@ def create_antigravity_conversation(
         csrf_token=csrf_token,
         timeout_sec=timeout_sec,
     )
-    conv = res.get("conversation") if isinstance(res.get("conversation"), dict) else res
+    raw_conv = res.get("conversation")
+    conv: Dict[str, Any] = raw_conv if isinstance(raw_conv, dict) else res
     new_id = str(conv.get("id") or res.get("id") or "").strip()
     if not new_id:
         raise RuntimeError("ConversationService/CreateConversation response did not include a conversation id.")
-    state = conv.get("state") if isinstance(conv.get("state"), dict) else {}
+    raw_state = conv.get("state")
+    state: Dict[str, Any] = raw_state if isinstance(raw_state, dict) else {}
+    raw_meta = conv.get("metadata")
+    meta_dict: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
     return {
         "ok": True,
         "conversation_id": new_id,
         "conversation_link": f"conversation://{new_id}",
         "title": title or state.get("summary") or "",
         "run_state": state.get("runState") or "RUN_STATE_RUNNING",
-        "project_id": (conv.get("metadata") or {}).get("projectId") if isinstance(conv.get("metadata"), dict) else project_id,
+        "project_id": meta_dict.get("projectId") if meta_dict else project_id,
         "raw": conv,
     }
 
@@ -796,8 +800,10 @@ def execute_auto_handoff(
             timeout_sec=min(http_timeout, 4.0),
         )
         if isinstance(parent_info, dict):
-            meta = parent_info.get("metadata") if isinstance(parent_info.get("metadata"), dict) else {}
-            ann = parent_info.get("annotations") if isinstance(parent_info.get("annotations"), dict) else {}
+            raw_meta = parent_info.get("metadata")
+            raw_ann = parent_info.get("annotations")
+            meta: Dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+            ann: Dict[str, Any] = raw_ann if isinstance(raw_ann, dict) else {}
             for src_tags in (meta.get("tags"), ann.get("tags")):
                 if isinstance(src_tags, list):
                     for t in src_tags:

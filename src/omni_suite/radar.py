@@ -179,6 +179,79 @@ def _scan_stale_git_locks(repo_paths: Sequence[Path], *, stale_age_sec: float = 
     return findings
 
 
+def _scan_symlink_cycles(repo_paths: Sequence[Path], *, max_depth: int = 4, max_findings: int = 20) -> List[Dict[str, Any]]:
+    """Detect broken or ancestor-looping directory symlinks that break recursive shells/tools."""
+    findings: List[Dict[str, Any]] = []
+    seen_roots: set[str] = set()
+    for raw in repo_paths:
+        try:
+            root = raw.expanduser().resolve()
+        except OSError:
+            continue
+        if not root.is_dir():
+            continue
+        rkey = str(root).lower()
+        if rkey in seen_roots:
+            continue
+        seen_roots.add(rkey)
+        stack: List[Tuple[Path, int]] = [(root, 0)]
+        while stack and len(findings) < max_findings:
+            cur, depth = stack.pop()
+            if depth > max_depth:
+                continue
+            try:
+                entries = list(os.scandir(cur))
+            except OSError:
+                continue
+            for entry in entries:
+                if len(findings) >= max_findings:
+                    break
+                name = entry.name
+                if name in (".git", ".venv", "venv", "__pycache__", ".pytest_cache"):
+                    continue
+                try:
+                    is_link = entry.is_symlink()
+                    if not is_link:
+                        st = os.lstat(entry.path)
+                        is_link = bool(getattr(st, "st_reparse_tag", 0))
+                except OSError:
+                    continue
+                if is_link:
+                    try:
+                        resolved = Path(entry.path).resolve(strict=True)
+                    except OSError:
+                        findings.append(
+                            {
+                                "category": "broken_symlink",
+                                "severity": "medium",
+                                "path": entry.path,
+                                "remediation": f"Repair or remove broken symlink/junction {entry.path}.",
+                            }
+                        )
+                        continue
+                    try:
+                        cur.resolve().relative_to(resolved)
+                        findings.append(
+                            {
+                                "category": "symlink_cycle",
+                                "severity": "high",
+                                "path": entry.path,
+                                "target": str(resolved),
+                                "remediation": f"Remove circular symlink {entry.path} -> {resolved} to prevent recursive tool/Get-ChildItem loops.",
+                            }
+                        )
+                    except ValueError:
+                        pass
+                    continue
+                if depth < max_depth:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((Path(entry.path), depth + 1))
+                    except OSError:
+                        continue
+    return findings
+
+
 def scan_ecosystem(
     *,
     omni_home: Optional[Union[str, Path]] = None,
@@ -224,6 +297,7 @@ def scan_ecosystem(
     findings: List[Dict[str, Any]] = []
     findings.extend(_scan_broken_shims(default_shim_dirs))
     findings.extend(_scan_stale_git_locks(scan_repos))
+    findings.extend(_scan_symlink_cycles(scan_repos))
 
     if missing_clis:
         findings.append(

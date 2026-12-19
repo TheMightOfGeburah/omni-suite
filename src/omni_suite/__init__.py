@@ -22,9 +22,10 @@ def configure_utf8_stdio() -> None:
     Swallows ``OSError``, ``ValueError``, and ``AttributeError`` on redirected or mocked streams.
     """
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
             try:
-                stream.reconfigure(encoding="utf-8", errors="replace")
+                reconfigure(encoding="utf-8", errors="replace")
             except (OSError, ValueError, AttributeError):
                 pass
 

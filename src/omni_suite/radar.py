@@ -53,7 +53,7 @@ PREMORTEM_DOMAINS: Tuple[str, ...] = (
     "media_pipeline",
 )
 
-_CMD_TARGET_RE = re.compile(r'"([A-Za-z]:\\[^"\r\n]+?\.(?:exe|py|cmd|bat))"')
+_CMD_TARGET_RE = re.compile(r'"((?:[A-Za-z]:\\|/)[^"\r\n]+?\.(?:exe|py|cmd|bat|sh))"')
 _STALE_LOCK_AGE_SEC = 300.0
 
 

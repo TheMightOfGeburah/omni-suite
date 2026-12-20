@@ -786,7 +786,11 @@ def _scan_transcript_tail(
         try:
             from . import rescue as _rescue
 
-            back = _rescue.scan_transcript_backwards_for_usage(path, initial_chunk_bytes=cap)
+            back = _rescue.scan_transcript_backwards_for_usage(
+                path,
+                initial_chunk_bytes=cap,
+                max_backscan_bytes=2 * 1024 * 1024,
+            )
             if int(back.get("active_tokens", 0)) > 0:
                 latest_tokens = int(back["active_tokens"])
                 if latest_tokens > max_tokens:
@@ -817,6 +821,7 @@ def inspect_context_and_swarm_health(
     stale_minutes: int = 15,
     stage_handoff: bool = False,
     omni_home: Optional[Union[str, Path]] = None,
+    max_files: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Read-only <=64 KB tail scan of conversation transcripts for context & swarm anomalies."""
     brain_path = (
@@ -828,6 +833,13 @@ def inspect_context_and_swarm_health(
     now_epoch = time.time()
 
     files = _collect_transcript_files(brain_path)
+    if max_files is not None and int(max_files) > 0 and len(files) > int(max_files):
+        def _safe_mtime(p: Path) -> float:
+            try:
+                return float(p.stat().st_mtime)
+            except OSError:
+                return 0.0
+        files = sorted(files, key=_safe_mtime, reverse=True)[: int(max_files)]
     records: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
     staged_handoffs: List[Dict[str, Any]] = []

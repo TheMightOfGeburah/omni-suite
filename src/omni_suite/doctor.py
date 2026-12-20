@@ -225,7 +225,7 @@ def _inspect_surface_wiring_and_watchdog(
         inspect_fn = getattr(wire, "inspect_context_and_swarm_health", None)
         if callable(inspect_fn):
             try:
-                kwargs: Dict[str, Any] = {}
+                kwargs: Dict[str, Any] = {"max_files": 50}
                 if home_dir is not None:
                     kwargs["brain_dir"] = Path(home_dir).expanduser() / ".gemini" / "antigravity" / "brain"
                 wd_res = inspect_fn(**kwargs)

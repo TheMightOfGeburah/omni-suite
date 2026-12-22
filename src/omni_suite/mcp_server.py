@@ -853,7 +853,7 @@ class OmniHarnessServer:
     def __enter__(self) -> "OmniHarnessServer":
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
         self.close()
 
     def close(self) -> None:
@@ -1177,16 +1177,16 @@ class OmniHarnessServer:
             from . import models as omni_models
 
             disc = omni_models.discover_all_models(probe_live_clis=False)
-            prov = str(args.get("provider") or "any")
-            mod = str(args.get("model") or "auto")
-            eff = str(args.get("effort") or "auto")
+            prov_name = str(args.get("provider") or "any")
+            mod_name = str(args.get("model") or "auto")
+            eff_name = str(args.get("effort") or "auto")
             return omni_models.select_adaptive_model(
                 disc["models"],
                 tier=str(args.get("tier") or "balanced"),
                 capability=str(args.get("capability") or "any"),
-                provider=None if prov == "any" else prov,
-                explicit_model=None if mod == "auto" else mod,
-                requested_effort=None if eff == "auto" else eff,
+                provider=None if prov_name == "any" else prov_name,
+                explicit_model=None if mod_name == "auto" else mod_name,
+                requested_effort=None if eff_name == "auto" else eff_name,
                 prefer_family=str(args.get("family") or "auto"),
                 privacy=str(args.get("privacy") or "any"),
             )
@@ -1844,8 +1844,11 @@ class OmniHarnessServer:
                 )
 
             if action == "validate_extension":
+                manifest_val = merged.get("manifest")
+                if manifest_val is None:
+                    return {"ok": False, "error": "manifest is required for action='validate_extension'"}
                 return automation.validate_extension_manifest(
-                    merged.get("manifest"),
+                    manifest_val,
                     kind=str(merged.get("kind") or "auto"),
                 )
 

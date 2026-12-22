@@ -12,5 +12,5 @@ Use `omni-workspace` to unify cross-surface coding-agent workflows (headless ser
 - **Granular Tool & Directory Scoping**: `omni-workspace policy --tool shell --arg "git status" --allow "shell(git *)" --deny "shell(rm *)" --json` enforces deny-first tool rules alongside symlink/traversal-safe multi-directory containment.
 - **Versioned Canvas Artifacts**: `omni-workspace canvas save|list|diff|rollback` manages immutable local document/code revisions with unified diffs and Python/JSON syntax checks.
 - **Isolated PR Worktree Review**: `omni-workspace pr <number> --json` emits a clean `omni-wt/pr-<n>` inspection + deterministic diff review + AST purity plan.
-- **Unified Analytics & Shell Completions**: `omni-workspace stats --json` aggregates compression telemetry, bot usage, and canvas/CLI state; `omni-workspace completion --shell powershell|bash|zsh` outputs native completions for all 30 CLIs.
+- **Unified Analytics & Shell Completions**: `omni-workspace stats --json` aggregates compression telemetry, bot usage, and canvas/CLI state; `omni-workspace completion --shell powershell|bash|zsh` outputs native completions for all 31 CLIs.
 - **Rights & Purity-Verified Plugins**: `omni-workspace plugin verify|register|list` runs `omni-guard --inspect-rights` + `--audit-purity` before activating local plugin bundles.

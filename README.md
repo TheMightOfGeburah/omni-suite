@@ -133,7 +133,7 @@ Core installation has **zero third-party runtime dependencies** (`dependencies =
 python -m pip install -e ".[dev]"
 pytest -q
 
-# Optional 6-tab PySide6 desktop Control Center
+# Optional 7-tab PySide6 desktop Control Center
 python -m pip install "omni-suite[gui]"
 
 # Optional CUA vision & detailed telemetry (Pillow + psutil)
@@ -355,7 +355,7 @@ omni-wire sync-rules --dry-run --json
 omni-tokens bench --json
 omni-run -- pytest -vv
 
-# 12. Launch the optional 6-tab PySide6 Control Center (or headless smoke test)
+# 12. Launch the optional 7-tab PySide6 Control Center (or headless smoke test)
 omni-gui
 QT_QPA_PLATFORM=offscreen omni-gui --smoke-test
 ```

@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v1.9.1 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v2.9.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -18,7 +18,7 @@ omni-doctor
 omni-doctor
 ```
 
-`omni-doctor` reports your Python version, detected developer CLIs, all **20 Omni CLIs**, all **84 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 41 bundled starter skills, 5 structured interchange formats, 6 anti-false-positive safety guard rules, 5 hook clients, 4 shell risk tiers, 6 lifecycle hook events, 9 discovered surfaces & watchdog readiness, 45 catalog entries, 8 ACP agents, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
+`omni-doctor` reports your Python version, detected developer CLIs, all **31 Omni CLIs**, all **84 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 48 bundled starter skills, 5 structured interchange formats, 6 anti-false-positive safety guard rules, 5 hook clients, 4 shell risk tiers, 6 lifecycle hook events, 9 discovered surfaces & watchdog readiness, 45 catalog entries, 8 ACP agents, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
 
 ## 2. Configure Your AI Clients with `omni-setup` & `omni-wire`
 
@@ -323,9 +323,9 @@ omni-wire watchdog --json
 omni-wire watchdog --stage-handoff --json
 ```
 
-## 17. Optional 6-Tab Desktop Control Center (`omni-gui`)
+## 17. Optional 7-Tab Desktop Control Center (`omni-gui`)
 
-Install the optional PySide6 extra (or `[all]` for GUI + CUA + Audio extras) and launch the 6-tab dark-themed desktop GUI:
+Install the optional PySide6 extra (or `[all]` for GUI + CUA + Audio extras) and launch the 7-tab dark-themed desktop GUI:
 
 ```bash
 python -m pip install "omni-suite[gui]"
@@ -335,11 +335,12 @@ omni-gui
 QT_QPA_PLATFORM=offscreen omni-gui --smoke-test
 ```
 
-The 6 tabs provide interactive control over:
+The 7 tabs provide interactive control over:
 
 1. **MCP Profiles & Gateway** — Inspect and switch composable MCP profiles (`meta-gateway`, `core-coding`, `desktop-cua`, `full-parity`, `full-omni`)
 2. **BM25 Tool Finder & Live Prober** — Search cached tool schemas and run live stdio fleet probes
 3. **Token Telemetry & Compressor** — Review token savings ledger, run live CLI/AST compression, apply multi-harness Auto-Compact Presets (`AGY_CLI_AUTO_COMPACT_OVERRIDE`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE <= 83%`, Codex TOML, Gemini JSON), and run **`Omni-Adaptive Auto-Tune`**
 4. **Providers, Keys & Peer Bridge** — Manage 10-provider `.env` keys, inspect peer CLIs, run dry-run consults, and sync workspace instructions
 5. **Computer Use, LCU & Senses** — Inspect `omni-senses` capabilities, scale coordinates, test DOM distillation, and review native tool counts
-6. **Skills (41), Catalog, Parity, Auto, Wire & Guard** — Browse/filter/verify/install the 41 skills, search/wire the 45 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`**, **`Recursive Harness² Dry-Run`**, **`Run Parity Matrix`** (18 capabilities), **`Inspect ACP & Automation Engine`**, and **`Inspect Surface Wiring & Watchdog`**, and test/install 5-client / 6-event / 4-tier anti-false-positive safety guard hooks
+6. **Skills (48), Catalog, Parity, Auto, Wire & Guard** — Browse/filter/verify/install the 48 skills, search/wire the 45 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`**, **`Recursive Harness² Dry-Run`**, **`Run Parity Matrix`** (18 capabilities), **`Inspect ACP & Automation Engine`**, and **`Inspect Surface Wiring & Watchdog`**, and test/install 5-client / 6-event / 4-tier anti-false-positive safety guard hooks
+7. **Omni Options & Auto-Handoff** — Configure all 179 options across 20 categories and 6 presets, run dry-run Auto-Handoff, 7-scenario fleet rescue simulations, model discovery, and permission sync

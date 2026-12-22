@@ -155,6 +155,7 @@ def _safe_list_starter_skills(
         if cat_norm == "all":
             cat_norm = ""
 
+        data: Any
         if query.strip():
             data = starter_skills.search_starter_skills(query.strip(), limit=50)
             items = data.get("skills", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
@@ -1099,7 +1100,7 @@ def _build_control_center_class() -> type:
     )
 
     class OmniSuiteControlCenter(QMainWindow):
-        """Cross-platform 6-tab PySide6 control center for Omni Suite."""
+        """Cross-platform 7-tab PySide6 control center for Omni Suite."""
 
         def __init__(
             self,
@@ -1127,7 +1128,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 47 Skills, Parity, Auto, Wire & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 48 Skills, Parity, Auto, Wire & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1589,7 +1590,11 @@ def _build_control_center_class() -> type:
                 self.comp_output.setPlainText("")
                 self.comp_stats_lbl.setText("Enter text to compress.")
                 return
-            res = token_reducer.run_token_optimizer(mode, text=text, record_telemetry=False)
+            res = token_reducer.run_token_optimizer(
+                None,
+                mode,
+                {"text": text, "code": text, "record": False},
+            )
             if "compressed" in res:
                 self.comp_output.setPlainText(str(res["compressed"]))
             else:
@@ -1926,19 +1931,19 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (47), Catalog, Parity, Auto, Wire & Guard
+        # Tab 6: Skills (48), Catalog, Parity, Auto, Wire & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (47 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (48 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 47 skills...")
+            self.skills_search_input.setPlaceholderText("Search 48 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -2619,12 +2624,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(
         prog="omni-gui",
-        description="Optional dark-themed 6-tab PySide6 Control Center for Omni Suite",
+        description="Optional dark-themed 7-tab PySide6 Control Center for Omni Suite",
     )
     parser.add_argument(
         "--smoke-test",
         action="store_true",
-        help="Build and refresh all 6 tabs offscreen, emit compact JSON summary, and exit 0",
+        help="Build and refresh all 7 tabs offscreen, emit compact JSON summary, and exit 0",
     )
     parser.add_argument("--config", default=None, help="Optional explicit MCP JSON config path")
     parser.add_argument("--env-file", default=None, help="Optional explicit .env file path")

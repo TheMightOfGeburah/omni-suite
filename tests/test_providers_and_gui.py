@@ -381,3 +381,35 @@ def test_gui_pyside6_offscreen_smoke_test(
     assert summary["commander_tools_count"] == 24
     assert summary["bridge_tools_count"] == 4
     assert summary["errors"] == []
+
+
+def test_gui_compress_preview_all_modes_and_sensory_none_region(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from omni_suite import sensory
+
+    # Verify sensory.SensoryEngine.vision_capture handles None width/height cleanly
+    eng = sensory.SensoryEngine(omni_home=tmp_path / "omni_home")
+    cap = eng.vision_capture(region={"x": None, "y": None, "width": None, "height": None})
+    assert isinstance(cap, dict)
+
+    # Verify OmniSuiteControlCenter._on_compress_preview runs cleanly across all 4 modes
+    app = QApplication.instance() or QApplication(["omni-gui"])
+    _ = app
+    win = gui.create_control_center(env_path=str(tmp_path / "gui_compress.env"))
+    try:
+        win.comp_input.setPlainText(
+            "def add(a: int, b: int) -> int:\n"
+            "    # trivial addition helper\n"
+            "    return a + b\n"
+        )
+        for idx in range(win.comp_mode_combo.count()):
+            win.comp_mode_combo.setCurrentIndex(idx)
+            win._on_compress_preview()
+            assert win.comp_output.toPlainText().strip()
+            assert "Mode=" in win.comp_stats_lbl.text()
+    finally:
+        win.close()

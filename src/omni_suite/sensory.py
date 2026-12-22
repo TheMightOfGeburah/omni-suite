@@ -209,7 +209,7 @@ class SensoryEngine:
 
         # Pure-Pillow 64-bit perceptual difference hash (dHash)
         small = rgb.resize((9, 8), getattr(Image, "Resampling", Image).BILINEAR).convert("L")
-        pixels = list(small.getdata())
+        pixels = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
         dhash_val = 0
         for row in range(8):
             offset = row * 9
@@ -266,10 +266,14 @@ class SensoryEngine:
                 )
 
         if isinstance(region, dict):
-            rx = int(region.get("x", 0))
-            ry = int(region.get("y", 0))
-            rw = max(1, int(region.get("width", region.get("w", 100))))
-            rh = max(1, int(region.get("height", region.get("h", 100))))
+            raw_x = region.get("x")
+            raw_y = region.get("y")
+            raw_w = region.get("width") if region.get("width") is not None else region.get("w")
+            raw_h = region.get("height") if region.get("height") is not None else region.get("h")
+            rx = int(0 if raw_x is None else raw_x)
+            ry = int(0 if raw_y is None else raw_y)
+            rw = max(1, int(100 if raw_w is None else raw_w))
+            rh = max(1, int(100 if raw_h is None else raw_h))
             target_box = (rx, ry, rx + rw, ry + rh)
         elif isinstance(region, (list, tuple)) and len(region) == 4:
             rx, ry, rw, rh = [int(v) for v in region]

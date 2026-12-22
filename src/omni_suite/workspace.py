@@ -6,7 +6,7 @@ developer-agent capabilities across Windows, macOS, and Linux:
 - **Versioned Canvas / Artifact Staging Engine** (``canvas_create``, ``canvas_update``, ``canvas_diff``, ``canvas_rollback``, ``canvas_list``)
 - **Unified Token, Cache & Cost Analytics** (``collect_workspace_stats``)
 - **GitHub PR Worktree Inspection & Purity Review Planner** (``plan_pr_review``)
-- **Native Shell Completion Generator** (PowerShell, Bash, Zsh for all 30 OmniSuite CLIs)
+- **Native Shell Completion Generator** (PowerShell, Bash, Zsh for all 31 OmniSuite CLIs)
 - **Rights & Purity-Verified Plugin Bundle Manager** (``plugin_list``, ``plugin_verify``, ``plugin_install``)
 - **Headless Local HTTP/Web Workspace & Remote Attach** (``create_workspace_server``, ``attach_workspace``)
 """

@@ -292,6 +292,41 @@ def _find_noca_assets(
     }
 
 
+def _discover_mcp_cua_backends(omni_home: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Dynamically discover CUA/desktop/browser/sensory MCP backends from registry & host configs."""
+    home_root = Path(omni_home) if omni_home is not None else get_omni_home()
+    candidates = [
+        home_root / "registry.json",
+        Path.home() / ".gemini" / "antigravity" / "mcp_config.json",
+        Path.home() / ".gemini" / "config" / "mcp_config.json",
+    ]
+    cua_terms = ("cua", "computer", "desktop", "browser", "senses", "sensory", "noca", "playwright", "chrome", "uia", "accessibility")
+    discovered: Dict[str, Dict[str, Any]] = {}
+    for cfg_path in candidates:
+        if not cfg_path.is_file():
+            continue
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        servers = data.get("servers") or data.get("mcpServers") or {}
+        if not isinstance(servers, dict):
+            continue
+        for srv_name, srv_cfg in servers.items():
+            if not isinstance(srv_cfg, dict) or srv_cfg.get("disabled"):
+                continue
+            blob = f"{srv_name} {srv_cfg.get('description', '')} {' '.join(str(a) for a in (srv_cfg.get('args') or []))}".lower()
+            if any(tok in blob for tok in cua_terms):
+                if srv_name not in discovered:
+                    discovered[str(srv_name)] = {
+                        "source": str(cfg_path.name),
+                        "command": str(srv_cfg.get("command") or srv_cfg.get("serverUrl") or srv_cfg.get("url") or ""),
+                    }
+    return discovered
+
+
 def detect_cua_backends(
     *,
     env: Optional[Mapping[str, str]] = None,
@@ -308,6 +343,7 @@ def detect_cua_backends(
     omni_senses_bin = shutil.which("omni-senses") or shutil.which("omni-senses.cmd")
     browser_use_bin = shutil.which("browser-use") or shutil.which("browser-use.exe") or shutil.which("bu")
     noca_info = _find_noca_assets(env=env_map, omni_home=omni_home)
+    discovered_mcp = _discover_mcp_cua_backends(omni_home=omni_home)
 
     chrome_canary = ""
     if platform.system().lower() == "windows":
@@ -382,6 +418,8 @@ def detect_cua_backends(
             },
             "noca": noca_info,
         },
+        "discovered_mcp_backends": discovered_mcp,
+        "discovered_mcp_count": len(discovered_mcp),
         "kinetic_studio": {
             "available": bool(kinetic_bin and node_bin and ffmpeg_bin),
             "kinetic_binary": kinetic_bin or "",
@@ -894,11 +932,37 @@ def translate_cua_action(
 ) -> Dict[str, Any]:
     """Translate a canonical Omni CUA action into Cua Driver, Gemini CUA (0..999), or DeepSeek CUA schema."""
     prov = str(target_provider or "").strip().lower()
-    if prov not in SUPPORTED_PROVIDERS:
-        return {"ok": False, "error": f"Unknown provider '{target_provider}'; valid: {', '.join(SUPPORTED_PROVIDERS)}"}
+    if prov == "gemini":
+        prov = "gemini_cua"
+    is_dynamic_mcp = prov.startswith("mcp:") and len(prov) > 4
+    if prov not in SUPPORTED_PROVIDERS and not is_dynamic_mcp:
+        return {"ok": False, "error": f"Unknown provider '{target_provider}'; valid: {', '.join(SUPPORTED_PROVIDERS)} or mcp:<server>"}
     act = str(action or "").strip().lower()
     if act not in CANONICAL_ACTIONS:
         return {"ok": False, "error": f"Unknown action '{action}'"}
+
+    if is_dynamic_mcp:
+        server_name = prov[4:].strip()
+        dyn_args: Dict[str, Any] = {"action": act}
+        if element_token:
+            dyn_args["element_token"] = element_token
+        if x is not None and y is not None:
+            dyn_args["x"] = int(x)
+            dyn_args["y"] = int(y)
+        if text is not None:
+            dyn_args["text"] = text
+        if key is not None:
+            dyn_args["key"] = key
+        if state_id:
+            dyn_args["state_id"] = state_id
+        if hold_ms > 0:
+            dyn_args["hold_ms"] = int(hold_ms)
+        return {
+            "ok": True,
+            "provider": prov,
+            "coordinate_space": "dynamic_mcp_backend",
+            "payload": {"mcp_server": server_name, "method": "tools/call", "arguments": dyn_args},
+        }
 
     vw = max(1, int(viewport_width))
     vh = max(1, int(viewport_height))
@@ -1144,7 +1208,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_con.add_argument("--json", action="store_true")
 
     p_tr = sub.add_parser("translate", help="Translate canonical CUA action to provider schema")
-    p_tr.add_argument("--provider", required=True, choices=SUPPORTED_PROVIDERS)
+    p_tr.add_argument("--provider", required=True, help=f"Target provider ({', '.join(SUPPORTED_PROVIDERS)}, or mcp:<server>)")
     p_tr.add_argument("--action", required=True)
     p_tr.add_argument("--element-token")
     p_tr.add_argument("--x", type=int)

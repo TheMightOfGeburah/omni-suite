@@ -177,8 +177,10 @@ def _resolve_peer_route(
     model: Optional[str],
     env_path: Optional[Union[str, Path]],
 ) -> Tuple[str, str]:
-    """Resolve ``(route_kind, target_name)`` where ``route_kind`` is ``'api'`` or ``'cli'``."""
+    """Resolve ``(route_kind, target_name)`` where ``route_kind`` is ``'self'``, ``'api'``, or ``'cli'``."""
     raw = (peer or "auto").strip().lower()
+    if raw in ("self", "local:self"):
+        return "self", "self"
     if raw.startswith("api:"):
         target = raw[4:].strip()
         if target not in collaboration.PROVIDER_PRESETS:
@@ -214,7 +216,7 @@ def _resolve_peer_route(
             return "api", raw
         return "cli", raw
 
-    valid = sorted(set(collaboration.PROVIDER_PRIORITY) | set(DISPATCHABLE_CLI_PEERS) | {"auto"})
+    valid = sorted(set(collaboration.PROVIDER_PRIORITY) | set(DISPATCHABLE_CLI_PEERS) | {"auto", "self"})
     raise ValueError(f"Unknown peer '{peer}'. Supported: {', '.join(valid)}")
 
 
@@ -263,7 +265,25 @@ def consult_peer(
     created_at = _utc_now_iso()
     user_body = prompt_text if not context.strip() else f"Context:\n{context.strip()}\n\nRequest:\n{prompt_text}"
 
-    if route_kind == "api":
+    result: Dict[str, Any]
+    if route_kind == "self":
+        result = {
+            "ok": True,
+            "consult_id": consult_id,
+            "created_at": created_at,
+            "requested_peer": peer,
+            "route": "self",
+            "target": "self",
+            "self_first": True,
+            "mode": mode_key,
+            "dry_run": bool(dry_run),
+            "provider": "self",
+            "model": (model or "").strip() or "self",
+            "instruction": system_instruction,
+            "prompt_chars": len(prompt_text),
+            "message": "Self-first route selected; caller executes directly without external provider lock-in.",
+        }
+    elif route_kind == "api":
         client = collaboration.RouterClient(provider=target, env_path=env_path)
         messages = [
             {"role": "system", "content": system_instruction},
@@ -275,7 +295,7 @@ def consult_peer(
             timeout=max(1, int(timeout)),
             dry_run=bool(dry_run),
         )
-        result: Dict[str, Any] = {
+        result = {
             "ok": bool(res.get("ok")),
             "consult_id": consult_id,
             "created_at": created_at,
@@ -617,7 +637,7 @@ def audit_harnesses(
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "consult_peer",
-        "description": "Consult an external AI peer via any of the 10 API providers or local peer CLIs with redacted JSON receipts.",
+        "description": "Consult self (model-agnostic self-first) or an external AI peer via any of the 10 API providers or local peer CLIs with redacted JSON receipts.",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -84,6 +84,30 @@ def test_noca_backend_detection_and_translation(tmp_path: Path) -> None:
     assert tr_type["ok"] is True
     assert tr_type["payload"]["path"] == "/keyboard/type"
 
+    # Dynamic MCP CUA backend discovery + passthrough translation (zero closed backend lock-in)
+    reg_file = tmp_path / "registry.json"
+    reg_file.write_text(
+        json.dumps({"servers": {"custom-desktop-cua": {"command": "python", "args": ["srv.py"], "description": "Custom desktop CUA"}}}),
+        encoding="utf-8",
+    )
+    det_dyn = cua.detect_cua_backends(env={}, omni_home=tmp_path)
+    assert "custom-desktop-cua" in det_dyn["discovered_mcp_backends"]
+
+    tr_dyn = cua.translate_cua_action("mcp:custom-desktop-cua", "click", x=42, y=84, state_id="obs-10")
+    assert tr_dyn["ok"] is True
+    assert tr_dyn["coordinate_space"] == "dynamic_mcp_backend"
+    assert tr_dyn["payload"]["mcp_server"] == "custom-desktop-cua"
+
+
+def test_peer_bridge_self_first_route(tmp_path: Path) -> None:
+    from omni_suite import peer_bridge
+
+    res = peer_bridge.consult_peer("self", "Verify our own architecture directly.", mode="review", omni_home=tmp_path)
+    assert res["ok"] is True
+    assert res["route"] == "self"
+    assert res["self_first"] is True
+    assert res["model"] == "self"
+
 
 def test_five_controls_enforce_all_boundaries(tmp_path: Path) -> None:
     # 1. Separation of Authority: blocks secret literals

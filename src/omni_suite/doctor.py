@@ -27,6 +27,11 @@ DIAGNOSTIC_RUNTIMES: Tuple[str, ...] = (
     "jq",
     "fzf",
     "sqlite3",
+    "docker",
+    "cosign",
+    "multipass",
+    "noca",
+    "noca-agent",
 )
 
 OMNI_CLIS: Tuple[str, ...] = (

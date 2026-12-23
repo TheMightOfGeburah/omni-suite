@@ -1073,7 +1073,8 @@ class SensoryEngine:
                 extra={"action": act},
             )
 
-        pyautogui.FAILSAFE = False
+        _pg: Any = pyautogui
+        _pg.FAILSAFE = False
         cur_x, cur_y = pyautogui.position()
         if act == "status":
             return {"ok": True, "available": True, "action": "status", "x": int(cur_x), "y": int(cur_y)}
@@ -1157,7 +1158,8 @@ class SensoryEngine:
                 extra={"action": act},
             )
 
-        pyautogui.FAILSAFE = False
+        _pg: Any = pyautogui
+        _pg.FAILSAFE = False
         if act == "type":
             pyautogui.write(str(text), interval=0.01)
             return {"ok": True, "available": True, "dry_run": False, "executed": True, "action": "type", "chars": len(str(text))}

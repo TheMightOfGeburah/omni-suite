@@ -55,6 +55,15 @@ def test_noca_backend_detection_and_translation(tmp_path: Path) -> None:
     assert noca["controllers_total"] == 3
     assert noca["agent_image_digest"] == "sha256:deadbeef"
     assert len(noca["five_controls"]) == 5
+    for key in (
+        "agent_binary",
+        "noca_chromium",
+        "openshell_python_sdk",
+        "openshell_runtime_dir",
+        "cosign_binary",
+        "multipass_binary",
+    ):
+        assert key in noca
 
     tr_click = cua.translate_cua_action("noca", "click", x=120, y=48, state_id="obs-7")
     assert tr_click["ok"] is True

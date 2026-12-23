@@ -158,11 +158,27 @@ def _find_noca_assets(
     env: Optional[Mapping[str, str]] = None,
     omni_home: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Locate NVIDIA NOCA CLI, target controller binaries, and metadata dynamically."""
+    """Locate NVIDIA NOCA CLI, agent, controllers, OpenShell, Cosign, Multipass & Chromium dynamically."""
+    import importlib.util as _iu
+
     env_map = dict(os.environ if env is None else env)
     noca_cli = shutil.which("noca") or shutil.which("noca.exe") or shutil.which("noca.cmd")
-    openshell_bin = shutil.which("openshell") or shutil.which("openshell.exe")
-    docker_bin = shutil.which("docker") or shutil.which("docker.exe")
+    noca_agent_cli = shutil.which("noca-agent") or shutil.which("noca-agent.exe") or shutil.which("noca-agent.cmd")
+    openshell_bin = shutil.which("openshell") or shutil.which("openshell.exe") or shutil.which("openshell.cmd")
+    cosign_bin = env_map.get("NOCA_COSIGN_BIN") or shutil.which("cosign") or shutil.which("cosign.exe") or ""
+    multipass_bin = shutil.which("multipass") or shutil.which("multipass.exe") or ""
+    docker_bin = shutil.which("docker") or shutil.which("docker.exe") or ""
+
+    openshell_py_sdk = False
+    openshell_py_version: Optional[str] = None
+    if _iu.find_spec("openshell") is not None:
+        openshell_py_sdk = True
+        try:
+            import importlib.metadata as _md
+
+            openshell_py_version = _md.version("openshell")
+        except Exception:
+            openshell_py_version = None
 
     search_roots: list[Path] = []
     if env_map.get("NOCA_HOME"):
@@ -170,7 +186,18 @@ def _find_noca_assets(
     home_root = Path(omni_home) if omni_home is not None else get_omni_home()
     search_roots.append(home_root / "integrations" / "noca")
     if noca_cli:
-        search_roots.append(Path(noca_cli).resolve().parent)
+        cli_path = Path(noca_cli).resolve()
+        search_roots.append(cli_path.parent)
+        if cli_path.suffix.lower() in (".cmd", ".bat") and cli_path.is_file():
+            try:
+                shim_txt = cli_path.read_text(encoding="utf-8", errors="ignore")
+                m_tgt = re.search(r'"([^"]+noca(?:\.exe)?)"', shim_txt, re.IGNORECASE)
+                if m_tgt:
+                    tgt_parent = Path(m_tgt.group(1)).resolve().parent
+                    if tgt_parent not in search_roots:
+                        search_roots.append(tgt_parent)
+            except OSError:
+                pass
 
     controllers: Dict[str, str] = {}
     ctrl_names = ("computer_controller", "browser_controller", "terminal_controller")
@@ -195,21 +222,26 @@ def _find_noca_assets(
 
     manifest_found = ""
     agent_image_digest = ""
+    openshell_runtime_dir = ""
     for root in search_roots:
         if not root.is_dir():
             continue
-        for cand in (root / "manifests" / "agent-image.json", root / "agent-image.json"):
-            if cand.is_file():
-                manifest_found = str(cand)
-                try:
-                    meta = json.loads(cand.read_text(encoding="utf-8"))
-                    if isinstance(meta, dict):
-                        agent_image_digest = str(meta.get("digest") or "")
-                except Exception:
-                    pass
-                break
-        if manifest_found:
-            break
+        if not manifest_found:
+            for cand in (root / "manifests" / "agent-image.json", root / "agent-image.json"):
+                if cand.is_file():
+                    manifest_found = str(cand)
+                    try:
+                        meta = json.loads(cand.read_text(encoding="utf-8"))
+                        if isinstance(meta, dict):
+                            agent_image_digest = str(meta.get("digest") or "")
+                    except Exception:
+                        pass
+                    break
+        if not openshell_runtime_dir:
+            for cand in sorted(root.glob("openshell-*")):
+                if cand.is_dir() and any(cand.glob("openshell*.tar.gz")):
+                    openshell_runtime_dir = str(cand)
+                    break
 
     if not noca_cli:
         for root in search_roots:
@@ -220,15 +252,38 @@ def _find_noca_assets(
             if noca_cli:
                 break
 
+    if not noca_agent_cli:
+        for root in search_roots:
+            for cand in (root / ".venv" / "Scripts" / "noca-agent.exe", root / ".venv" / "bin" / "noca-agent"):
+                if cand.is_file():
+                    noca_agent_cli = str(cand)
+                    break
+            if noca_agent_cli:
+                break
+
+    browser_root = env_map.get("NOCA_BROWSER_ROOT") or (r"C:\noca-browsers" if platform.system().lower() == "windows" else "")
+    noca_chromium = ""
+    if browser_root:
+        chrome_cand = Path(browser_root) / "chromium" / "chrome-win" / "chrome.exe"
+        if chrome_cand.is_file():
+            noca_chromium = str(chrome_cand)
+
     ctrl_available = any(bool(v) for v in controllers.values())
     return {
-        "available": bool(noca_cli or ctrl_available),
+        "available": bool(noca_cli or noca_agent_cli or ctrl_available),
         "cli_binary": noca_cli or "",
+        "agent_binary": noca_agent_cli or "",
         "controllers": controllers,
         "controllers_available": sum(1 for v in controllers.values() if v),
         "controllers_total": len(ctrl_names),
+        "noca_chromium": noca_chromium,
         "openshell_binary": openshell_bin or "",
-        "docker_binary": docker_bin or "",
+        "openshell_python_sdk": openshell_py_sdk,
+        "openshell_python_version": openshell_py_version,
+        "openshell_runtime_dir": openshell_runtime_dir,
+        "cosign_binary": cosign_bin,
+        "multipass_binary": multipass_bin,
+        "docker_binary": docker_bin,
         "agent_image_manifest": manifest_found,
         "agent_image_digest": agent_image_digest,
         "transport": "https_controllers",

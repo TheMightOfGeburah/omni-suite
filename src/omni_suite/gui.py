@@ -1932,7 +1932,7 @@ def _build_control_center_class() -> type:
             self.senses_output.setPlainText(json.dumps(snapshot, indent=2, ensure_ascii=False))
 
         # ------------------------------------------------------------------
-        # Tab 6: Skills (48), Catalog, Parity, Auto, Wire & Guard
+        # Tab 6: Skills (49), Catalog, Parity, Auto, Wire & Guard
         # ------------------------------------------------------------------
         def _build_tab_skills_catalog_guard(self) -> QWidget:
             widget = QWidget()

@@ -168,6 +168,7 @@ def _find_noca_assets(
     cosign_bin = env_map.get("NOCA_COSIGN_BIN") or shutil.which("cosign") or shutil.which("cosign.exe") or ""
     multipass_bin = shutil.which("multipass") or shutil.which("multipass.exe") or ""
     docker_bin = shutil.which("docker") or shutil.which("docker.exe") or ""
+    wsl_bin = shutil.which("wsl") or shutil.which("wsl.exe") or ""
 
     openshell_py_sdk = False
     openshell_py_version: Optional[str] = None
@@ -269,12 +270,13 @@ def _find_noca_assets(
             noca_chromium = str(chrome_cand)
 
     ctrl_available = any(bool(v) for v in controllers.values())
+    ctrl_count = sum(1 for v in controllers.values() if v)
     return {
         "available": bool(noca_cli or noca_agent_cli or ctrl_available),
         "cli_binary": noca_cli or "",
         "agent_binary": noca_agent_cli or "",
         "controllers": controllers,
-        "controllers_available": sum(1 for v in controllers.values() if v),
+        "controllers_available": ctrl_count,
         "controllers_total": len(ctrl_names),
         "noca_chromium": noca_chromium,
         "openshell_binary": openshell_bin or "",
@@ -284,6 +286,15 @@ def _find_noca_assets(
         "cosign_binary": cosign_bin,
         "multipass_binary": multipass_bin,
         "docker_binary": docker_bin,
+        "wsl_binary": wsl_bin,
+        "sandbox_readiness": {
+            "controllers": f"{ctrl_count}/{len(ctrl_names)}",
+            "docker": bool(docker_bin),
+            "multipass": bool(multipass_bin),
+            "openshell_cli": bool(openshell_bin),
+            "openshell_sdk": openshell_py_sdk,
+            "wsl": bool(wsl_bin),
+        },
         "agent_image_manifest": manifest_found,
         "agent_image_digest": agent_image_digest,
         "transport": "https_controllers",

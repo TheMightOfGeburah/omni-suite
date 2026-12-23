@@ -374,7 +374,7 @@ def test_peer_bridge_detect_consult_sync_audit_and_stdio_4_tools(
     # audit_harnesses
     audit = peer_bridge.audit_harnesses(omni_home=isolated_omni_env, env_path=isolated_omni_env / ".env")
     assert audit["ok"] is True
-    assert audit["version"] == "2.10.0"
+    assert audit["version"] == "2.11.0"
     assert audit["bundled_skills_count"] == 49
     assert audit["catalog_entries_count"] == 46
     assert len(audit["native_mcp_servers"]) == 5

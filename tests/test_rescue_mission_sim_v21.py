@@ -168,7 +168,7 @@ def test_fleet_rescue_all_multi_surface_and_7_scenario_simulator(
     assert mcp_sim["passed_count"] == 1
 
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.10.0"
+    assert doc["version"] == "2.11.0"
     assert doc["config_options_count"] >= 90
 
 

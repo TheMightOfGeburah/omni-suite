@@ -4,6 +4,20 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.0] - 2026-12-23
+
+### Added
+- **Full NOCA / OpenShell / Cosign / Multipass / Chromium Detection & Optional Extras (`omni_suite.cua`, `omni_suite.doctor`, `pyproject.toml`)**:
+  - Extended `_find_noca_assets()` to detect `noca-agent`, `C:\noca-browsers\chromium\chrome-win\chrome.exe` (`NOCA_BROWSER_ROOT`), `openshell` Python SDK + Linux tarball runtime dir, `cosign` (`NOCA_COSIGN_BIN`), `multipass`, `docker`, `wsl`, and structured `sandbox_readiness` summary.
+  - Expanded `omni_doctor.DIAGNOSTIC_RUNTIMES` to **16 runtimes** (`docker`, `cosign`, `multipass`, `noca`, `noca-agent`, plus core dev/audit runtimes) and added `[senses]`, `[noca]`, and expanded `[all]` optional dependency groups in `pyproject.toml`.
+- **Dynamic MCP CUA Backend Discovery & Passthrough Translation (`omni_suite.cua`)**:
+  - Added `_discover_mcp_cua_backends()` dynamically inspecting `$OMNI_HOME/registry.json` and client `mcp_config.json` files without any closed hardcoded backend list.
+  - Added `mcp:<server>` passthrough support in `translate_cua_action()` for any dynamically discovered CUA/desktop/browser/sensory MCP server.
+- **Model-Agnostic Self-First Peer Route (`omni_suite.peer_bridge`)**:
+  - Updated `consult_peer()` to support `"self"` / `"self-first"` as a first-class local route, defaulting to caller/self architecture without hardcoded model lock-ins.
+- **Proactive Plugin Skill Drift & CUA Stack Radar (`omni_suite.radar`)**:
+  - Added `_scan_plugin_skill_drift()` in `omni-radar scan` to surface uncompacted/bloated plugin `SKILL.md` files before prompt-budget exclusion occurs, plus `cua_stack` readiness summary (`recommended_backend`, `discovered_mcp_count`, `noca_available`, `noca_controllers`, `openshell_python_sdk`).
+
 ## [2.10.0] - 2026-12-23
 
 ### Added

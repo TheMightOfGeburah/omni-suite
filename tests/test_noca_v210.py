@@ -1,4 +1,4 @@
-"""Tests for OmniSuite v2.10.0: NVIDIA NOCA integration, Five Controls policy, deep omni-radar & Hypothesis fuzzing."""
+"""Tests for OmniSuite v2.10.0/v2.11.0: NVIDIA NOCA integration, Five Controls policy, deep omni-radar & Hypothesis fuzzing."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from omni_suite.mcp_server import OmniHarnessServer
 
 
 def test_v210_version_skills_and_catalog_counts() -> None:
-    assert __version__ == "2.10.0"
+    assert __version__ == "2.11.0"
     skills = starter_skills.list_starter_skills()
     assert len(skills) == 49
     names = {s["name"] for s in skills}
@@ -62,8 +62,12 @@ def test_noca_backend_detection_and_translation(tmp_path: Path) -> None:
         "openshell_runtime_dir",
         "cosign_binary",
         "multipass_binary",
+        "wsl_binary",
+        "sandbox_readiness",
     ):
         assert key in noca
+    assert isinstance(noca["sandbox_readiness"], dict)
+    assert "controllers" in noca["sandbox_readiness"]
 
     tr_click = cua.translate_cua_action("noca", "click", x=120, y=48, state_id="obs-7")
     assert tr_click["ok"] is True
@@ -316,3 +320,46 @@ def test_hypothesis_fuzz_five_controls_and_url_guards(tmp_path: Path) -> None:
             assert res["ok"] is False
 
     _fuzz_workspace_url_scheme()
+
+
+def test_radar_scan_detects_plugin_drift_and_reports_cua_stack(tmp_path: Path) -> None:
+    plugins_root = tmp_path / "plugins"
+    (plugins_root / "sample-plugin" / "skills" / "sample-plugin").mkdir(parents=True)
+    (plugins_root / "sample-plugin" / "skills" / "sample-plugin" / "SKILL.md").write_text(
+        "---\nname: sample-plugin\ndescription: uncompacted\n---\n",
+        encoding="utf-8",
+    )
+    (plugins_root / "clean-plugin" / "skills" / "clean-hub").mkdir(parents=True)
+    (plugins_root / "clean-plugin" / "skills" / "clean-hub" / "SKILL.md").write_text(
+        "---\nname: clean-hub\ndescription: \"Short hub.\"\n---\n",
+        encoding="utf-8",
+    )
+
+    res_drifted = radar.scan_ecosystem(
+        omni_home=tmp_path / "home",
+        repo_paths=[],
+        shim_dirs=[],
+        plugins_dir=plugins_root,
+    )
+    assert res_drifted["ok"] is True
+    assert "cua_stack" in res_drifted
+    assert "noca_available" in res_drifted["cua_stack"]
+    cats = [f["category"] for f in res_drifted["findings"]]
+    assert "plugin_skill_drift" in cats
+
+    # Fix sample-plugin into clean -hub and confirm drift disappears
+    for p in (plugins_root / "sample-plugin" / "skills" / "sample-plugin").iterdir():
+        p.unlink()
+    (plugins_root / "sample-plugin" / "skills" / "sample-plugin").rmdir()
+    (plugins_root / "sample-plugin" / "skills" / "sample-hub").mkdir(parents=True)
+    (plugins_root / "sample-plugin" / "skills" / "sample-hub" / "SKILL.md").write_text(
+        "---\nname: sample-hub\ndescription: \"Short hub.\"\n---\n",
+        encoding="utf-8",
+    )
+    res_clean = radar.scan_ecosystem(
+        omni_home=tmp_path / "home",
+        repo_paths=[],
+        shim_dirs=[],
+        plugins_dir=plugins_root,
+    )
+    assert not [f for f in res_clean["findings"] if f["category"] == "plugin_skill_drift"]

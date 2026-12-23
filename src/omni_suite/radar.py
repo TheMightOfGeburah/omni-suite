@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import __version__, configure_utf8_stdio, get_omni_home
+from . import cua as omni_cua
 from . import doctor as omni_doctor
 from . import guard as omni_guard
 
@@ -252,11 +253,76 @@ def _scan_symlink_cycles(repo_paths: Sequence[Path], *, max_depth: int = 4, max_
     return findings
 
 
+def _scan_plugin_skill_drift(plugins_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Detect uncompacted or oversized plugin SKILL.md files that bloat prompt budgets."""
+    target_dir = plugins_dir if plugins_dir is not None else (Path.home() / ".gemini" / "config" / "plugins")
+    if not target_dir.is_dir():
+        return []
+    findings: List[Dict[str, Any]] = []
+    try:
+        plugin_entries = sorted(target_dir.iterdir())
+    except OSError:
+        return []
+    for pdir in plugin_entries:
+        if not pdir.is_dir():
+            continue
+        skills_all = pdir / "skills.all"
+        if skills_all.is_dir():
+            findings.append(
+                {
+                    "category": "plugin_skill_drift",
+                    "severity": "medium",
+                    "plugin": pdir.name,
+                    "path": str(skills_all),
+                    "remediation": f"Compact duplicate {pdir.name}/skills.all into your skill vault.",
+                }
+            )
+        skills_dir = pdir / "skills"
+        if not skills_dir.is_dir():
+            continue
+        try:
+            subdirs = [d for d in sorted(skills_dir.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+            direct_skill = (skills_dir / "SKILL.md").is_file()
+        except OSError:
+            continue
+        if direct_skill or len(subdirs) != 1 or not subdirs[0].name.endswith("-hub"):
+            findings.append(
+                {
+                    "category": "plugin_skill_drift",
+                    "severity": "medium",
+                    "plugin": pdir.name,
+                    "path": str(skills_dir),
+                    "remediation": f"Re-compact {pdir.name} skills into a single <name>-hub/SKILL.md.",
+                }
+            )
+            continue
+        hub_md = subdirs[0] / "SKILL.md"
+        if not hub_md.is_file():
+            continue
+        try:
+            head = hub_md.read_text(encoding="utf-8", errors="replace")[:2048]
+        except OSError:
+            continue
+        desc_line = next((ln for ln in head.splitlines()[:10] if ln.startswith("description:")), "")
+        if len(desc_line) > 220:
+            findings.append(
+                {
+                    "category": "plugin_skill_drift",
+                    "severity": "medium",
+                    "plugin": pdir.name,
+                    "path": str(hub_md),
+                    "remediation": f"Shorten verbose {pdir.name} hub description ({len(desc_line)} chars).",
+                }
+            )
+    return findings
+
+
 def scan_ecosystem(
     *,
     omni_home: Optional[Union[str, Path]] = None,
     repo_paths: Optional[Sequence[Union[str, Path]]] = None,
     shim_dirs: Optional[Sequence[Union[str, Path]]] = None,
+    plugins_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Run a proactive, zero-blind-spot live ecosystem & verification readiness scan."""
     home = Path(omni_home).expanduser() if omni_home is not None else get_omni_home()
@@ -298,6 +364,8 @@ def scan_ecosystem(
     findings.extend(_scan_broken_shims(default_shim_dirs))
     findings.extend(_scan_stale_git_locks(scan_repos))
     findings.extend(_scan_symlink_cycles(scan_repos))
+    p_dir = Path(plugins_dir).expanduser() if plugins_dir is not None else None
+    findings.extend(_scan_plugin_skill_drift(p_dir))
 
     if missing_clis:
         findings.append(
@@ -347,6 +415,21 @@ def scan_ecosystem(
     drift_count = len([f for f in findings if f.get("severity") in {"high", "medium"}])
     status = "OPTIMAL" if drift_count == 0 and config_ok else "DRIFT_DETECTED"
 
+    cua_stack: Dict[str, Any] = {}
+    try:
+        cua_det = omni_cua.detect_cua_backends(omni_home=home)
+        noca_info = (cua_det.get("backends") or {}).get("noca") or {}
+        cua_stack = {
+            "recommended_backend": cua_det.get("recommended_backend"),
+            "discovered_mcp_count": int(cua_det.get("discovered_mcp_count") or 0),
+            "noca_available": bool(noca_info.get("available")),
+            "noca_controllers": f"{noca_info.get('controllers_available', 0)}/{noca_info.get('controllers_total', 3)}",
+            "openshell_python_sdk": bool(noca_info.get("openshell_python_sdk")),
+            "sandbox_readiness": noca_info.get("sandbox_readiness") or {},
+        }
+    except Exception:
+        cua_stack = {}
+
     return {
         "ok": True,
         "version": __version__,
@@ -368,6 +451,7 @@ def scan_ecosystem(
             "details": extras_status,
         },
         "audit_toolchain": toolchain,
+        "cua_stack": cua_stack,
         "findings": findings,
     }
 

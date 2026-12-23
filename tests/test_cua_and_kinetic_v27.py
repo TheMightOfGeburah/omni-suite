@@ -17,7 +17,7 @@ from omni_suite import __version__, config, cua, doctor, mcp_server, starter_ski
 
 
 def test_v27_surface_counts() -> None:
-    assert __version__ == "2.10.0"
+    assert __version__ == "2.11.0"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-cua" in doctor.OMNI_CLIS
     listed = starter_skills.list_starter_skills()

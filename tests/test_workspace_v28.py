@@ -18,7 +18,7 @@ from omni_suite import __version__, config, doctor, mcp_server, starter_skills, 
 
 
 def test_v28_surface_counts() -> None:
-    assert __version__ == "2.10.0"
+    assert __version__ == "2.11.0"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-workspace" in doctor.OMNI_CLIS
     listed = starter_skills.list_starter_skills()
@@ -100,7 +100,7 @@ def test_workspace_headless_server_attach_and_mcp_gate(tmp_path: Path) -> None:
         assert unauth["ok"] is False
 
         authed = workspace.attach_workspace(f"http://127.0.0.1:{port}", auth_token="test-tok-v28")
-        assert authed["ok"] is True and authed["stats"]["version"] == "2.10.0"
+        assert authed["ok"] is True and authed["stats"]["version"] == "2.11.0"
 
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/",

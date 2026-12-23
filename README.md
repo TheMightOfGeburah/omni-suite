@@ -10,7 +10,7 @@ Modern agent setups often register 30 to 60+ MCP servers across multiple editors
 
 Omni Suite solves these problems cleanly using only the Python standard library in core (`dependencies = []`), with strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`):
 
-| Workload | Baseline | With Omni Suite v2.10.0 | Measured Reduction / Guarantee |
+| Workload | Baseline | With Omni Suite v2.11.0 | Measured Reduction / Guarantee |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
 | Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |
@@ -139,13 +139,19 @@ python -m pip install "omni-suite[gui]"
 # Optional CUA vision & detailed telemetry (Pillow + psutil)
 python -m pip install "omni-suite[cua]"
 
+# Optional full multi-sensory stack (vision + OCR + audio + motor + clipboard)
+python -m pip install "omni-suite[senses]"
+
+# Optional NVIDIA NOCA agentic integration
+python -m pip install "omni-suite[noca]"
+
 # Optional audio spectral analysis (numpy)
 python -m pip install "omni-suite[audio]"
 
 # Optional Playwright browser automation
 python -m pip install "omni-suite[browser]"
 
-# Install GUI + CUA + Audio extras together
+# Install GUI + CUA + Senses + Audio + Browser extras together
 python -m pip install "omni-suite[all]"
 ```
 
@@ -160,7 +166,7 @@ python -m pip install "omni-suite[all]"
 | `omni-harness` | Standalone local harness over stdio MCP or HTTP OpenAPI (`--transport stdio\|http`, `--list-tools`, `--openapi`) exposing 32 tools (including 16-mode token optimizer, PTY, Codex V4A patcher, LCU/senses, browser distiller, long-horizon loop, REA deconstruct & streaming `.asar` inspector, PEAP, peer bridge, skills manager, `omni_session_handoff`, `omni_recursive_harness`, `omni_parity_workflow`, `omni_automation_workflow`, and `omni_surface_wire`). |
 | `omni-senses` | 19-tool multi-sensory & universal adapter MCP server (`--stdio`, `--list-tools`, `--doctor`). |
 | `omni-commander` | 24-tool local developer commander over stdio MCP or OpenAPI 3.1.0 HTTP server (`--transport stdio\|http`, `--token`, `--list-tools`, `--openapi`). |
-| `omni-bridge` | Cross-agent peer consultation, portable `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` instruction sync, harness parity auditor, and 4-tool stdio MCP server (`--stdio`, `--list-tools`, `peers`, `consult`, `sync-instructions`, `audit`). |
+| `omni-bridge` | Cross-agent peer consultation (`self`-first model-agnostic route + API/CLI peers), portable `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` instruction sync, harness parity auditor, and 4-tool stdio MCP server (`--stdio`, `--list-tools`, `peers`, `consult`, `sync-instructions`, `audit`). |
 | `omni-handoff` | **Omni-Adaptive Policy Engine** (`adaptive`), cache-TTL quota governor (`governor`), multi-harness auto-compact threshold & preset manager (`compact-threshold presets\|preset\|get\|set\|unset`), immutable `<=500`-word 6-section Phase Handoff generator + Curator Digest (`create`, `validate`), and `--format json\|yaml\|markdown\|toon\|symbols` structured output. |
 | `omni-prompt` | **Omni Recursive Harness² & Expert Prompt Synthesizer**: browse **12 Omni Prompt Patterns** (`patterns`), run top-professional gap audit & request rewriting (`expert-rewrite`), deterministically verify IFEval constraints & secret hygiene (`verify-constraints`), validate cross-channel model IDs (`validate-channel`), snapshot 8-component harnesses (`harness-init`), run parallel/sequential Propose-Probe-Compose refinement (`recurse`), persist/search BM25 Improvement Library lessons (`reflect`, `library`), and emit `--format json\|yaml\|markdown\|toon\|symbols` structured interchange. |
 | `omni-parity` | **Clean-Room Cross-Harness Parity Core**: atomic workspace checkpoints & 3-mode rewind (`checkpoint create\|list\|diff\|rewind`), isolated `omni-wt/<slug>` Git worktrees (`worktree create\|list\|diff\|remove`), deterministic non-interactive diff review (`review` with `P0`/`P1`/`P2` + redacted `peer_review_prompt`), durable cross-harness sessions (`session create\|list\|fork\|export\|import\|archive`), and live honest 18-capability parity matrix (`matrix`). |
@@ -179,11 +185,11 @@ python -m pip install "omni-suite[all]"
 | `omni-lineage` | Evidence-derived cross-surface kinship graph (`graph`, `recall`, `should-consult`) classifying Ancestors, Descendants, Siblings, Family, and Cousins across CLIs, IDEs, chats, and clouds. |
 | `omni-forge` | Subscription-first capability resolver (`resolve`, `routes`) and quarantine-verified on-demand Skill + stdio MCP server scaffolder (`scaffold`, `verify`). |
 | `omni-bots` | Persistent named AI employee roster (`roster`, `create`, `route`, `drop`, `playbooks`, `sandbox`, `usage`) with per-bot model routing, isolated memory/inbox, local Docker sandbox planning, usage/cost ledger, and 12 MIT playbooks. |
-| `omni-cua` | Unified Computer-Use 2.0 & Kinetic video studio planner (`detect`, `plan`, `consent`, `translate`, `mcp-config`, `kinetic-plan`) spanning Cua Driver background accessibility trees, Gemini `0..999` grids, and DeepSeek `dsh --profile cua-mcp`. |
+| `omni-cua` | Unified Computer-Use 2.0 & Kinetic video studio planner (`detect`, `plan`, `consent`, `translate`, `five-controls`, `mcp-config`, `kinetic-plan`) spanning Cua Driver background accessibility trees, NVIDIA NOCA & Five Controls, dynamic `mcp:<server>` CUA discovery, Gemini `0..999` grids, and DeepSeek `dsh --profile cua-mcp`. |
 | `omni-schema` | Versioned YAML/JSON entity schema validator & Python/Go/TypeScript code generator (`validate`, `codegen`), deterministic `ftest` tool-contract runner, and SHA-256 investigation dossier builder (`dossier`). |
 | `omni-workspace` | Universal Agent Workspace (`serve`, `attach`, `policy`, `canvas`, `pr`, `stats`, `completion`, `plugin`) with headless HTTP + dark Web UI, scoped tool allow/deny policies, versioned Canvas artifacts, isolated PR worktree plans, shell completions for all 31 CLIs, and purity-verified plugin bundles. |
-| `omni-radar` | Proactive Ecosystem Radar (`scan`), Multi-Gate Adversarial Verifier (`verify` chaining strict AST purity + `ruff` + optional `ty`/`bandit`), and First-Principles Pre-Mortem Engine (`premortem`) catching drift, broken shims, stale git locks, and circular directory symlinks. |
-| `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`7` tabs covering MCP profiles/gateway, BM25 finder & live prober, token telemetry + compressor + Auto-Compact Preset / `Omni-Adaptive Auto-Tune` controls, providers/keys & peer bridge, computer use/LCU/senses, 48 skills / 45 catalog / 12 prompts & Harness² / live 18-cap Parity Matrix / ACP & Automation / Surface Wiring & Watchdog / guard, and Tab 7: Omni Options & Auto-Handoff; supports `--smoke-test`). |
+| `omni-radar` | Proactive Ecosystem Radar (`scan`, incl. plugin skill drift & CUA/NOCA readiness), Multi-Gate Adversarial Verifier (`verify --deep` chaining AST purity + `ruff` + `ty` + `mypy` + `bandit` + `vulture`), and First-Principles Pre-Mortem Engine (`premortem`) catching drift, broken shims, stale git locks, and circular directory symlinks. |
+| `omni-gui` | Optional cross-platform dark-themed PySide6 desktop Control Center (`7` tabs covering MCP profiles/gateway, BM25 finder & live prober, token telemetry + compressor + Auto-Compact Preset / `Omni-Adaptive Auto-Tune` controls, providers/keys & peer bridge, computer use/LCU/senses, 49 skills / 46 catalog / 12 prompts & Harness² / live 18-cap Parity Matrix / ACP & Automation / Surface Wiring & Watchdog / guard, and Tab 7: Omni Options & Auto-Handoff; supports `--smoke-test`). |
 
 ## Omni-Adaptive Policy Engine, Multi-Harness Presets & Phase Handoffs (`omni-handoff`)
 
@@ -253,9 +259,9 @@ Omni Suite v1.9.1 adds zero-dependency structured interchange utilities and stru
 - **Structural Anti-False-Positive Guard (`omni_suite.guard`)**: Parses shell segments and pipelines respecting single/double quotes, backslash escapes, and recursive `$(...)`/backtick subshells. Benign quoted arguments in read-only search, commit messages, test selectors, and passive echo literals (`echo 'Set OPENAI_API_KEY in .env.example'`, `rg "rm -rf /" tests/`, `git commit -m "test: block rm -rf /"`, `pytest -k "rm_rf_root"`) evaluate to `allow`, while every real threat (`rm -rf /`, `echo hi && rm -rf /`, `echo $(cat .env)`, `echo $OPENAI_API_KEY`, `Write-Output $env:SECRET_KEY`, `echo %AUTH_TOKEN%`, `curl ... | sh`, `cat .env`, `cat ~/.ssh/id_rsa`) remains strictly `block` / `HIGH` / Antigravity `deny`.
 - **5-Format Omni-Linguistics Structured Interchange (`omni_suite.interchange`)**: Pure-stdlib `encode_toon`/`decode_toon` (Token-Oriented Object Notation with tabular `items[N]{c1,c2}:` encoding and lossless round-trip), `render_yaml_compact`, `render_markdown_table`, `extract_python_symbol_map` (AST `path :: symbol :: Lstart-Lend` coordinate maps), and `render_interchange(data, fmt=...)`, wired into `--format json|yaml|markdown|toon|symbols` across `omni-prompt`, `omni-handoff`, and `omni-collab` plus `encode_interchange` & `symbol_map` actions in `omni_recursive_harness`.
 
-## Bundled Starter Skills (`omni-skills`, 41 Original MIT Skills)
+## Bundled Starter Skills (`omni-skills`, 49 Original MIT Skills)
 
-Omni Suite ships **49 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 5 categories (`--pack core` installs the original 8, `--pack full` installs all 48, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
+Omni Suite ships **49 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 5 categories (`--pack core` installs the original 8, `--pack full` installs all 49, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
 
 - **Core (8):** `omni-gateway-workflow`, `omni-token-efficiency`, `omni-multi-agent-collab`, `omni-safety-guard`, `omni-mcp-fleet-doctor`, `omni-memory-and-todos`, `omni-web-extraction-tiers`, `omni-cua-safety`
 - **Orchestration (15):** `omni-acp-extensions-registry`, `omni-checkpoints-worktrees`, `omni-collaboration`, `omni-cua-senses`, `omni-expert-prompting`, `omni-goal-execution`, `omni-harnesses`, `omni-motherbox-harness`, `omni-openhands-sdk-automation`, `omni-parallel-boost`, `omni-precision-and-linguistics`, `omni-quota-cache-discipline`, `omni-recursive-harness`, `omni-session-handoff`, `omni-surface-auto-wiring`
@@ -385,8 +391,8 @@ No API keys, tokens, cookies, or personal paths are ever bundled in the reposito
 
 ## Documentation
 
-- [QUICKSTART.md](QUICKSTART.md) — 5-minute walkthrough across all 20 CLIs and 5 native MCP servers
-- [ARCHITECTURE.md](ARCHITECTURE.md) — 27-module layout, protocol contracts, licensing boundaries, and invariants
+- [QUICKSTART.md](QUICKSTART.md) — 5-minute walkthrough across all 31 CLIs and 5 native MCP servers
+- [ARCHITECTURE.md](ARCHITECTURE.md) — 39-module layout, protocol contracts, licensing boundaries, and invariants
 - [PUBLISH_GUIDE.md](PUBLISH_GUIDE.md) — Secret-gated 2-command GitHub release workflow
 - [SECURITY.md](SECURITY.md) — Privacy guarantees, audit script, and vulnerability reporting
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Development setup and PR checks
@@ -394,4 +400,4 @@ No API keys, tokens, cookies, or personal paths are ever bundled in the reposito
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Multi-licensed under `Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD` (see [LICENSE](LICENSE), [NOTICE](NOTICE), and [REUSE.toml](REUSE.toml)).

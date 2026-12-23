@@ -322,7 +322,7 @@ def configure_auto_compact(
         preset_key, pconf = _resolve_compact_preset(str(preset))
         agy_spec = spec if has_spec else pconf["agy"]
         validated = parse_compact_threshold(agy_spec, context_window=context_window)  # type: ignore[arg-type]
-        eff_claude = _validate_claude_pct(claude_pct) if has_claude else int(pconf["claude_pct"])
+        eff_claude = _validate_claude_pct(claude_pct) if (has_claude and claude_pct is not None) else int(pconf["claude_pct"])
         updates = {
             DEFAULT_COMPACT_ENV_VAR: validated["normalized"],
             CLAUDE_COMPACT_ENV_VAR: str(eff_claude),

@@ -233,9 +233,11 @@ def _http_get_json_safe(
     headers: Optional[Dict[str, str]] = None,
     timeout: float = 1.5,
 ) -> Optional[Any]:
+    if not str(url).startswith(("http://", "https://")):
+        return None
     try:
         req = urllib.request.Request(url, headers=headers or {"User-Agent": "OmniSuite-ModelDiscovery/2.2"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme validated as http/https above
             if resp.status != 200:
                 return None
             raw = resp.read(8 * 1024 * 1024)
@@ -338,7 +340,8 @@ def discover_local_server_models(
                 )
                 found_here += 1
         elif kind == "comfyui" and isinstance(data, dict):
-            ckpt_node = data.get("CheckpointLoaderSimple") if isinstance(data.get("CheckpointLoaderSimple"), dict) else {}
+            _raw_ckpt = data.get("CheckpointLoaderSimple")
+            ckpt_node: Dict[str, Any] = _raw_ckpt if isinstance(_raw_ckpt, dict) else {}
             req_inp = (ckpt_node.get("input") or {}).get("required") or {}
             ckpt_list = req_inp.get("ckpt_name")
             names = ckpt_list[0] if isinstance(ckpt_list, list) and ckpt_list and isinstance(ckpt_list[0], list) else []

@@ -364,7 +364,8 @@ def wire_catalog_entry(
         data[root_key] = container
 
     server_id = str(entry["id"])
-    existing_spec = container.get(server_id) if isinstance(container.get(server_id), dict) else {}
+    _raw_existing = container.get(server_id)
+    existing_spec: Dict[str, Any] = _raw_existing if isinstance(_raw_existing, dict) else {}
     merged_env, preserved_env_keys = _merge_env_preserving_secrets(
         existing_spec.get("env"),
         install.get("env") or {},

@@ -14,11 +14,11 @@ from omni_suite.mcp_server import OmniHarnessServer
 
 
 def test_v290_version_cli_skill_and_config_counts() -> None:
-    assert __version__ == "2.9.0"
+    assert __version__ == "2.10.0"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-radar" in doctor.OMNI_CLIS
     skills = starter_skills.list_starter_skills()
-    assert len(skills) == 48
+    assert len(skills) == 49
     names = {s["name"] for s in skills}
     assert "omni-first-principles-mastery" in names
 

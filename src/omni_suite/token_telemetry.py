@@ -315,7 +315,7 @@ def record_savings(
                 ),
             )
             conn.commit()
-            event_id = int(cur.lastrowid)
+            event_id = int(cur.lastrowid or 0)
             mirror = _compute_summary_unlocked(conn, db_file, recent_limit=20, include_mcp_profile=False)
         finally:
             conn.close()

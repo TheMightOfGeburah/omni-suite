@@ -180,10 +180,11 @@ def parse_entity_schema(source: Union[str, Path, Mapping[str, Any]]) -> Dict[str
             ftype = str(fspec.get("type") or "string").strip().lower()
             if ftype not in VALID_FIELD_TYPES:
                 return {"ok": False, "error": f"Unsupported type '{ftype}' for '{ename}.{fname}'."}
+            _raw_enum = fspec.get("enum")
             norm_fields[clean_fname] = {
                 "type": ftype,
                 "required": bool(fspec.get("required", True)),
-                "enum": list(fspec.get("enum")) if isinstance(fspec.get("enum"), list) else [],
+                "enum": list(_raw_enum) if isinstance(_raw_enum, list) else [],
                 "description": str(fspec.get("description") or "").strip(),
             }
         normalized_entities[clean_ename] = {
@@ -205,7 +206,7 @@ def validate_entity_payload(
     payload: Mapping[str, Any],
 ) -> Dict[str, Any]:
     """Validate a JSON/dict payload against a named entity in a versioned schema."""
-    parsed = schema if (isinstance(schema, Mapping) and schema.get("ok") and "entities" in schema) else parse_entity_schema(schema)
+    parsed: Dict[str, Any] = dict(schema) if (isinstance(schema, Mapping) and schema.get("ok") and "entities" in schema) else parse_entity_schema(schema)
     if not parsed.get("ok"):
         return parsed
     ename = _to_pascal(entity_name)
@@ -255,7 +256,7 @@ def generate_schema_code(
     tgt = str(target or "python").strip().lower()
     if tgt not in SUPPORTED_CODEGEN_TARGETS:
         return {"ok": False, "error": f"Unsupported target '{target}'. Allowed: {', '.join(SUPPORTED_CODEGEN_TARGETS)}"}
-    parsed = schema if (isinstance(schema, Mapping) and schema.get("ok") and "entities" in schema) else parse_entity_schema(schema)
+    parsed: Dict[str, Any] = dict(schema) if (isinstance(schema, Mapping) and schema.get("ok") and "entities" in schema) else parse_entity_schema(schema)
     if not parsed.get("ok"):
         return parsed
 

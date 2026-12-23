@@ -745,7 +745,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "forge_resolve | forge_routes | forge_scaffold | forge_verify | "
             "bots_roster | bots_create | bots_route | bots_drop | bots_playbooks | "
             "bots_sandbox | bots_usage | schema_codegen | schema_validate | guard_inspect_rights | guard_audit_purity | "
-            "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | kinetic_plan | "
+            "cua_detect | cua_plan | cua_consent_list | cua_consent_set | cua_translate | cua_five_controls | kinetic_plan | "
             "workspace_stats | workspace_policy_eval | workspace_pr_plan | workspace_canvas | "
             "workspace_completion | workspace_plugin_list | workspace_plugin_register | "
             "radar_scan | radar_verify | radar_premortem | "
@@ -791,6 +791,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "cua_consent_list",
                         "cua_consent_set",
                         "cua_translate",
+                        "cua_five_controls",
                         "kinetic_plan",
                         "workspace_stats",
                         "workspace_policy_eval",
@@ -2020,7 +2021,7 @@ class OmniHarnessServer:
                 if action == "run_elevated":
                     return omni_perms.run_elevated(
                         merged.get("command") or "",
-                        shell=str(merged.get("shell") or "powershell"),
+                        shell=str(merged.get("shell") or "powershell"),  # nosec B604
                         cwd=merged.get("cwd"),
                         timeout=float(merged.get("timeout", 60.0)),
                         dry_run=bool(merged.get("dry_run", False)),
@@ -2032,7 +2033,7 @@ class OmniHarnessServer:
                 if action == "open_elevated_terminal":
                     return omni_perms.open_elevated_terminal(
                         terminal=str(merged.get("terminal") or "auto"),
-                        shell=str(merged.get("shell") or "powershell"),
+                        shell=str(merged.get("shell") or "powershell"),  # nosec B604
                         cwd=merged.get("cwd"),
                         command=merged.get("command"),
                         dry_run=bool(merged.get("dry_run", False)),
@@ -2212,6 +2213,7 @@ class OmniHarnessServer:
                 "cua_consent_list",
                 "cua_consent_set",
                 "cua_translate",
+                "cua_five_controls",
                 "kinetic_plan",
             ):
                 from . import cua as omni_cua
@@ -2255,6 +2257,26 @@ class OmniHarnessServer:
                         text=merged.get("text"),
                         key=merged.get("key"),
                         hold_ms=int(merged.get("hold_ms", 0)),
+                        state_id=merged.get("state_id"),
+                    )
+                if action == "cua_five_controls":
+                    raw_payload = merged.get("payload")
+                    return omni_cua.evaluate_cua_five_controls(
+                        str(merged.get("app_id") or merged.get("app") or ""),
+                        str(merged.get("cua_action") or merged.get("op") or ""),
+                        payload=raw_payload if isinstance(raw_payload, dict) else {},
+                        state_id=merged.get("state_id"),
+                        expected_state_id=merged.get("expected_state_id"),
+                        window_bounds=merged.get("window_bounds") if isinstance(merged.get("window_bounds"), dict) else None,
+                        expected_bounds_hash=merged.get("expected_bounds_hash"),
+                        previous_attempt_status=merged.get("previous_attempt_status") or merged.get("previous_status"),
+                        reconciled=bool(merged.get("reconciled", False)),
+                        require_approval=bool(merged.get("require_approval", False)),
+                        approved_fingerprint=merged.get("approved_fingerprint"),
+                        sandbox_isolated=bool(merged.get("sandbox_isolated", True)),
+                        claiming_completion=bool(merged.get("claiming_completion", False)),
+                        evidence_refs=merged.get("evidence_refs"),
+                        omni_home=self.engine.omni_home,
                     )
                 return omni_cua.plan_kinetic_project(
                     str(merged.get("project_id") or merged.get("id") or ""),
@@ -2340,6 +2362,9 @@ class OmniHarnessServer:
                         run_ruff=bool(merged.get("run_ruff", True)),
                         run_bandit=bool(merged.get("run_bandit", False)),
                         run_ty=bool(merged.get("run_ty", False)),
+                        run_mypy=bool(merged.get("run_mypy", False)),
+                        run_vulture=bool(merged.get("run_vulture", False)),
+                        deep=bool(merged.get("deep", False)),
                         forbid_terms=merged.get("forbid_terms"),
                     )
                 return omni_radar.generate_premortem(
@@ -2365,7 +2390,7 @@ class OmniHarnessServer:
                 max_lines=int(args.get("max_lines", 120)),
                 label=str(args.get("label", "")),
                 elevate=bool(args.get("elevate", False)),
-                shell=str(args.get("shell", "powershell")),
+                shell=str(args.get("shell", "powershell")),  # nosec B604
             )
         if name == "omni_read_file":
             return self.engine.read_file(
@@ -2575,8 +2600,10 @@ class OmniHarnessServer:
             elif method == "prompts/list":
                 result = {"prompts": []}
             elif method == "tools/call":
-                tname = str(params.get("name", ""))
-                targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+                p_dict: Dict[str, Any] = params if isinstance(params, dict) else {}
+                tname = str(p_dict.get("name", ""))
+                _raw_targs = p_dict.get("arguments")
+                targs: Dict[str, Any] = _raw_targs if isinstance(_raw_targs, dict) else {}
                 payload = self.call_tool(tname, targs)
                 result = {
                     "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],

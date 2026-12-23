@@ -438,7 +438,8 @@ def checkpoint_list(
 
     items: List[Dict[str, Any]] = []
     for _dir, data in reversed(manifests):
-        f_entries = data.get("files") if isinstance(data.get("files"), list) else []
+        _raw_fe = data.get("files")
+        f_entries: List[Any] = _raw_fe if isinstance(_raw_fe, list) else []
         rel_files = [
             str(entry.get("relative_path") or "")
             for entry in f_entries

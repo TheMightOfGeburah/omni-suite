@@ -17,12 +17,12 @@ from omni_suite import __version__, config, cua, doctor, mcp_server, starter_ski
 
 
 def test_v27_surface_counts() -> None:
-    assert __version__ == "2.9.0"
+    assert __version__ == "2.10.0"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-cua" in doctor.OMNI_CLIS
     listed = starter_skills.list_starter_skills()
     names = {s["name"] for s in listed}
-    assert len(listed) == 48
+    assert len(listed) == 49
     assert "omni-cua-driver" in names
     assert "omni-kinetic-video" in names
     schema = config.get_schema_summary() if hasattr(config, "get_schema_summary") else {

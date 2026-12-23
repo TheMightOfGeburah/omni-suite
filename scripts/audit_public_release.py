@@ -30,6 +30,7 @@ SKIP_DIR_NAMES = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    ".hypothesis",
     ".venv",
     "venv",
     "node_modules",

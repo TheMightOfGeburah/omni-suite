@@ -612,7 +612,7 @@ class JobManager:
         try:
             proc = subprocess.Popen(
                 command if is_shell else [str(x) for x in command],
-                shell=is_shell,
+                shell=is_shell,  # nosec B602 - intentional job-runner shell execution for string commands
                 cwd=str(work_dir),
                 env=child_env,
                 stdin=subprocess.DEVNULL,
@@ -1158,7 +1158,7 @@ class ArtifactTools:
                             "ok": True,
                             "path": str(target),
                             "format": "asar",
-                            "total_entries": int(res.get("total_files", res.get("file_count", len(raw_entries)))),
+                            "total_entries": int(res.get("total_files") or res.get("file_count") or len(raw_entries)),
                             "truncated": len(raw_entries) > cap,
                             "entries": list(raw_entries)[:cap],
                         }
@@ -1807,7 +1807,7 @@ class OmniCommanderServer:
                 max_lines=int(args.get("max_lines", 120)),
                 label=str(args.get("label", "")),
                 elevate=bool(args.get("elevate", False)),
-                shell=str(args.get("shell", "powershell")),
+                shell=str(args.get("shell", "powershell")),  # nosec B604
             )
         if name == "shell_start":
             return self.pty.shell_start(
@@ -2026,8 +2026,10 @@ class OmniCommanderServer:
             elif method == "prompts/list":
                 result = {"prompts": []}
             elif method == "tools/call":
-                tname = str(params.get("name", ""))
-                targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+                p_dict: Dict[str, Any] = params if isinstance(params, dict) else {}
+                tname = str(p_dict.get("name", ""))
+                _raw_targs = p_dict.get("arguments")
+                targs: Dict[str, Any] = _raw_targs if isinstance(_raw_targs, dict) else {}
                 payload = self.call_tool(tname, targs)
                 result = {
                     "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
@@ -2153,7 +2155,9 @@ def create_http_server(
             host_hdr = self.headers.get("Host", "").strip()
             if host_hdr:
                 return f"http://{host_hdr}"
-            bound_host, bound_port = self.server.server_address[:2]
+            addr = self.server.server_address
+            bound_host = addr[0] if isinstance(addr, tuple) else str(addr)
+            bound_port = addr[1] if isinstance(addr, tuple) and len(addr) > 1 else 0
             return f"http://{bound_host}:{bound_port}"
 
         def do_GET(self) -> None:

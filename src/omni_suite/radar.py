@@ -454,7 +454,9 @@ def _run_ty_gate(target: Path, *, extra_search_path: Optional[Path] = None, time
     ty_bin = _find_tool_binary("ty")
     if not ty_bin:
         return {"gate": "ty", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
-    cmd = [ty_bin, "check"]
+    cmd = [ty_bin, "check", "--ignore", "import-not-found"]
+    if sys.version_info >= (3, 11):
+        cmd.extend(["--python-version", f"{sys.version_info.major}.{min(sys.version_info.minor, 15)}"])
     if extra_search_path is not None and extra_search_path.is_dir():
         cmd.extend(["--extra-search-path", str(extra_search_path)])
     cmd.append(str(target))
@@ -464,14 +466,70 @@ def _run_ty_gate(target: Path, *, extra_search_path: Optional[Path] = None, time
         return {"gate": "ty", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
 
     combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-    error_lines = [ln.strip() for ln in combined.splitlines() if ln.strip().startswith("error[")]
+    diag_lines = [
+        ln.strip()
+        for ln in combined.splitlines()
+        if ln.strip().startswith(("error[", "warning["))
+    ]
+    if not diag_lines and proc.returncode != 0 and combined:
+        diag_lines = [ln.strip() for ln in combined.splitlines() if ln.strip()][:10]
     status = "pass" if proc.returncode == 0 else "fail"
     return {
         "gate": "ty",
         "status": status,
         "returncode": proc.returncode,
-        "findings_count": len(error_lines) if error_lines else (0 if proc.returncode == 0 else 1),
-        "findings": [{"gate": "ty", "message": ln} for ln in error_lines[:30]],
+        "findings_count": len(diag_lines) if diag_lines else (0 if proc.returncode == 0 else 1),
+        "findings": [{"gate": "ty", "message": ln} for ln in diag_lines[:30]],
+    }
+
+
+def _run_mypy_gate(target: Path, *, timeout_sec: int = 120) -> Dict[str, Any]:
+    mypy_bin = _find_tool_binary("mypy")
+    if not mypy_bin:
+        return {"gate": "mypy", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
+    cmd = [mypy_bin, "--ignore-missing-imports", "--no-color-output", str(target)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+    except Exception as exc:
+        return {"gate": "mypy", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
+
+    parsed: List[Dict[str, Any]] = []
+    for raw_ln in ((proc.stdout or "") + "\n" + (proc.stderr or "")).splitlines():
+        ln = raw_ln.strip()
+        if ": error:" in ln:
+            parsed.append({"gate": "mypy", "message": ln})
+    status = "pass" if proc.returncode == 0 and not parsed else "fail"
+    return {
+        "gate": "mypy",
+        "status": status,
+        "returncode": proc.returncode,
+        "findings_count": len(parsed),
+        "findings": parsed[:50],
+    }
+
+
+def _run_vulture_gate(target: Path, *, min_confidence: int = 80, timeout_sec: int = 60) -> Dict[str, Any]:
+    vulture_bin = _find_tool_binary("vulture")
+    if not vulture_bin:
+        return {"gate": "vulture", "status": "skipped_not_installed", "findings_count": 0, "findings": []}
+    cmd = [vulture_bin, str(target), f"--min-confidence={int(min_confidence)}"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
+    except Exception as exc:
+        return {"gate": "vulture", "status": "error", "error": str(exc), "findings_count": 0, "findings": []}
+
+    parsed: List[Dict[str, Any]] = []
+    for raw_ln in (proc.stdout or "").splitlines():
+        ln = raw_ln.strip()
+        if ln:
+            parsed.append({"gate": "vulture", "message": ln})
+    status = "pass" if proc.returncode == 0 and not parsed else "fail"
+    return {
+        "gate": "vulture",
+        "status": status,
+        "returncode": proc.returncode,
+        "findings_count": len(parsed),
+        "findings": parsed[:50],
     }
 
 
@@ -482,9 +540,18 @@ def verify_repository(
     run_ruff: bool = True,
     run_bandit: bool = False,
     run_ty: bool = False,
+    run_mypy: bool = False,
+    run_vulture: bool = False,
+    deep: bool = False,
     forbid_terms: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Execute a multi-gate adversarial verification suite against a file or repository."""
+    if deep:
+        run_ruff = True
+        run_ty = True
+        run_mypy = True
+        run_bandit = True
+        run_vulture = True
     target = Path(repo_path).expanduser()
     if not target.exists():
         return {
@@ -535,6 +602,14 @@ def verify_repository(
     # Gate 4: Optional Bandit SAST scan
     if run_bandit:
         gates.append(_run_bandit_gate(resolved))
+
+    # Gate 5: Optional mypy static type checking
+    if run_mypy:
+        gates.append(_run_mypy_gate(resolved))
+
+    # Gate 6: Optional vulture dead-code scan
+    if run_vulture:
+        gates.append(_run_vulture_gate(resolved))
 
     gates_passed = [g["gate"] for g in gates if g["status"] == "pass"]
     gates_failed = [g["gate"] for g in gates if g["status"] in {"fail", "error"}]
@@ -673,6 +748,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--no-ruff", dest="run_ruff", action="store_false", default=True, help="Skip ruff gate.")
     p_verify.add_argument("--bandit", action="store_true", default=False, help="Include Bandit SAST gate.")
     p_verify.add_argument("--ty", action="store_true", default=False, help="Include ty static typechecking gate.")
+    p_verify.add_argument("--mypy", action="store_true", default=False, help="Include mypy static typechecking gate.")
+    p_verify.add_argument("--vulture", action="store_true", default=False, help="Include vulture dead-code gate.")
+    p_verify.add_argument("--deep", action="store_true", default=False, help="Run all gates: purity + ruff + ty + mypy + bandit + vulture.")
     p_verify.add_argument("--forbid", action="append", default=[], help="Extra forbidden substring(s) for purity gate.")
     p_verify.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
@@ -712,6 +790,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             run_ruff=bool(args.run_ruff),
             run_bandit=bool(args.bandit),
             run_ty=bool(args.ty),
+            run_mypy=bool(args.mypy),
+            run_vulture=bool(args.vulture),
+            deep=bool(args.deep),
             forbid_terms=args.forbid or None,
         )
         if args.json:

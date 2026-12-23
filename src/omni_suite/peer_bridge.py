@@ -734,8 +734,10 @@ class OmniBridgeServer:
             elif method == "prompts/list":
                 result = {"prompts": []}
             elif method == "tools/call":
-                tname = str(params.get("name", ""))
-                targs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+                p_dict: Dict[str, Any] = params if isinstance(params, dict) else {}
+                tname = str(p_dict.get("name", ""))
+                _raw_targs = p_dict.get("arguments")
+                targs: Dict[str, Any] = _raw_targs if isinstance(_raw_targs, dict) else {}
                 payload = self.call_tool(tname, targs)
                 result = {
                     "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],

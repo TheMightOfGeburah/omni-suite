@@ -100,15 +100,15 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     skills_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.starter_skills", "list", "--json")
     assert skills_res["ok"] is True
-    assert skills_res["count"] == 48
+    assert skills_res["count"] == 49
 
     doctor_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.doctor", "--json")
     assert doctor_res["version"] == __version__
-    assert doctor_res["starter_skills_count"] == 48
+    assert doctor_res["starter_skills_count"] == 49
     assert doctor_res["hook_clients_count"] == 5
     assert doctor_res["lifecycle_hook_events_count"] == 6
     assert doctor_res["risk_tiers_count"] == 4
-    assert doctor_res["catalog_entries_count"] == 45
+    assert doctor_res["catalog_entries_count"] == 46
     assert doctor_res["surfaces_discovered_count"] == 9
     assert doctor_res["watchdog_ready"] is True
     assert doctor_res["prompt_patterns_count"] == 12
@@ -116,7 +116,7 @@ def test_pythonutf8_zero_cp1252_emdash_and_cli_json_regression(isolated_omni_env
 
     catalog_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.catalog", "list", "--json")
     assert catalog_res["ok"] is True
-    assert catalog_res["count"] == 45
+    assert catalog_res["count"] == 46
 
     guard_res = _run_module_strict_utf8(isolated_omni_env, "omni_suite.guard", "--list-rules", "--json")
     assert guard_res["ok"] is True

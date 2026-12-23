@@ -285,14 +285,14 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
 
     report = json.loads(raw)
     assert report["ok"] is True
-    assert report["version"] == "2.9.0"
-    assert report["starter_skills_count"] == 48
+    assert report["version"] == "2.10.0"
+    assert report["starter_skills_count"] == 49
     assert report["interchange_formats_count"] == 5
     assert report["guard_rules_count"] == 6
     assert report["hook_clients_count"] == 5
     assert report["lifecycle_hook_events_count"] == 6
     assert report["risk_tiers_count"] == 4
-    assert report["catalog_entries_count"] == 45
+    assert report["catalog_entries_count"] == 46
     assert report["acp_agents_count"] == 8
     assert report["automation_engine_ready"] is True
     assert report["surfaces_discovered_count"] == 9
@@ -364,17 +364,17 @@ def test_gui_pyside6_offscreen_smoke_test(
 
     summary = json.loads(raw)
     assert summary["ok"] is True
-    assert summary["version"] == "2.9.0"
+    assert summary["version"] == "2.10.0"
     assert summary["tabs"] == 7
     assert summary["tab_titles"][5] == "6. Skills (48), Catalog, Parity, Auto, Wire & Guard"
     assert summary["providers_total"] == 10
-    assert summary["starter_skills_count"] == 48
+    assert summary["starter_skills_count"] == 49
     assert summary["interchange_formats_count"] == 5
     assert summary["guard_rules_count"] == 6
     assert summary["hook_clients_count"] == 5
     assert summary["lifecycle_hook_events_count"] == 6
     assert summary["risk_tiers_count"] == 4
-    assert summary["catalog_entries_count"] == 45
+    assert summary["catalog_entries_count"] == 46
     assert summary["prompt_patterns_count"] == 12
     assert summary["harness_tools_count"] == 32
     assert summary["senses_tools_count"] == 19

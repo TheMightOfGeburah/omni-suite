@@ -599,7 +599,7 @@ def attach_workspace(url: str, *, auth_token: Optional[str] = None, timeout: int
         headers["Authorization"] = f"Bearer {auth_token.strip()}"
     req = urllib.request.Request(f"{base}/api/stats", headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=int(timeout)) as resp:
+        with urllib.request.urlopen(req, timeout=int(timeout)) as resp:  # nosec B310 - scheme validated as http/https above
             data = json.loads(resp.read().decode("utf-8"))
             return {"ok": True, "url": base, "status": resp.status, "stats": data}
     except (urllib.error.URLError, urllib.error.HTTPError, OSError, json.JSONDecodeError) as exc:

@@ -259,16 +259,15 @@ def _scan_antigravity_brain(home: Path, *, max_nodes: int = 80) -> List[Dict[str
                             parent_ids.append(m)
                 if "Omni Master v3" in head_txt:
                     cohort = "omni-master-v3"
-                if not title_text:
-                    for raw_ln in head_txt.splitlines()[:5]:
-                        try:
-                            obj = json.loads(raw_ln)
-                            txt = str(obj.get("text") or obj.get("content") or obj.get("message") or "").strip()
-                            if txt:
-                                title_text = txt[:240]
-                                break
-                        except Exception:
-                            continue
+                for raw_ln in head_txt.splitlines()[:5]:
+                    try:
+                        obj = json.loads(raw_ln)
+                        txt = str(obj.get("text") or obj.get("content") or obj.get("message") or "").strip()
+                        if txt:
+                            title_text = txt[:240]
+                            break
+                    except Exception:
+                        continue
                 if not digest_src:
                     digest_src = title_text or tail_txt[:600]
                 provenance_files.append(sanitize_path_display(tpath, home))

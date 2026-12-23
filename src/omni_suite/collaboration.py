@@ -782,9 +782,13 @@ class RouterClient:
                 headers = {"Accept": "application/json"}
                 if self._api_key:
                     headers["Authorization"] = f"Bearer {self._api_key}"
+            if not url.startswith(("http://", "https://")):
+                result["http_reachable"] = False
+                result["http_error"] = f"Unsupported URL scheme in {url!r}"
+                return result
             req = urllib.request.Request(url, headers=headers, method="GET")
             try:
-                with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:
+                with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:  # nosec B310 - scheme validated as http/https above
                     result["http_reachable"] = 200 <= resp.status < 300
                     result["http_status"] = int(resp.status)
             except Exception as exc:
@@ -912,10 +916,16 @@ class RouterClient:
                 ),
             }
 
+        if not endpoint.startswith(("http://", "https://")):
+            return {
+                "ok": False,
+                "provider": self.provider,
+                "error": f"Unsupported endpoint URL scheme in {endpoint!r}; only http:// and https:// are allowed",
+            }
         payload = json.dumps(payload_dict).encode("utf-8")
         req = urllib.request.Request(endpoint, data=payload, headers=real_headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:
+            with urllib.request.urlopen(req, timeout=max(1, int(timeout))) as resp:  # nosec B310 - scheme validated as http/https above
                 data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 return {
                     "ok": True,
@@ -1205,33 +1215,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         if cmd == "status":
+            r_status: Dict[str, Any] = result
             print(
-                f"Peers available: {', '.join(result['available_peers']) or 'none'} | "
-                f"Active provider: {result['router'].get('active_provider')} | "
-                f"Router URL configured: {result['router']['base_url_configured']} | "
-                f"Recent jobs: {result['recent_job_count']}"
+                f"Peers available: {', '.join(r_status['available_peers']) or 'none'} | "
+                f"Active provider: {r_status['router'].get('active_provider')} | "
+                f"Router URL configured: {r_status['router']['base_url_configured']} | "
+                f"Recent jobs: {r_status['recent_job_count']}"
             )
         elif cmd == "providers" and result.get("ok"):
+            r_prov: Dict[str, Any] = result
             print(
-                f"Active auto-provider: {result['active_provider']} "
-                f"({result['configured_count']}/{result['provider_count']} configured) | "
-                f"Env file: {result['env_file']}"
+                f"Active auto-provider: {r_prov['active_provider']} "
+                f"({r_prov['configured_count']}/{r_prov['provider_count']} configured) | "
+                f"Env file: {r_prov['env_file']}"
             )
             for pname in PROVIDER_PRIORITY:
-                info = result["providers"][pname]
+                info = r_prov["providers"][pname]
                 state = "CONFIGURED" if info["configured"] else ("LOCAL" if info["ready"] else "unset")
                 print(
                     f"  - {pname:10s} [{state:10s}] key={info['masked_key']:14s} "
                     f"dialect={info['dialect']:9s} model={info['default_model']}"
                 )
         elif cmd == "keys" and result.get("ok"):
+            r_keys: Dict[str, Any] = result
             if args.action == "list":
-                print(f"Env file: {result['env_file']} ({result['count']} key(s))")
-                for item in result["keys"]:
+                print(f"Env file: {r_keys['env_file']} ({r_keys['count']} key(s))")
+                for item in r_keys["keys"]:
                     ov = " (overridden by process env)" if item["overridden_by_env"] else ""
                     print(f"  - {item['name']} = {item['masked']}{ov}")
             else:
-                print(f"{result['action'].upper()} {result['name']} -> {result['masked']} ({result['env_file']})")
+                print(f"{str(r_keys['action']).upper()} {r_keys['name']} -> {r_keys['masked']} ({r_keys['env_file']})")
         else:
             print(json.dumps(result, indent=2, ensure_ascii=False))
 

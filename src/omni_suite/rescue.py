@@ -33,7 +33,7 @@ import time
 
 _LEDGER_THREAD_LOCK = threading.RLock()
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Generator, List, Optional, Tuple, Union
 
 from . import config as omni_config
 from . import get_omni_home, handoff
@@ -86,7 +86,7 @@ def _pid_is_alive(pid: int) -> bool:
 
 
 @contextlib.contextmanager
-def _mission_ledger_lock(ledger_path: Path) -> Iterator[None]:
+def _mission_ledger_lock(ledger_path: Path) -> Generator[None, None, None]:
     """Per-ledger in-process RLock + fail-closed cross-process exclusive O_EXCL lock."""
     lock_path = ledger_path.with_name(ledger_path.name + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -627,8 +627,10 @@ def rescue_transcript(
         raise FileNotFoundError(f"Transcript not found: {path}")
 
     cfg = omni_config.load_config(config_path=config_path, omni_home=omni_home, apply_env=True)
-    r_cfg = cfg.get("rescue") if isinstance(cfg.get("rescue"), dict) else {}
-    ah_cfg = cfg.get("auto_handoff") if isinstance(cfg.get("auto_handoff"), dict) else {}
+    _raw_r_cfg = cfg.get("rescue")
+    r_cfg: Dict[str, Any] = _raw_r_cfg if isinstance(_raw_r_cfg, dict) else {}
+    _raw_ah_cfg = cfg.get("auto_handoff")
+    ah_cfg: Dict[str, Any] = _raw_ah_cfg if isinstance(_raw_ah_cfg, dict) else {}
     redact = bool(ah_cfg.get("redact_handoff", True))
     max_words = min(handoff.HARD_WORD_CAP, max(100, int(ah_cfg.get("max_handoff_words", 500))))
     max_directives_show = int(r_cfg.get("max_user_directives_in_handoff", 12))
@@ -794,7 +796,8 @@ def rescue_transcript(
                         continue
                     total_tool_calls += 1
                     tname = str(tc.get("name") or "").strip().lower()
-                    targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+                    _raw_targs = tc.get("args")
+                    targs: Dict[str, Any] = _raw_targs if isinstance(_raw_targs, dict) else {}
                     if tname in _WRITE_TOOL_NAMES or "write" in tname or "edit" in tname or "patch" in tname:
                         for pk in ("Path", "TargetFile", "path", "file_path", "relative_path"):
                             pv = targs.get(pk)
@@ -1094,8 +1097,10 @@ def rescue_all_sessions(
 ) -> Dict[str, Any]:
     """Scan all surface transcript stores and rescue every over-ceiling / >1M session."""
     cfg = omni_config.load_config(config_path=config_path, omni_home=omni_home, apply_env=True)
-    r_cfg = cfg.get("rescue") if isinstance(cfg.get("rescue"), dict) else {}
-    ah_cfg = cfg.get("auto_handoff") if isinstance(cfg.get("auto_handoff"), dict) else {}
+    _raw_r_cfg = cfg.get("rescue")
+    r_cfg: Dict[str, Any] = _raw_r_cfg if isinstance(_raw_r_cfg, dict) else {}
+    _raw_ah_cfg = cfg.get("auto_handoff")
+    ah_cfg: Dict[str, Any] = _raw_ah_cfg if isinstance(_raw_ah_cfg, dict) else {}
 
     eff_active_min = int(min_active_tokens if min_active_tokens is not None else ah_cfg.get("handoff_tokens", 180_000))
     eff_cum_min = int(min_cumulative_tokens if min_cumulative_tokens is not None else r_cfg.get("cumulative_warn_tokens", 1_000_000))

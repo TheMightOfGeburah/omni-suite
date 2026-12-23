@@ -378,6 +378,7 @@ def measure_server_tokens(
     cache_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Estimate tool schema prompt tokens for a single MCP server without spawning it."""
+    _ = server_cfg
     cdir = resolve_cache_dir(cache_dir)
     srv_dir = cdir / server_name
     tool_files: List[Path] = []
@@ -526,7 +527,8 @@ def get_profile_status(
         else:
             enabled.append(name)
         if name in GATEWAY_SERVER_NAMES:
-            env_map = entry.get("env") if isinstance(entry.get("env"), dict) else {}
+            _raw_env = entry.get("env")
+            env_map: Dict[str, Any] = _raw_env if isinstance(_raw_env, dict) else {}
             mode_val = str(env_map.get("OMNI_ORCHESTRATOR_MODE", "")).strip().lower()
             compact_val = str(env_map.get("OMNI_META_COMPACT", "")).strip()
             if mode_val:
@@ -1086,7 +1088,7 @@ def _probe_single_stdio_server(
     else:
         popen_kwargs["start_new_session"] = True
 
-    proc: Optional[subprocess.Popen[bytes]] = None
+    proc: Optional[subprocess.Popen[Any]] = None
     reader_thread: Optional[threading.Thread] = None
     budget_s = max(0.2, float(timeout_s))
     deadline = started + budget_s

@@ -4,6 +4,25 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-12-23
+
+### Added
+- **NVIDIA NOCA Multi-Desktop Backend & Five-Controls Scope Policy (`omni_suite.cua`, `omni-cua`)**:
+  - Added dynamic `noca` backend detection (`_find_noca_assets()`) discovering `noca` CLI, Windows/POSIX controller executables (`computer_controller`, `browser_controller`, `terminal_controller`), `openshell`/`docker`, and `agent-image.json` digests without hardcoded paths.
+  - Added `evaluate_cua_five_controls()` and `omni-cua five-controls` (plus MCP action `cua_five_controls`) enforcing NVIDIA's **Five Controls** deterministically outside the model: **Separation of Authority**, **Observation-Bound Actions**, **Reconciliation Instead of Replay**, **Exact-Call Approvals** (SHA-256 `action_fingerprint`), and **Evidence-Gated Completion**.
+  - Added `translate_cua_action("noca", ...)` translating canonical actions to NOCA Lite HTTPS controller endpoints (`/screenshot/`, `/accessibility/snapshot`, `/mouse/click`, `/mouse/scroll`, `/keyboard/type`, `/keyboard/keyPress`).
+  - Added **Bundled MIT Starter Skill #49** (`omni-noca-multi-desktop-cua`) and **Curated Catalog Entry #46** (`nvidia-noca`, Apache-2.0, `https://github.com/NVIDIA/NOCA`).
+- **Deep Multi-Gate Verification (`omni-radar verify --deep`)**:
+  - Upgraded `radar.py` and MCP `radar_verify` with `--mypy`, `--vulture`, and `--deep` (running all 6 gates: `purity`, `ruff`, `ty`, `mypy`, `bandit`, `vulture`) while cleanly reporting `skipped_not_installed` for absent optional tools in minimal environments.
+- **Expanded Hypothesis Fuzzing**: Added `tests/test_noca_v210.py` covering NOCA detection/translation, all Five Controls boundaries, CLI/MCP parity, `verify_repository(deep=True)`, and Hypothesis property-based fuzzing of Five Controls and workspace URL scheme guards.
+
+### Changed
+- **PEP 639 Modern Packaging (`pyproject.toml`)**: Migrated `license` metadata to PEP 639 (`license = "Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD"`, `license-files = ["LICENSE", "NOTICE", "LICENSES/*"]`, `setuptools>=77.0.0`) and removed deprecated `License ::` classifiers for zero-warning wheel builds.
+- **Zero Static/Type/Security/Dead-Code Defects Across All 39 Source Modules**:
+  - Fixed all **77 `mypy --ignore-missing-imports` errors** across 20 source files (`0 errors`).
+  - Hardened URL scheme validation (`http://`/`https://`) before `urllib.request.urlopen` calls across `auto_handoff.py`, `collaboration.py`, `decoupled.py`, `models.py`, and `workspace.py`, and documented intentional shell runners/kwargs (`bandit -ll`: **0 High, 0 Medium**).
+  - Eliminated unused variable `server_cfg` finding in `mcp_profiles.py` (`vulture --min-confidence=80`: **0 findings**).
+
 ## [2.9.0] - 2026-12-18
 
 ### Added

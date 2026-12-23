@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-suite"
-version = "2.9.0"
+version = "2.10.0"
 description = "Universal MCP Gateway, Token Optimizer, Cross-Platform Agent Harness, and Multi-Agent Collaborator"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD" }
+license = "Apache-2.0 OR MIT OR BSD-3-Clause OR ISC OR 0BSD"
+license-files = ["LICENSE", "NOTICE", "LICENSES/*"]
 authors = [
     { name = "Omni Suite Maintainers", email = "maintainers@example.com" },
 ]
@@ -25,11 +26,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
-    "License :: OSI Approved :: MIT License",
-    "License :: OSI Approved :: BSD License",
-    "License :: OSI Approved :: ISC License (ISCL)",
-    "License :: OSI Approved :: Zero-Clause BSD (0BSD)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

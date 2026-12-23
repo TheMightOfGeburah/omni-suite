@@ -442,7 +442,7 @@ def test_mcp_32_tools_config_and_auto_handoff_actions_plus_doctor_and_gui(
 
     # Doctor v2.0.0 checks
     doc = doctor.run_doctor(home_dir=tmp_path)
-    assert doc["version"] == "2.9.0"
+    assert doc["version"] == "2.10.0"
     assert len(doc["omni_clis"]) == 31
     assert "omni-config" in doc["omni_clis"]
     assert doc["config_options_count"] >= 55
@@ -459,7 +459,7 @@ def test_mcp_32_tools_config_and_auto_handoff_actions_plus_doctor_and_gui(
     assert rc == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["ok"] is True
-    assert summary["version"] == "2.9.0"
+    assert summary["version"] == "2.10.0"
     assert summary["tabs"] == 7
     assert summary["tab_titles"][6] == "7. Omni Options & Auto-Handoff"
     assert summary["config_options_count"] >= 55

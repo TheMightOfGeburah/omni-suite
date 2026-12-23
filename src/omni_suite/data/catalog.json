@@ -721,6 +721,21 @@
       "tags": ["standard", "openhands", "extensions", "plugins", "skills", "manifest", "mit"],
       "install": null,
       "security_notes": "Validate third-party extension manifests and SKILL.md frontmatter with omni-skills verify before enabling hooks or tools."
+    },
+    {
+      "id": "nvidia-noca",
+      "name": "NVIDIA Open Computer Agent (NOCA)",
+      "category": "standard",
+      "description": "Official Apache-2.0 NVIDIA-Labs multi-desktop computer-use framework with isolated HTTPS controllers (computer, browser, terminal), OpenShell sandboxing, and the Five Controls scope-enforcement model.",
+      "homepage": "https://github.com/NVIDIA/NOCA",
+      "repo": "https://github.com/NVIDIA/NOCA",
+      "license": "Apache-2.0",
+      "package": "noca",
+      "min_version": "0.0.2",
+      "install_hint": "https://github.com/NVIDIA/NOCA/releases/latest",
+      "tags": ["standard", "nvidia", "noca", "cua", "computer-use", "multi-desktop", "sandbox", "five-controls", "apache-2.0"],
+      "install": null,
+      "security_notes": "Verify SHA-256 checksums, signed manifests, and SPDX SBOMs on release archives; keep provider credentials on the host via *_ref/*_file rather than inside agent sandboxes."
     }
   ]
 }

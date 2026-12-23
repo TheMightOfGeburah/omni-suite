@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v2.9.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v2.10.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -18,7 +18,7 @@ omni-doctor
 omni-doctor
 ```
 
-`omni-doctor` reports your Python version, detected developer CLIs, all **31 Omni CLIs**, all **84 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 48 bundled starter skills, 5 structured interchange formats, 6 anti-false-positive safety guard rules, 5 hook clients, 4 shell risk tiers, 6 lifecycle hook events, 9 discovered surfaces & watchdog readiness, 45 catalog entries, 8 ACP agents, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
+`omni-doctor` reports your Python version, detected developer CLIs, all **31 Omni CLIs**, all **84 native MCP tools** across the 5 built-in servers, optional extras availability (`PySide6`, `Pillow`, `psutil`, `numpy`, `playwright`), installed AI clients, active MCP profile, 49 bundled starter skills, 5 structured interchange formats, 6 anti-false-positive safety guard rules, 5 hook clients, 4 shell risk tiers, 6 lifecycle hook events, 9 discovered surfaces & watchdog readiness, 46 catalog entries, 8 ACP agents, 12 Omni Prompt Patterns, masked 10-provider configuration summary, and telemetry database status. Pass `--json` for machine-readable output.
 
 ## 2. Configure Your AI Clients with `omni-setup` & `omni-wire`
 
@@ -94,9 +94,9 @@ omni-guard install-hooks --dry-run --json
 omni-guard install-hooks --clients auto
 ```
 
-## 5. Discover & Wire Official Upstream & Native MCP Servers (`omni-catalog`, 45 Entries)
+## 5. Discover & Wire Official Upstream & Native MCP Servers (`omni-catalog`, 46 Entries)
 
-Browse 45 curated official upstream MCP servers, native Omni Suite MCP servers, 4 MIT OpenHands entries (`openhands-agent-canvas`, `openhands-software-agent-sdk`, `openhands-automation`, `openhands-extensions`), and Google Research standards (`harness2`, `paper-orchestra`, `google-research-monorepo`, `google-tuning-playbook`, `timesfm`, `tabfm`):
+Browse 46 curated official upstream MCP servers, native Omni Suite MCP servers, 4 MIT OpenHands entries (`openhands-agent-canvas`, `openhands-software-agent-sdk`, `openhands-automation`, `openhands-extensions`), and Google Research standards (`harness2`, `paper-orchestra`, `google-research-monorepo`, `google-tuning-playbook`, `timesfm`, `tabfm`):
 
 ```bash
 omni-catalog list --json
@@ -342,5 +342,5 @@ The 7 tabs provide interactive control over:
 3. **Token Telemetry & Compressor** — Review token savings ledger, run live CLI/AST compression, apply multi-harness Auto-Compact Presets (`AGY_CLI_AUTO_COMPACT_OVERRIDE`, `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE <= 83%`, Codex TOML, Gemini JSON), and run **`Omni-Adaptive Auto-Tune`**
 4. **Providers, Keys & Peer Bridge** — Manage 10-provider `.env` keys, inspect peer CLIs, run dry-run consults, and sync workspace instructions
 5. **Computer Use, LCU & Senses** — Inspect `omni-senses` capabilities, scale coordinates, test DOM distillation, and review native tool counts
-6. **Skills (48), Catalog, Parity, Auto, Wire & Guard** — Browse/filter/verify/install the 48 skills, search/wire the 45 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`**, **`Recursive Harness² Dry-Run`**, **`Run Parity Matrix`** (18 capabilities), **`Inspect ACP & Automation Engine`**, and **`Inspect Surface Wiring & Watchdog`**, and test/install 5-client / 6-event / 4-tier anti-false-positive safety guard hooks
+6. **Skills (49), Catalog, Parity, Auto, Wire & Guard** — Browse/filter/verify/install the 49 skills, search/wire the 46 catalog entries, run interactive **`Ask What I'm Missing (Expert Rewrite)`**, **`Recursive Harness² Dry-Run`**, **`Run Parity Matrix`** (18 capabilities), **`Inspect ACP & Automation Engine`**, and **`Inspect Surface Wiring & Watchdog`**, and test/install 5-client / 6-event / 4-tier anti-false-positive safety guard hooks
 7. **Omni Options & Auto-Handoff** — Configure all 179 options across 20 categories and 6 presets, run dry-run Auto-Handoff, 7-scenario fleet rescue simulations, model discovery, and permission sync

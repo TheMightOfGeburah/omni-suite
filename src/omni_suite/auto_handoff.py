@@ -301,8 +301,10 @@ def call_antigravity_service(
             "x-antigravity-csrf-token": str(token).strip(),
         },
     )
+    if not endpoint.startswith(("http://", "https://")):
+        raise ValueError(f"Unsupported endpoint scheme: {endpoint}")
     try:
-        with urllib.request.urlopen(req, timeout=float(timeout_sec)) as resp:
+        with urllib.request.urlopen(req, timeout=float(timeout_sec)) as resp:  # nosec B310 - scheme validated as http/https above
             raw = resp.read().decode("utf-8", errors="replace")
             parsed = json.loads(raw) if raw.strip() else {}
             if not isinstance(parsed, dict):
@@ -843,7 +845,8 @@ def execute_auto_handoff(
     else:
         # Merge full-history streaming rescue + live Mission Ledger when enabled so original mission & pivots are NEVER lost!
         rescue_info: Optional[Dict[str, Any]] = None
-        r_cfg = cfg.get("rescue") if isinstance(cfg.get("rescue"), dict) else {}
+        _raw_r_cfg = cfg.get("rescue")
+        r_cfg: Dict[str, Any] = _raw_r_cfg if isinstance(_raw_r_cfg, dict) else {}
         if (
             transcript_path
             and Path(transcript_path).expanduser().is_file()

@@ -208,7 +208,7 @@ class SensoryEngine:
         contrast = round((std_r + std_g + std_b) / 3.0, 2)
 
         # Pure-Pillow 64-bit perceptual difference hash (dHash)
-        small = rgb.resize((9, 8), getattr(Image, "Resampling", Image).BILINEAR).convert("L")
+        small = rgb.resize((9, 8), Image.Resampling.BILINEAR).convert("L")
         pixels = list(small.get_flattened_data() if hasattr(small, "get_flattened_data") else small.getdata())
         dhash_val = 0
         for row in range(8):
@@ -360,8 +360,7 @@ class SensoryEngine:
         if max_width is not None and int(max_width) > 0 and img.width > int(max_width):
             tw = int(max_width)
             th = max(1, int(round(img.height * (tw / float(img.width)))))
-            resampling = getattr(Image, "Resampling", Image).LANCZOS
-            img = img.resize((tw, th), resampling)
+            img = img.resize((tw, th), Image.Resampling.LANCZOS)
 
         img.save(out_path, format="PNG")
         raw_bytes = out_path.read_bytes()
@@ -645,8 +644,7 @@ class SensoryEngine:
             img_a = ia.convert("RGB")
             img_b = ib.convert("RGB")
             if img_a.size != img_b.size:
-                resampling = getattr(Image, "Resampling", Image).BILINEAR
-                img_b = img_b.resize(img_a.size, resampling)
+                img_b = img_b.resize(img_a.size, Image.Resampling.BILINEAR)
 
             thresh_val = max(0.0, min(255.0, float(threshold)))
             diff_img = ImageChops.difference(img_a, img_b)
@@ -661,7 +659,8 @@ class SensoryEngine:
                 mse = float(np.mean(diff_arr ** 2))
                 changed_ratio = round(float(np.mean(np.max(diff_arr, axis=2) > thresh_val)), 6)
             else:
-                diff_pixels = list(diff_img.getdata())
+                raw_diff_data: Any = diff_img.get_flattened_data() if hasattr(diff_img, "get_flattened_data") else diff_img.getdata()
+                diff_pixels = list(raw_diff_data)
                 total_px = max(1, len(diff_pixels))
                 sq_sum = 0.0
                 changed = 0

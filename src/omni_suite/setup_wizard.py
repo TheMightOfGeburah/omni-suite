@@ -441,7 +441,7 @@ def run_setup(
             dry_run=dry_run,
         )
 
-    instructions_result: Optional[Dict[str, Any]] = None
+    instructions_result = None
     if sync_instructions:
         if workspace_root is not None:
             sync_root = Path(workspace_root).expanduser()

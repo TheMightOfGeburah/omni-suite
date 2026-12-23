@@ -799,7 +799,7 @@ def run_token_optimizer(
             )
         proc = subprocess.run(
             command,
-            shell=True,
+            shell=True,  # nosec B602
             cwd=args.get("cwd"),
             capture_output=True,
             text=True,

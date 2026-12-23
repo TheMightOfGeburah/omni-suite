@@ -29,7 +29,35 @@ from . import get_omni_home
 from .config import load_config
 
 CONSENT_MODES = ("elicit", "allow", "deny")
-SUPPORTED_PROVIDERS = ("cua_driver", "gemini_cua", "deepseek_cua", "omni_senses")
+SUPPORTED_PROVIDERS = ("cua_driver", "gemini_cua", "deepseek_cua", "omni_senses", "noca")
+FIVE_CONTROLS = (
+    "separation_of_authority",
+    "observation_bound_actions",
+    "reconciliation_instead_of_replay",
+    "exact_call_approvals",
+    "evidence_gated_completion",
+)
+_SECRET_LITERAL_RE = re.compile(
+    r"(?i)(?:sk-[a-z0-9_-]{16,}|ghp_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|"
+    r"AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[a-z0-9-]{16,}|AKIA[0-9A-Z]{16}|"
+    r"(?:api[_-]?key|auth[_-]?token|bearer|password|client[_-]?secret)\s*[:=]\s*['\"]?[^\s'\"]{8,})"
+)
+_MUTATING_CUA_ACTIONS = frozenset({
+    "click",
+    "double_click",
+    "right_click",
+    "move",
+    "drag",
+    "scroll",
+    "type_text",
+    "press_key",
+    "set_value",
+    "select_text",
+    "perform_secondary_action",
+    "write",
+    "delete",
+    "execute",
+})
 CANONICAL_ACTIONS = (
     "list_apps",
     "get_window_state",
@@ -125,6 +153,90 @@ def _append_cua_event(
     return record
 
 
+def _find_noca_assets(
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Locate NVIDIA NOCA CLI, target controller binaries, and metadata dynamically."""
+    env_map = dict(os.environ if env is None else env)
+    noca_cli = shutil.which("noca") or shutil.which("noca.exe") or shutil.which("noca.cmd")
+    openshell_bin = shutil.which("openshell") or shutil.which("openshell.exe")
+    docker_bin = shutil.which("docker") or shutil.which("docker.exe")
+
+    search_roots: list[Path] = []
+    if env_map.get("NOCA_HOME"):
+        search_roots.append(Path(env_map["NOCA_HOME"]).expanduser())
+    home_root = Path(omni_home) if omni_home is not None else get_omni_home()
+    search_roots.append(home_root / "integrations" / "noca")
+    if noca_cli:
+        search_roots.append(Path(noca_cli).resolve().parent)
+
+    controllers: Dict[str, str] = {}
+    ctrl_names = ("computer_controller", "browser_controller", "terminal_controller")
+    for cname in ctrl_names:
+        found = shutil.which(cname) or shutil.which(f"{cname}.exe")
+        if not found:
+            for root in search_roots:
+                if not root.is_dir():
+                    continue
+                for cand in (
+                    root / f"{cname}.exe",
+                    root / cname,
+                    *sorted(root.glob(f"controllers-*/{cname}.exe")),
+                    *sorted(root.glob(f"controllers-*/{cname}")),
+                ):
+                    if cand.is_file():
+                        found = str(cand)
+                        break
+                if found:
+                    break
+        controllers[cname] = found or ""
+
+    manifest_found = ""
+    agent_image_digest = ""
+    for root in search_roots:
+        if not root.is_dir():
+            continue
+        for cand in (root / "manifests" / "agent-image.json", root / "agent-image.json"):
+            if cand.is_file():
+                manifest_found = str(cand)
+                try:
+                    meta = json.loads(cand.read_text(encoding="utf-8"))
+                    if isinstance(meta, dict):
+                        agent_image_digest = str(meta.get("digest") or "")
+                except Exception:
+                    pass
+                break
+        if manifest_found:
+            break
+
+    if not noca_cli:
+        for root in search_roots:
+            for cand in (root / "noca.exe", root / "noca"):
+                if cand.is_file():
+                    noca_cli = str(cand)
+                    break
+            if noca_cli:
+                break
+
+    ctrl_available = any(bool(v) for v in controllers.values())
+    return {
+        "available": bool(noca_cli or ctrl_available),
+        "cli_binary": noca_cli or "",
+        "controllers": controllers,
+        "controllers_available": sum(1 for v in controllers.values() if v),
+        "controllers_total": len(ctrl_names),
+        "openshell_binary": openshell_bin or "",
+        "docker_binary": docker_bin or "",
+        "agent_image_manifest": manifest_found,
+        "agent_image_digest": agent_image_digest,
+        "transport": "https_controllers",
+        "license": "Apache-2.0",
+        "five_controls": list(FIVE_CONTROLS),
+    }
+
+
 def detect_cua_backends(
     *,
     env: Optional[Mapping[str, str]] = None,
@@ -140,6 +252,7 @@ def detect_cua_backends(
     agy_bin = shutil.which("agy") or shutil.which("agy.exe")
     omni_senses_bin = shutil.which("omni-senses") or shutil.which("omni-senses.cmd")
     browser_use_bin = shutil.which("browser-use") or shutil.which("browser-use.exe") or shutil.which("bu")
+    noca_info = _find_noca_assets(env=env_map, omni_home=omni_home)
 
     chrome_canary = ""
     if platform.system().lower() == "windows":
@@ -212,6 +325,7 @@ def detect_cua_backends(
                 "binary": browser_use_bin or "",
                 "chrome_canary": chrome_canary,
             },
+            "noca": noca_info,
         },
         "kinetic_studio": {
             "available": bool(kinetic_bin and node_bin and ffmpeg_bin),
@@ -485,6 +599,7 @@ def plan_cua_action(
     if act == "type_text" and text is not None and _contains_cjk(text):
         input_method = "clipboard_paste_cjk"
 
+    coords_dict: Optional[Dict[str, int]] = {"x": int(x), "y": int(y)} if (x is not None and y is not None) else None
     plan = {
         "ok": True,
         "app_id": norm_app,
@@ -493,7 +608,7 @@ def plan_cua_action(
         "background_first": not steals_focus,
         "steals_focus": steals_focus,
         "element_token": str(element_token or "") or None,
-        "coordinates": {"x": int(x), "y": int(y)} if has_coords else None,
+        "coordinates": coords_dict,
         "text_length": len(text) if text is not None else 0,
         "input_method": input_method,
         "key": key,
@@ -514,6 +629,200 @@ def plan_cua_action(
     return plan
 
 
+def evaluate_cua_five_controls(
+    app_id: str,
+    action: str,
+    *,
+    payload: Optional[Mapping[str, Any]] = None,
+    state_id: Optional[str] = None,
+    expected_state_id: Optional[str] = None,
+    window_bounds: Optional[Mapping[str, Any]] = None,
+    expected_bounds_hash: Optional[str] = None,
+    previous_attempt_status: Optional[str] = None,
+    reconciled: bool = False,
+    require_approval: bool = False,
+    approved_fingerprint: Optional[str] = None,
+    sandbox_isolated: bool = True,
+    claiming_completion: bool = False,
+    evidence_refs: Optional[Sequence[str]] = None,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Deterministically enforce NVIDIA NOCA's Five Controls outside the model.
+
+    Controls evaluated:
+    1. ``separation_of_authority`` — reject credential literals in payloads and verify isolation.
+    2. ``observation_bound_actions`` — bind mutating/coordinate actions to a fresh matching ``state_id`` / bounds.
+    3. ``reconciliation_instead_of_replay`` — block blind replay after timeout/ambiguous outcomes.
+    4. ``exact_call_approvals`` — match approvals against canonical SHA-256 ``action_fingerprint``.
+    5. ``evidence_gated_completion`` — require recorded evidence refs before declaring completion.
+    """
+    norm_app = _normalize_app_id(app_id)
+    act = str(action or "").strip().lower()
+    if not norm_app:
+        return {"ok": False, "error": "app_id is required"}
+    if not act:
+        return {"ok": False, "error": "action is required"}
+
+    body_dict = dict(payload) if isinstance(payload, Mapping) else {}
+    canonical_call = {
+        "app_id": norm_app,
+        "action": act,
+        "payload": body_dict,
+    }
+    action_fingerprint = hashlib.sha256(
+        json.dumps(canonical_call, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    controls: Dict[str, Dict[str, str]] = {}
+    blocked_by: list[str] = []
+
+    # 1. Separation of Authority
+    serialized_payload = json.dumps(body_dict, ensure_ascii=False)
+    has_secret_literal = bool(_SECRET_LITERAL_RE.search(serialized_payload))
+    if has_secret_literal:
+        controls["separation_of_authority"] = {
+            "status": "fail",
+            "reason": "Credential literal detected in action payload; pass *_ref or *_file indirection via the host router instead.",
+        }
+        blocked_by.append("separation_of_authority")
+    elif not sandbox_isolated:
+        controls["separation_of_authority"] = {
+            "status": "fail",
+            "reason": "Action is not running under an isolated agent/controller boundary (sandbox_isolated=false).",
+        }
+        blocked_by.append("separation_of_authority")
+    else:
+        controls["separation_of_authority"] = {
+            "status": "pass",
+            "reason": "No literal credentials in payload and host/sandbox boundary is isolated.",
+        }
+
+    # 2. Observation-Bound Actions
+    if act in _MUTATING_CUA_ACTIONS:
+        sid = str(state_id or "").strip()
+        exp_sid = str(expected_state_id or "").strip()
+        live_bhash = _bounds_signature(window_bounds) if window_bounds is not None else ""
+        exp_bhash = str(expected_bounds_hash or "").strip()
+        if not sid:
+            controls["observation_bound_actions"] = {
+                "status": "fail",
+                "reason": f"Mutating action '{act}' requires a fresh observation state_id.",
+            }
+            blocked_by.append("observation_bound_actions")
+        elif exp_sid and sid != exp_sid:
+            controls["observation_bound_actions"] = {
+                "status": "fail",
+                "reason": f"Stale state_id '{sid}' does not match latest observation '{exp_sid}'.",
+            }
+            blocked_by.append("observation_bound_actions")
+        elif exp_bhash and live_bhash and live_bhash != exp_bhash:
+            controls["observation_bound_actions"] = {
+                "status": "fail",
+                "reason": f"Window geometry changed (expected bounds_hash={exp_bhash}, got={live_bhash}).",
+            }
+            blocked_by.append("observation_bound_actions")
+        else:
+            controls["observation_bound_actions"] = {
+                "status": "pass",
+                "reason": f"Action bound to verified observation state_id='{sid}'.",
+            }
+    else:
+        controls["observation_bound_actions"] = {
+            "status": "not_applicable",
+            "reason": f"Read-only or non-mutating action '{act}'.",
+        }
+
+    # 3. Reconciliation Instead of Replay
+    prev = str(previous_attempt_status or "").strip().lower()
+    if prev in ("timeout", "ambiguous", "unknown", "interrupted", "network_error"):
+        if not reconciled:
+            controls["reconciliation_instead_of_replay"] = {
+                "status": "fail",
+                "reason": f"Prior attempt ended as '{prev}'; reconcile live target state before retrying instead of blind replay.",
+            }
+            blocked_by.append("reconciliation_instead_of_replay")
+        else:
+            controls["reconciliation_instead_of_replay"] = {
+                "status": "pass",
+                "reason": f"Prior '{prev}' state explicitly reconciled before retry.",
+            }
+    else:
+        controls["reconciliation_instead_of_replay"] = {
+            "status": "pass",
+            "reason": "No ambiguous prior attempt pending reconciliation.",
+        }
+
+    # 4. Exact-Call Approvals
+    if require_approval:
+        appr = str(approved_fingerprint or "").strip().lower()
+        if not appr:
+            controls["exact_call_approvals"] = {
+                "status": "fail",
+                "reason": f"Approval required for exact call fingerprint '{action_fingerprint}'.",
+            }
+            blocked_by.append("exact_call_approvals")
+        elif appr != action_fingerprint:
+            controls["exact_call_approvals"] = {
+                "status": "fail",
+                "reason": f"Approval fingerprint mismatch (approved={appr[:12]}..., actual={action_fingerprint[:12]}...).",
+            }
+            blocked_by.append("exact_call_approvals")
+        else:
+            controls["exact_call_approvals"] = {
+                "status": "pass",
+                "reason": "Exact SHA-256 call fingerprint matches approved action.",
+            }
+    else:
+        controls["exact_call_approvals"] = {
+            "status": "not_applicable",
+            "reason": "Exact-call approval gate not required for this action.",
+        }
+
+    # 5. Evidence-Gated Completion
+    if claiming_completion:
+        clean_refs = [str(r).strip() for r in (evidence_refs or []) if str(r).strip()]
+        if not clean_refs:
+            controls["evidence_gated_completion"] = {
+                "status": "fail",
+                "reason": "Completion claim rejected: at least one recorded evidence reference is required.",
+            }
+            blocked_by.append("evidence_gated_completion")
+        else:
+            controls["evidence_gated_completion"] = {
+                "status": "pass",
+                "reason": f"Completion supported by {len(clean_refs)} recorded evidence reference(s).",
+            }
+    else:
+        controls["evidence_gated_completion"] = {
+            "status": "not_applicable",
+            "reason": "Not a task completion claim.",
+        }
+
+    verdict = "ALLOW" if not blocked_by else "BLOCK"
+    result: Dict[str, Any] = {
+        "ok": verdict == "ALLOW",
+        "verdict": verdict,
+        "app_id": norm_app,
+        "action": act,
+        "action_fingerprint": action_fingerprint,
+        "blocked_by": blocked_by,
+        "controls": controls,
+        "framework": "NVIDIA NOCA Five Controls (Apache-2.0 clean-room policy engine)",
+    }
+    _append_cua_event(
+        "cua/five-controls-eval",
+        {
+            "app_id": norm_app,
+            "action": act,
+            "verdict": verdict,
+            "blocked_by": blocked_by,
+            "action_fingerprint": action_fingerprint,
+        },
+        omni_home=omni_home,
+    )
+    return result
+
+
 def translate_cua_action(
     target_provider: str,
     action: str,
@@ -526,6 +835,7 @@ def translate_cua_action(
     text: Optional[str] = None,
     key: Optional[str] = None,
     hold_ms: int = 0,
+    state_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Translate a canonical Omni CUA action into Cua Driver, Gemini CUA (0..999), or DeepSeek CUA schema."""
     prov = str(target_provider or "").strip().lower()
@@ -593,6 +903,66 @@ def translate_cua_action(
         if key is not None:
             payload["params"]["key"] = key
         return {"ok": True, "provider": prov, "coordinate_space": "element_token_or_px", "payload": payload}
+
+    if prov == "noca":
+        sid = str(state_id or "").strip() or "<state_id>"
+        if act == "screenshot":
+            payload = {"service": "computer", "method": "GET", "path": "/screenshot/", "body": {}}
+        elif act == "get_accessibility_tree":
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/accessibility/snapshot",
+                "body": {"scope": {"type": "active_window"}, "view": "actionable", "retain": True},
+            }
+        elif act == "click" and x is not None and y is not None:
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/mouse/click",
+                "body": {"state_id": sid, "target": {"point": {"space": "capture_px", "x": int(x), "y": int(y)}}},
+            }
+        elif act == "click" and element_token:
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/mouse/click",
+                "body": {"state_id": sid, "target": {"ref": element_token}},
+            }
+        elif act == "scroll" and x is not None and y is not None:
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/mouse/scroll",
+                "body": {
+                    "state_id": sid,
+                    "target": {"point": {"space": "capture_px", "x": int(x), "y": int(y)}},
+                    "direction": "down",
+                    "amount": 3,
+                },
+            }
+        elif act == "type_text":
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/keyboard/type",
+                "body": {"state_id": sid, "target": {"focused": True}, "text": str(text or "")},
+            }
+        elif act == "press_key":
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": "/keyboard/keyPress",
+                "body": {"state_id": sid, "target": {"focused": True}, "key": str(key or "")},
+            }
+        else:
+            payload = {
+                "service": "computer",
+                "method": "POST",
+                "path": f"/{act}",
+                "body": {"state_id": sid},
+            }
+        return {"ok": True, "provider": prov, "coordinate_space": "capture_px_or_accessibility_ref", "payload": payload}
 
     # omni_senses fallback
     return {
@@ -729,7 +1099,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--text")
     p_tr.add_argument("--key")
     p_tr.add_argument("--hold-ms", type=int, default=0)
+    p_tr.add_argument("--state-id")
     p_tr.add_argument("--json", action="store_true")
+
+    p_fc = sub.add_parser("five-controls", help="Evaluate NVIDIA NOCA Five Controls scope policy deterministically")
+    p_fc.add_argument("--app", required=True)
+    p_fc.add_argument("--action", required=True)
+    p_fc.add_argument("--payload-json", default="{}")
+    p_fc.add_argument("--state-id")
+    p_fc.add_argument("--expected-state-id")
+    p_fc.add_argument("--previous-status")
+    p_fc.add_argument("--reconciled", action="store_true", default=False)
+    p_fc.add_argument("--require-approval", action="store_true", default=False)
+    p_fc.add_argument("--approved-fingerprint")
+    p_fc.add_argument("--not-isolated", dest="sandbox_isolated", action="store_false", default=True)
+    p_fc.add_argument("--claiming-completion", action="store_true", default=False)
+    p_fc.add_argument("--evidence-ref", action="append", default=[])
+    p_fc.add_argument("--json", action="store_true")
 
     p_mcp = sub.add_parser("mcp-config", help="Render stdio MCP config for cua-driver and dsh-cua")
     p_mcp.add_argument("--consent-mode", default="elicit", choices=CONSENT_MODES)
@@ -780,6 +1166,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             text=ns.text,
             key=ns.key,
             hold_ms=ns.hold_ms,
+            state_id=ns.state_id,
+        )
+    elif ns.cmd == "five-controls":
+        try:
+            parsed_payload = json.loads(ns.payload_json or "{}")
+            if not isinstance(parsed_payload, dict):
+                parsed_payload = {"value": parsed_payload}
+        except json.JSONDecodeError as exc:
+            print(json.dumps({"ok": False, "error": f"Invalid --payload-json: {exc}"}, indent=2))
+            return 1
+        res = evaluate_cua_five_controls(
+            ns.app,
+            ns.action,
+            payload=parsed_payload,
+            state_id=ns.state_id,
+            expected_state_id=ns.expected_state_id,
+            previous_attempt_status=ns.previous_status,
+            reconciled=bool(ns.reconciled),
+            require_approval=bool(ns.require_approval),
+            approved_fingerprint=ns.approved_fingerprint,
+            sandbox_isolated=bool(ns.sandbox_isolated),
+            claiming_completion=bool(ns.claiming_completion),
+            evidence_refs=ns.evidence_ref or None,
         )
     elif ns.cmd == "mcp-config":
         res = render_cua_mcp_configs(consent_mode=ns.consent_mode)

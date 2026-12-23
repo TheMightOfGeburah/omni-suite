@@ -347,8 +347,10 @@ def codex_apply_patch(
 
 def _parse_size_pair(size: Union[Sequence[Union[int, float]], Dict[str, Any]]) -> Tuple[float, float]:
     if isinstance(size, dict):
-        w = float(size.get("width", size.get("w", 1)))
-        h = float(size.get("height", size.get("h", 1)))
+        w_raw = size.get("width", size.get("w", 1))
+        h_raw = size.get("height", size.get("h", 1))
+        w = float(1 if w_raw is None else w_raw)
+        h = float(1 if h_raw is None else h_raw)
         return max(1.0, w), max(1.0, h)
     if isinstance(size, (list, tuple)) and len(size) >= 2:
         return max(1.0, float(size[0])), max(1.0, float(size[1]))
@@ -724,7 +726,7 @@ def browser_harness_action(
         timeout_s = max(0.2, min(float(p.get("timeout_s", 2.0)), 10.0))
         url = f"http://127.0.0.1:{port}/json/list"
         try:
-            with urllib.request.urlopen(url, timeout=timeout_s) as resp:
+            with urllib.request.urlopen(url, timeout=timeout_s) as resp:  # nosec B310 - hardcoded http://127.0.0.1 loopback CDP endpoint
                 targets = json.loads(resp.read().decode("utf-8", errors="replace"))
             return {"ok": True, "available": True, "port": port, "target_count": len(targets), "targets": targets}
         except Exception as exc:
@@ -749,7 +751,7 @@ def browser_harness_action(
             )
         timeout_s = max(0.5, min(float(p.get("timeout_s", 10.0)), 30.0))
         req = urllib.request.Request(url, headers={"User-Agent": "OmniSuite-BrowserHarness/1.3"})
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # nosec B310 - scheme validated as http/https directly above
             html = resp.read().decode("utf-8", errors="replace")
         distilled = distill_dom_html(
             html,
@@ -782,8 +784,9 @@ def _compact_entries_with_guard(
         for idx, entry in enumerate(items)
     ]
     guard = OmniContextGuard(max_tokens=max(256, int(budget)), safety_margin=1.0)
-    if hasattr(guard, "trim_to_cap"):
-        kept_synth, dropped_count = guard.trim_to_cap(synth, context_cap=budget)  # type: ignore[attr-defined]
+    trim_to_cap = getattr(guard, "trim_to_cap", None)
+    if callable(trim_to_cap):
+        kept_synth, dropped_count = trim_to_cap(synth, context_cap=budget)
     else:
         kept_synth, stats = guard.trim_messages(synth, max_tokens=budget, keep_recent=1)
         dropped_count = int(stats.get("dropped_messages", 0))
@@ -1034,8 +1037,9 @@ def long_horizon_loop(
             "action": str(p.get("action_summary") or p.get("note") or ""),
             "result": str(p.get("result") or ""),
         }
+        result_str = str(entry["result"] or "")
         ledger.setdefault("trajectory", []).append(entry)
-        ledger.setdefault("content_blocks", []).append({"type": "tool_result", "content": entry["result"][:2000]})
+        ledger.setdefault("content_blocks", []).append({"type": "tool_result", "content": result_str[:2000]})
         if p.get("step_id") is not None:
             for st in ledger.get("steps", []):
                 if st.get("id") == p.get("step_id"):
@@ -1054,7 +1058,7 @@ def long_horizon_loop(
                 proc = subprocess.run(
                     cmd,
                     cwd=str(work_root),
-                    shell=is_shell,
+                    shell=is_shell,  # nosec B602 - intentional verify-command runner for string commands
                     capture_output=True,
                     text=True,
                     encoding="utf-8",

@@ -86,7 +86,7 @@ def _exec_target(cmd_args: List[str]) -> subprocess.CompletedProcess[str]:
         shell_cmd = subprocess.list2cmdline(cmd_args) if sys.platform == "win32" else " ".join(cmd_args)
     return subprocess.run(
         shell_cmd,
-        shell=True,
+        shell=True,  # nosec B602
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -344,19 +344,21 @@ def main_tokens(argv: Optional[Sequence[str]] = None) -> int:
                 f"{result['total_raw_tokens']} tokens ({result['overall_savings_pct']}%)"
             )
         elif cmd == "bench":
-            agg = result["aggregate"]
+            r_bench: Dict[str, Any] = result
+            agg = r_bench["aggregate"]
             print(
                 f"Isolated Benchmark: {agg['total_raw_tokens']} -> {agg['total_compressed_tokens']} tokens "
                 f"({agg['overall_savings_pct']}% saved)"
             )
-            for bname, bstats in result["benchmarks"].items():
+            for bname, bstats in r_bench["benchmarks"].items():
                 print(
                     f"  - {bname}: {bstats['raw_tokens']} -> {bstats['compressed_tokens']} "
                     f"({bstats['savings_pct']}% saved)"
                 )
         elif cmd == "history":
-            print(f"Recent compression events ({result['count']}):")
-            for ev in result["events"]:
+            r_hist: Dict[str, Any] = result
+            print(f"Recent compression events ({r_hist['count']}):")
+            for ev in r_hist["events"]:
                 print(
                     f"  [{ev['ts']}] {ev['mode']} ({ev['label']}): "
                     f"{ev['raw_tokens']} -> {ev['compressed_tokens']} ({ev['savings_pct']}%)"

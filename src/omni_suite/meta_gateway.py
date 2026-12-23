@@ -456,8 +456,10 @@ class OmniMetaGateway:
             elif method == "prompts/list":
                 result = {"prompts": []}
             elif method == "tools/call":
-                tool_name = str(params.get("name", ""))
-                tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+                p_dict: Dict[str, Any] = params if isinstance(params, dict) else {}
+                tool_name = str(p_dict.get("name", ""))
+                _raw_targs = p_dict.get("arguments")
+                tool_args: Dict[str, Any] = _raw_targs if isinstance(_raw_targs, dict) else {}
                 payload = self._execute_meta_tool(tool_name, tool_args)
                 result = {
                     "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],

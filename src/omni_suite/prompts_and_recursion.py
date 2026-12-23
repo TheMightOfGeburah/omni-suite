@@ -729,7 +729,7 @@ def _build_snapshot_dict(
         "updated_at": updated_at or now,
         "components": normalized,
     }
-    snap["sha256"] = _compute_snapshot_sha256(name, snap["version"], normalized)
+    snap["sha256"] = _compute_snapshot_sha256(name, int(str(snap["version"])), normalized)
     return snap
 
 
@@ -1224,7 +1224,8 @@ def query_improvement_library(
         }
 
     data = _read_json_file(library_path)
-    all_lessons = data.get("lessons") if isinstance(data.get("lessons"), list) else []
+    _raw_all_lessons = data.get("lessons")
+    all_lessons: List[Any] = _raw_all_lessons if isinstance(_raw_all_lessons, list) else []
 
     filtered: List[Dict[str, Any]] = []
     dom_lower = domain_clean.lower()
@@ -1394,7 +1395,8 @@ def reflect_and_update_library(
     library_path = _resolve_harness2_root(omni_home) / "library" / "improvement_library.json"
     if library_path.is_file():
         existing_data = _read_json_file(library_path)
-        existing_lessons = existing_data.get("lessons") if isinstance(existing_data.get("lessons"), list) else []
+        _raw_existing_lessons = existing_data.get("lessons")
+        existing_lessons: List[Any] = _raw_existing_lessons if isinstance(_raw_existing_lessons, list) else []
     else:
         existing_lessons = []
 

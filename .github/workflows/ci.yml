@@ -110,12 +110,14 @@ jobs:
           omni-schema ftest --json
           omni-cua detect --json
           omni-cua mcp-config --json
+          omni-cua translate --provider noca --action click --x 120 --y 48 --state-id ci-obs-1 --json
+          omni-cua five-controls --app editor --action click --state-id ci-obs-1 --expected-state-id ci-obs-1 --json
           omni-cua kinetic-plan --id ci-demo --title "CI Demo" --format vertical --json
           omni-workspace stats --json
           omni-workspace pr 1 --json
           omni-workspace completion --shell bash --json
           omni-radar scan --json || true
-          omni-radar verify src/omni_suite --strict --json
+          omni-radar verify src/omni_suite --strict --deep --json
           omni-radar premortem --task "CI verification check" --domain release_publish --json
           omni-run -- python -c "print('OMNI_CI_RUN_OK')"
           rm -rf "$TMP_OMNI_HOME"

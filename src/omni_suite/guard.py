@@ -1647,7 +1647,8 @@ def format_antigravity_protojson(
         cfg = _omni_config.load_config(apply_env=True)
     except Exception:
         cfg = {}
-    gh_cfg = cfg.get("guard_hooks") if isinstance(cfg.get("guard_hooks"), dict) else {}
+    _raw_gh_cfg = cfg.get("guard_hooks")
+    gh_cfg: Dict[str, Any] = _raw_gh_cfg if isinstance(_raw_gh_cfg, dict) else {}
     if gh_cfg.get("enabled") is False:
         if canonical in ("PreToolUse", "Stop"):
             return {"decision": "allow"}
@@ -1687,7 +1688,8 @@ def format_antigravity_protojson(
             try:
                 from . import rescue as _rescue
 
-                m_cfg = cfg.get("mission_tracking") if isinstance(cfg.get("mission_tracking"), dict) else {}
+                _raw_m_cfg = cfg.get("mission_tracking")
+                m_cfg: Dict[str, Any] = _raw_m_cfg if isinstance(_raw_m_cfg, dict) else {}
                 if bool(m_cfg.get("enabled", True)) and bool(m_cfg.get("capture_file_edits", True)):
                     cid = str(data.get("conversationId") or data.get("conversation_id") or data.get("sessionId") or "").strip()
                     art_raw = data.get("artifactDirectoryPath") or data.get("artifact_directory_path")
@@ -1720,10 +1722,12 @@ def format_antigravity_protojson(
         if not isinstance(transcript_raw, str) or not transcript_raw.strip():
             return {}
 
-        wd_cfg = cfg.get("watchdog") if isinstance(cfg.get("watchdog"), dict) else {}
+        _raw_wd_cfg = cfg.get("watchdog")
+        wd_cfg: Dict[str, Any] = _raw_wd_cfg if isinstance(_raw_wd_cfg, dict) else {}
         tail_bytes = int(wd_cfg.get("tail_bytes") or _TRANSCRIPT_TAIL_MAX_BYTES)
         tokens = _read_transcript_tail_tokens(transcript_raw, max_bytes=tail_bytes)
-        ah_cfg = cfg.get("auto_handoff") if isinstance(cfg.get("auto_handoff"), dict) else {}
+        _raw_ah_cfg = cfg.get("auto_handoff")
+        ah_cfg: Dict[str, Any] = _raw_ah_cfg if isinstance(_raw_ah_cfg, dict) else {}
 
         cfg_warn = int(wd_cfg.get("critical_tokens") or warn_tokens)
         effective_warn = _resolve_warn_tokens(warn_tokens if warn_tokens != 180000 else cfg_warn)
@@ -3004,7 +3008,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 proto_fallback = {"decision": "allow"} if ev_norm in ("PreToolUse", "Stop") else {}
                 print(json.dumps(proto_fallback, ensure_ascii=False))
                 return 0
-            fallback = {
+            fallback: Dict[str, Any] = {
                 "harness": effective_harness,
                 "allowed": True,
                 "action": "allow",

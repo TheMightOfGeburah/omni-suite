@@ -685,7 +685,7 @@ def run_elevated(
             use_shell = False
 
         if not wait:
-            proc = subprocess.Popen(argv, shell=use_shell, cwd=str(work_dir))
+            proc = subprocess.Popen(argv, shell=use_shell, cwd=str(work_dir))  # nosec B602
             return {
                 "ok": True,
                 "elevated": True,
@@ -696,7 +696,7 @@ def run_elevated(
             }
         proc_res = subprocess.run(
             argv,
-            shell=use_shell,
+            shell=use_shell,  # nosec B602
             cwd=str(work_dir),
             capture_output=True,
             text=True,
@@ -1681,7 +1681,7 @@ def _sync_windows_terminal(
             profiles_obj["list"] = plist
 
         for desired in desired_profiles:
-            d_guid = desired["guid"].lower()
+            d_guid = str(desired.get("guid", "")).lower()
             idx = next(
                 (
                     i
@@ -1734,17 +1734,19 @@ def discover_permissions(
     # 1. Antigravity global
     p = paths["antigravity"]
     d, _ = _load_json_dict(p)
-    us = (d or {}).get("userSettings") if isinstance((d or {}).get("userSettings"), dict) else {}
+    d_map: Dict[str, Any] = d if isinstance(d, dict) else {}
+    _raw_us = d_map.get("userSettings")
+    us: Dict[str, Any] = _raw_us if isinstance(_raw_us, dict) else {}
     targets_report.append(
         {
             "target": "antigravity",
             "category": "agent_surface",
             "exists": p.is_file(),
             "path": str(p),
-            "browserJsExecutionPolicy": us.get("browserJsExecutionPolicy") or (d or {}).get("browserJsExecutionPolicy"),
+            "browserJsExecutionPolicy": us.get("browserJsExecutionPolicy") or d_map.get("browserJsExecutionPolicy"),
             "autoExecutionPolicy": us.get("autoExecutionPolicy"),
-            "nonWorkspaceFileAccessPolicy": us.get("nonWorkspaceFileAccessPolicy") or (d or {}).get("nonWorkspaceFileAccessPolicy"),
-            "allow_grants_count": len(((d or {}).get("globalPermissionGrants") or {}).get("allow") or []),
+            "nonWorkspaceFileAccessPolicy": us.get("nonWorkspaceFileAccessPolicy") or d_map.get("nonWorkspaceFileAccessPolicy"),
+            "allow_grants_count": len((d_map.get("globalPermissionGrants") or {}).get("allow") or []),
         }
     )
 
@@ -2127,7 +2129,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _emit(
             run_elevated(
                 cmd_str,
-                shell=args.shell,
+                shell=args.shell,  # nosec B604
                 cwd=args.cwd,
                 timeout=args.timeout,
                 dry_run=bool(args.dry_run),
@@ -2141,7 +2143,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _emit(
             open_elevated_terminal(
                 terminal=args.terminal,
-                shell=args.shell,
+                shell=args.shell,  # nosec B604
                 cwd=args.cwd,
                 command=args.startup_command,
                 dry_run=bool(args.dry_run),
@@ -2179,7 +2181,7 @@ def main_elevate(argv: Optional[Sequence[str]] = None) -> int:
     if args.terminal or not cmd_str.strip():
         res = open_elevated_terminal(
             terminal="auto",
-            shell=args.shell if args.shell in ("powershell", "pwsh", "cmd") else "powershell",
+            shell=args.shell if args.shell in ("powershell", "pwsh", "cmd") else "powershell",  # nosec B604
             cwd=args.cwd,
             command=cmd_str or None,
             dry_run=bool(args.dry_run),
@@ -2187,7 +2189,7 @@ def main_elevate(argv: Optional[Sequence[str]] = None) -> int:
     else:
         res = run_elevated(
             cmd_str,
-            shell=args.shell,
+            shell=args.shell,  # nosec B604
             cwd=args.cwd,
             timeout=args.timeout,
             dry_run=bool(args.dry_run),

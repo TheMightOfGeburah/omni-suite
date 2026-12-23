@@ -109,7 +109,7 @@ class OmniHarnessEngine:
 
             elev_res = permissions.run_elevated(
                 command,
-                shell=shell,
+                shell=shell,  # nosec B604
                 cwd=work_dir,
                 timeout=float(timeout),
                 omni_home=self.omni_home,
@@ -137,7 +137,7 @@ class OmniHarnessEngine:
             try:
                 proc = subprocess.run(
                     command,
-                    shell=is_shell,
+                    shell=is_shell,  # nosec B602
                     cwd=str(work_dir),
                     capture_output=True,
                     text=True,

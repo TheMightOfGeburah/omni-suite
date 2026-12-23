@@ -1128,7 +1128,7 @@ def _build_control_center_class() -> type:
             title_lbl = QLabel(f"Omni Suite Control Center  v{__version__}")
             title_lbl.setObjectName("HeaderTitle")
             self.subtitle_lbl = QLabel(
-                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 48 Skills, Parity, Auto, Wire & Guard"
+                "Portable MCP Gateway, Token Optimizer, Session Handoff/Cache-TTL, 10-Provider Bridge, LCU/Senses, 49 Skills, Parity, Auto, Wire & Guard"
             )
             self.subtitle_lbl.setObjectName("HeaderSub")
             title_box.addWidget(title_lbl)
@@ -1521,7 +1521,8 @@ def _build_control_center_class() -> type:
             res = _safe_compute_adaptive_policy()
             self.handoff_output.setPlainText(json.dumps(res, indent=2, ensure_ascii=False))
             if res.get("ok"):
-                limits = res.get("computed_limits") if isinstance(res.get("computed_limits"), dict) else {}
+                _raw_limits = res.get("computed_limits")
+                limits: Dict[str, Any] = _raw_limits if isinstance(_raw_limits, dict) else {}
                 agy_ov = limits.get("agy_override")
                 if agy_ov:
                     self.compact_threshold_input.setText(str(agy_ov))
@@ -1938,12 +1939,12 @@ def _build_control_center_class() -> type:
             layout = QVBoxLayout(widget)
             splitter = QSplitter(Qt.Orientation.Horizontal)
 
-            # 1) Bundled Skills pane (48 MIT skills w/ category filter)
+            # 1) Bundled Skills pane (49 MIT skills w/ category filter)
             skills_group = QGroupBox("Bundled Skills (omni-skills)")
             skills_layout = QVBoxLayout(skills_group)
             sk_bar = QHBoxLayout()
             self.skills_search_input = QLineEdit()
-            self.skills_search_input.setPlaceholderText("Search 48 skills...")
+            self.skills_search_input.setPlaceholderText("Search 49 skills...")
             self.skills_search_input.returnPressed.connect(self._refresh_skills)
             sk_bar.addWidget(self.skills_search_input, 1)
 
@@ -1982,12 +1983,12 @@ def _build_control_center_class() -> type:
             skills_layout.addLayout(sk_actions)
             splitter.addWidget(skills_group)
 
-            # 2) Upstream Catalog pane (45 entries)
+            # 2) Upstream Catalog pane (46 entries)
             cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
             cat_layout = QVBoxLayout(cat_group)
             cat_bar = QHBoxLayout()
             self.catalog_search_input = QLineEdit()
-            self.catalog_search_input.setPlaceholderText("Filter 45 entries...")
+            self.catalog_search_input.setPlaceholderText("Filter 46 entries...")
             self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
             cat_bar.addWidget(self.catalog_search_input, 1)
 

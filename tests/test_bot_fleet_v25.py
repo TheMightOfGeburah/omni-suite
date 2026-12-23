@@ -16,7 +16,7 @@ from omni_suite import starter_skills
 
 
 def test_v25_config_bot_fleet_roster_routing_inbox_and_playbooks(tmp_path: Path) -> None:
-    assert omni_suite.__version__ == "2.9.0"
+    assert omni_suite.__version__ == "2.10.0"
     schema = omni_config.get_config_schema()
     assert schema["categories_count"] == 20
     assert schema["options_count"] == 179
@@ -24,7 +24,7 @@ def test_v25_config_bot_fleet_roster_routing_inbox_and_playbooks(tmp_path: Path)
 
     # Bundled starter skills count = 44 including omni-bot-fleet
     listed = starter_skills.list_starter_skills()
-    assert len(listed) == 48
+    assert len(listed) == 49
     assert any(s["name"] == "omni-bot-fleet" for s in listed)
 
     omni_home = tmp_path / "omni_home"

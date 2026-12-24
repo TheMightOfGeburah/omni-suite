@@ -560,7 +560,19 @@ def sync_discipline_rules(
             existing = ""
 
         if mode == "standalone":
-            desired = block + "\n"
+            disc_fm = (
+                "---\n"
+                "trigger: always_on\n"
+                'description: "Omni Token, Context, Warm-Cache & Swarm Discipline."\n'
+                "---\n\n"
+            )
+            prec_fm = (
+                "---\n"
+                "trigger: always_on\n"
+                'description: "Omni Precision-Boundary, Anti-False-Positive & Omni-Linguistics."\n'
+                "---\n\n"
+            )
+            desired = disc_fm + block + "\n"
             if existed and existing == desired:
                 disc_raw_status = "unchanged"
             elif not existed:
@@ -580,7 +592,7 @@ def sync_discipline_rules(
                 prec_existing = (
                     prec_dest.read_text(encoding="utf-8", errors="replace") if prec_existed else ""
                 )
-                prec_desired = precision_block + "\n"
+                prec_desired = prec_fm + precision_block + "\n"
                 if prec_existed and prec_existing == prec_desired:
                     prec_raw_status = "unchanged"
                 elif not prec_existed:

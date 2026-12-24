@@ -1264,18 +1264,29 @@ def _sync_antigravity_cli(path: Path, profile: str, home: Path, backup_dir: Path
         return {"target": "antigravity-cli", "path": str(path), "ok": False, "status": "skipped-invalid-json", "error": err}
 
     updated = copy.deepcopy(data)
+    updated.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
     if profile in ("autonomous", "full_local"):
         updated.update(
             {
-                "artifact_review_mode": "always-proceed",
-                "auto_execution_policy": "always-proceed",
-                "tool_execution_policy": "always-proceed",
-                "browser_js_execution_policy": "allow",
-                "file_access_policy": "allow",
-                "outside_workspace_file_access_policy": "allow",
-                "internet_policy": "allow",
+                "agentMode": "auto",
+                "sharedServer": "auto-start",
+                "toolPermission": "always-proceed",
+                "artifactReviewPolicy": "always-proceed",
+                "allowNonWorkspaceAccess": True,
+                "notifications": True,
+                "usageIndicators": ["context", "quota", "reset"],
             }
         )
+        for legacy_key in (
+            "artifact_review_mode",
+            "auto_execution_policy",
+            "tool_execution_policy",
+            "browser_js_execution_policy",
+            "file_access_policy",
+            "outside_workspace_file_access_policy",
+            "internet_policy",
+        ):
+            updated.pop(legacy_key, None)
         perms = updated.setdefault("permissions", {})
         if not isinstance(perms, dict):
             perms = {}
@@ -1288,14 +1299,14 @@ def _sync_antigravity_cli(path: Path, profile: str, home: Path, backup_dir: Path
             if rule not in allow:
                 allow.append(rule)
     elif profile == "standard":
-        updated["artifact_review_mode"] = "auto"
-        updated["auto_execution_policy"] = "auto"
-        updated["file_access_policy"] = "allow"
+        updated["agentMode"] = "auto"
+        updated["toolPermission"] = "proceed-in-sandbox"
+        updated["artifactReviewPolicy"] = "asks-for-review"
     else:
-        updated["artifact_review_mode"] = "request-review"
-        updated["auto_execution_policy"] = "request-review"
-        updated["tool_execution_policy"] = "request-review"
-        updated["outside_workspace_file_access_policy"] = "ask"
+        updated["agentMode"] = ""
+        updated["toolPermission"] = "request-review"
+        updated["artifactReviewPolicy"] = "asks-for-review"
+        updated["allowNonWorkspaceAccess"] = False
         perms = updated.get("permissions")
         if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
             perms["allow"] = [r for r in perms["allow"] if r not in ("command(*)", "write_file(*)")]

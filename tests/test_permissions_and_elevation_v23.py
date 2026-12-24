@@ -152,10 +152,12 @@ def test_permissions_sync_idempotent_backups_and_preserves_user_keys(tmp_path: P
     assert ("mcp", "custom-server") in pairs
     assert ("command", "*") in pairs
 
-    # Antigravity CLI preserves customFlag
+    # Antigravity CLI preserves customFlag and uses official camelCase schema
     cli_data = json.loads(paths["antigravity-cli"].read_text(encoding="utf-8"))
     assert cli_data["customFlag"] == "keep-me"
-    assert cli_data["auto_execution_policy"] == "always-proceed"
+    assert cli_data["toolPermission"] == "always-proceed"
+    assert cli_data["artifactReviewPolicy"] == "always-proceed"
+    assert cli_data["allowNonWorkspaceAccess"] is True
     assert "command(*)" in cli_data["permissions"]["allow"]
 
     # Gemini CLI preserves hooks, mcpServers, auth

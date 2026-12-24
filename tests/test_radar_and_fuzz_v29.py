@@ -213,3 +213,24 @@ def test_hypothesis_fuzz_guard_workspace_and_cua(tmp_path: Path) -> None:
     _fuzz_workspace_policy()
     _fuzz_cua_translate()
     _fuzz_canvas_save()
+
+
+def test_scan_antigravity_defaults_detects_missing_frontmatter_and_legacy_cli(tmp_path: Path) -> None:
+    gemini_home = tmp_path / ".gemini"
+    rules_dir = gemini_home / "config" / "rules"
+    rules_dir.mkdir(parents=True)
+    (rules_dir / "valid.md").write_text("---\ntrigger: always_on\ndescription: ok\n---\n\n# Ok\n", encoding="utf-8")
+    (rules_dir / "broken.md").write_text("# Missing frontmatter\n", encoding="utf-8")
+    cli_dir = gemini_home / "antigravity-cli"
+    cli_dir.mkdir(parents=True)
+    (cli_dir / "settings.json").write_text('{"approval_mode": "auto", "toolPermission": "auto"}\n', encoding="utf-8")
+
+    findings = radar._scan_antigravity_defaults(gemini_home)
+    cats = {f["category"] for f in findings}
+    assert "antigravity_rule_frontmatter_missing" in cats
+    assert "antigravity_cli_legacy_schema" in cats
+
+    # After fixing both, findings drop to zero
+    (rules_dir / "broken.md").write_text("---\ntrigger: always_on\n---\n\n# Fixed\n", encoding="utf-8")
+    (cli_dir / "settings.json").write_text('{"toolPermission": "auto"}\n', encoding="utf-8")
+    assert radar._scan_antigravity_defaults(gemini_home) == []

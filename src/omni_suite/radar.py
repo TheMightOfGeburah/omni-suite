@@ -317,6 +317,51 @@ def _scan_plugin_skill_drift(plugins_dir: Optional[Path] = None) -> List[Dict[st
     return findings
 
 
+def _scan_antigravity_defaults(gemini_home: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Detect silent Antigravity customization schema drift (missing rule trigger frontmatter or legacy snake_case CLI settings)."""
+    base = gemini_home if gemini_home is not None else (Path.home() / ".gemini")
+    findings: List[Dict[str, Any]] = []
+    rules_dir = base / "config" / "rules"
+    if rules_dir.is_dir():
+        try:
+            for rf in sorted(rules_dir.glob("*.md")):
+                head = rf.read_text(encoding="utf-8", errors="replace")[:300]
+                if not head.startswith("---\n") or "trigger:" not in head:
+                    findings.append(
+                        {
+                            "category": "antigravity_rule_frontmatter_missing",
+                            "severity": "medium",
+                            "path": str(rf),
+                            "remediation": "Add YAML frontmatter (`---\\ntrigger: always_on\\n---`) or run `omni-wire sync-rules`.",
+                        }
+                    )
+        except OSError:
+            pass
+    cli_settings = base / "antigravity-cli" / "settings.json"
+    if cli_settings.is_file():
+        try:
+            raw = json.loads(cli_settings.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                legacy = [
+                    k
+                    for k in ("approval_mode", "auto_approve_safe_tools", "allow_non_workspace_access", "max_auto_steps")
+                    if k in raw
+                ]
+                if legacy:
+                    findings.append(
+                        {
+                            "category": "antigravity_cli_legacy_schema",
+                            "severity": "medium",
+                            "path": str(cli_settings),
+                            "legacy_keys": legacy,
+                            "remediation": "Run `omni-permissions sync` to migrate to official camelCase CLI settings.",
+                        }
+                    )
+        except Exception:
+            pass
+    return findings
+
+
 def scan_ecosystem(
     *,
     omni_home: Optional[Union[str, Path]] = None,
@@ -366,6 +411,8 @@ def scan_ecosystem(
     findings.extend(_scan_symlink_cycles(scan_repos))
     p_dir = Path(plugins_dir).expanduser() if plugins_dir is not None else None
     findings.extend(_scan_plugin_skill_drift(p_dir))
+    gemini_base = p_dir.parent.parent if (p_dir is not None and p_dir.parent.name == "config") else None
+    findings.extend(_scan_antigravity_defaults(gemini_base))
 
     if missing_clis:
         findings.append(

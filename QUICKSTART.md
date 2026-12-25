@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v2.11.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v2.11.1 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 

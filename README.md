@@ -10,7 +10,7 @@ Modern agent setups often register 30 to 60+ MCP servers across multiple editors
 
 Omni Suite solves these problems cleanly using only the Python standard library in core (`dependencies = []`), with strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`):
 
-| Workload | Baseline | With Omni Suite v2.11.0 | Measured Reduction / Guarantee |
+| Workload | Baseline | With Omni Suite v2.11.1 | Measured Reduction / Guarantee |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
 | Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |

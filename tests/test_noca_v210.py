@@ -1,4 +1,4 @@
-"""Tests for OmniSuite v2.10.0/v2.11.0: NVIDIA NOCA integration, Five Controls policy, deep omni-radar & Hypothesis fuzzing."""
+"""Tests for OmniSuite v2.10.0/v2.11.1: NVIDIA NOCA integration, Five Controls policy, deep omni-radar & Hypothesis fuzzing."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from omni_suite.mcp_server import OmniHarnessServer
 
 
 def test_v210_version_skills_and_catalog_counts() -> None:
-    assert __version__ == "2.11.0"
+    assert __version__ == "2.11.1"
     skills = starter_skills.list_starter_skills()
     assert len(skills) == 49
     names = {s["name"] for s in skills}

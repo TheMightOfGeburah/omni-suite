@@ -4,6 +4,15 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.1] - 2026-12-25
+
+### Fixed
+- **Antigravity Standalone Rule Frontmatter (`omni_suite.wire`)**: `sync-rules` now always emits valid YAML `trigger: always_on` frontmatter for standalone rules written to `~/.gemini/config/rules/*.md` so Antigravity never silently discards them.
+- **Official Antigravity CLI v1.6.x Settings Schema (`omni_suite.permissions`)**: `_sync_antigravity_cli()` now emits the official camelCase schema (`$schema`, `agentMode`, `sharedServer`, `toolPermission`, `artifactReviewPolicy`, `allowNonWorkspaceAccess`, `notifications`, `usageIndicators`) and strips ignored legacy snake_case keys.
+
+### Added
+- **Antigravity Defaults Drift Audit (`omni_suite.radar`)**: Added `_scan_antigravity_defaults()` to detect missing rule `trigger:` frontmatter and legacy snake_case CLI settings keys automatically during `omni-radar scan`.
+
 ## [2.11.0] - 2026-12-23
 
 ### Added

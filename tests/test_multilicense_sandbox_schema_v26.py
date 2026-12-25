@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_v26_multilicense_reuse_and_cli_surface() -> None:
-    assert __version__ == "2.11.1"
+    assert __version__ == "2.11.2"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-schema" in doctor.OMNI_CLIS
 

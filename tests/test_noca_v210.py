@@ -12,7 +12,7 @@ from omni_suite.mcp_server import OmniHarnessServer
 
 
 def test_v210_version_skills_and_catalog_counts() -> None:
-    assert __version__ == "2.11.1"
+    assert __version__ == "2.11.2"
     skills = starter_skills.list_starter_skills()
     assert len(skills) == 49
     names = {s["name"] for s in skills}

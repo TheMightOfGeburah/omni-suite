@@ -17,7 +17,7 @@ from omni_suite import permissions as omni_perms
 
 
 def test_v24_config_categories_and_lineage_kinship_graph(tmp_path: Path) -> None:
-    assert omni_suite.__version__ == "2.11.1"
+    assert omni_suite.__version__ == "2.11.2"
     schema = omni_config.get_config_schema()
     assert schema["categories_count"] == 20
     assert schema["options_count"] == 179

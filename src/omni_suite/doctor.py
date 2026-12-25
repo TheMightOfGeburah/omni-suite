@@ -429,6 +429,43 @@ def _build_providers_summary() -> Dict[str, Any]:
     }
 
 
+def _inspect_antigravity_defaults_summary(home_dir: Optional[Union[str, Path]] = None) -> Dict[str, Any]:
+    """Return a non-secret summary of Antigravity rules, camelCase CLI settings, and hooks."""
+    base = (Path(home_dir).expanduser() if home_dir is not None else Path.home()) / ".gemini"
+    rules_dir = base / "config" / "rules"
+    rules_count = 0
+    invalid_rules = 0
+    if rules_dir.is_dir():
+        try:
+            for rf in sorted(rules_dir.glob("*.md")):
+                rules_count += 1
+                head = rf.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")[:300]
+                if not head.startswith("---\n") or "trigger:" not in head:
+                    invalid_rules += 1
+        except OSError:
+            pass
+    cli_settings = base / "antigravity-cli" / "settings.json"
+    cli_camelcase = True
+    cli_configured = cli_settings.is_file()
+    if cli_configured:
+        try:
+            raw = json.loads(cli_settings.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                legacy = {"approval_mode", "auto_approve_safe_tools", "allow_non_workspace_access", "max_auto_steps"}
+                cli_camelcase = not any(k in raw for k in legacy)
+        except Exception:
+            cli_camelcase = False
+    hooks_configured = (base / "config" / "hooks.json").is_file()
+    return {
+        "rules_count": rules_count,
+        "rules_valid": invalid_rules == 0,
+        "invalid_rules_count": invalid_rules,
+        "cli_settings_exists": cli_configured,
+        "cli_settings_camelcase": cli_camelcase,
+        "hooks_configured": hooks_configured,
+    }
+
+
 def run_doctor(
     home_dir: Optional[Union[str, Path]] = None,
     *,
@@ -476,6 +513,7 @@ def run_doctor(
     optional_extras = _detect_optional_extras()
     providers_summary = _build_providers_summary()
     auto_compact_override = _build_auto_compact_summary()
+    antigravity_defaults = _inspect_antigravity_defaults_summary(home_dir=home_dir)
     try:
         from . import permissions as omni_permissions
 
@@ -574,6 +612,7 @@ def run_doctor(
         "optional_extras": optional_extras,
         "providers_summary": providers_summary,
         "auto_compact_override": auto_compact_override,
+        "antigravity_defaults": antigravity_defaults,
         "elevation_status": elevation_status,
         "recommendations": tips,
     }
@@ -660,6 +699,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(
             f"Auto-Compact Override ({ac.get('env_var', 'AGY_CLI_AUTO_COMPACT_OVERRIDE')}): "
             f"{ac_val} (source={ac.get('source', 'unset')})"
+        )
+        ag = report.get("antigravity_defaults", {})
+        print(
+            f"Antigravity Defaults: rules={ag.get('rules_count', 0)} (valid={ag.get('rules_valid', True)}) | "
+            f"cli_camelcase={ag.get('cli_settings_camelcase', True)} | hooks={ag.get('hooks_configured', False)}"
         )
         extras_avail = [k for k, v in report["optional_extras"].items() if v]
         print(f"Optional extras installed: {', '.join(extras_avail) or 'none (pure stdlib mode)'}")

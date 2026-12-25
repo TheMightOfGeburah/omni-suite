@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from omni_suite.mcp_server import OmniHarnessServer
 
 
 def test_v290_version_cli_skill_and_config_counts() -> None:
-    assert __version__ == "2.11.1"
+    assert __version__ == "2.11.2"
     assert len(doctor.OMNI_CLIS) == 31
     assert "omni-radar" in doctor.OMNI_CLIS
     skills = starter_skills.list_starter_skills()
@@ -234,3 +235,69 @@ def test_scan_antigravity_defaults_detects_missing_frontmatter_and_legacy_cli(tm
     (rules_dir / "broken.md").write_text("---\ntrigger: always_on\n---\n\n# Fixed\n", encoding="utf-8")
     (cli_dir / "settings.json").write_text('{"toolPermission": "auto"}\n', encoding="utf-8")
     assert radar._scan_antigravity_defaults(gemini_home) == []
+
+    # Broken hook target detection
+    existing_hook = tmp_path / "ok_hook.py"
+    existing_hook.write_text("print('ok')\n", encoding="utf-8")
+    missing_hook = tmp_path / "missing_hook.py"
+    hooks_cfg = {
+        "omni": {
+            "PostToolUse": [
+                {"hooks": [{"command": f'python "{missing_hook}"'}]},
+                {"hooks": [{"command": f'python "{existing_hook}"'}]},
+            ]
+        }
+    }
+    (gemini_home / "config" / "hooks.json").write_text(json.dumps(hooks_cfg), encoding="utf-8")
+    hook_findings = radar._scan_antigravity_defaults(gemini_home)
+    assert len(hook_findings) == 1
+    assert hook_findings[0]["category"] == "antigravity_broken_hook_target"
+    assert str(missing_hook) in hook_findings[0]["missing_target"]
+
+    # Broken MCP entrypoint detection
+    ag_dir = gemini_home / "antigravity"
+    ag_dir.mkdir(parents=True)
+    missing_srv_script = tmp_path / "dead_server.py"
+    mcp_cfg = {
+        "mcpServers": {
+            "dead": {"command": sys.executable, "args": [str(missing_srv_script)]},
+            "disabled-dead": {"command": sys.executable, "args": [str(missing_srv_script)], "disabled": True},
+            "live": {"command": sys.executable, "args": [str(existing_hook)]},
+        }
+    }
+    (ag_dir / "mcp_config.json").write_text(json.dumps(mcp_cfg), encoding="utf-8")
+    mcp_findings = radar._scan_mcp_config_drift(gemini_home)
+    assert len(mcp_findings) == 1
+    assert mcp_findings[0]["category"] == "mcp_broken_entrypoint"
+    assert mcp_findings[0]["server"] == "dead"
+
+    # Doctor reports antigravity_defaults summary without exposing secrets
+    from omni_suite import doctor
+
+    doc = doctor.run_doctor(home_dir=tmp_path)
+    ag_doc = doc["antigravity_defaults"]
+    assert ag_doc["rules_count"] == 2
+    assert ag_doc["rules_valid"] is True
+    assert ag_doc["cli_settings_camelcase"] is True
+    assert ag_doc["hooks_configured"] is True
+
+    # Hypothesis fuzz: hook command extraction and MCP config scan never crash on arbitrary dicts/strings
+    hypothesis = pytest.importorskip("hypothesis")
+    st = pytest.importorskip("hypothesis.strategies")
+
+    @hypothesis.settings(max_examples=30, deadline=None)
+    @hypothesis.given(
+        cmd=st.text(max_size=100),
+        disabled=st.booleans(),
+    )
+    def _fuzz_hook_and_mcp_scan(cmd: str, disabled: bool) -> None:
+        cmds = radar._iter_hook_commands({"a": [{"command": cmd}, {"nested": {"command": 123}}]})
+        assert isinstance(cmds, list)
+        (ag_dir / "mcp_config.json").write_text(
+            json.dumps({"mcpServers": {"fuzz": {"command": cmd, "args": [cmd], "disabled": disabled}}}),
+            encoding="utf-8",
+        )
+        res = radar._scan_mcp_config_drift(gemini_home)
+        assert isinstance(res, list)
+
+    _fuzz_hook_and_mcp_scan()

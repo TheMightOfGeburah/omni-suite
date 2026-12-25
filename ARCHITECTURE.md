@@ -135,7 +135,7 @@ flowchart TD
 
 | Module | Entrypoint | Core Responsibilities |
 | --- | --- | --- |
-| `omni_suite/__init__.py` | — | Package `__version__` (`2.11.1`), `configure_utf8_stdio()`, `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
+| `omni_suite/__init__.py` | — | Package `__version__` (`2.11.2`), `configure_utf8_stdio()`, `get_omni_home()` (`OMNI_HOME` or `~/.omni-suite`), and directory initialization. |
 | `omni_suite/interchange.py` | — | **Omni-Linguistics Structured Interchange** (`INTERCHANGE_FORMATS` = 5 formats: `json`, `yaml`, `markdown`, `toon`, `symbols`): lossless `encode_toon`/`decode_toon` (tabular uniform dict lists `items[N]{c1,c2}:`, comma/quote escaping, nested dicts/lists/scalars), `format_symbol_map`/`parse_symbol_map`, stdlib AST `extract_python_symbol_map` (`path :: symbol :: Lstart-Lend`), `render_yaml_compact`, `render_markdown_table`, and `render_interchange`. |
 | `omni_suite/token_telemetry.py` | — | Thread-safe SQLite WAL ledger (`OMNI_TOKEN_TELEMETRY_DB`), atomic JSON summary mirror, rotating raw command log archive (`OMNI_CMD_LOG_DIR`, default `max_keep=200`), `record_savings`, `get_summary`, `reset_telemetry`. |
 | `omni_suite/token_reducer.py` | — | `estimate_tokens`, `compress_cli_output`, `compress_cli_delta`, `compress_code_ast` (Python AST + TS/JS/Rust/Go), `caveman_terse`, `ponytail_audit`, and 16-mode `run_token_optimizer`. |

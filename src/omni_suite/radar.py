@@ -142,6 +142,21 @@ def _scan_broken_shims(bin_dirs: Sequence[Path]) -> List[Dict[str, Any]]:
                     "remediation": f"Regenerate or remove stale shim {shim.name}",
                 }
             )
+        if os.name != "nt":
+            try:
+                for entry in sorted(bdir.iterdir()):
+                    if entry.is_symlink() and not entry.exists():
+                        broken.append(
+                            {
+                                "category": "broken_shim",
+                                "severity": "medium",
+                                "shim": str(entry),
+                                "missing_target": str(os.readlink(entry)),
+                                "remediation": f"Repair or remove broken symlink {entry.name}",
+                            }
+                        )
+            except OSError:
+                pass
     return broken
 
 
@@ -317,15 +332,37 @@ def _scan_plugin_skill_drift(plugins_dir: Optional[Path] = None) -> List[Dict[st
     return findings
 
 
+def _iter_hook_commands(node: Any) -> List[str]:
+    cmds: List[str] = []
+    if isinstance(node, dict):
+        cmd_val = node.get("command")
+        if isinstance(cmd_val, str) and cmd_val.strip():
+            cmds.append(cmd_val.strip())
+        for val in node.values():
+            if isinstance(val, (dict, list)):
+                cmds.extend(_iter_hook_commands(val))
+    elif isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)):
+                cmds.extend(_iter_hook_commands(item))
+    return cmds
+
+
+def _is_explicit_fs_path(token: str) -> bool:
+    if not token or "${" in token or "%" in token:
+        return False
+    return bool(re.match(r"^[A-Za-z]:[\\/]", token) or token.startswith("/"))
+
+
 def _scan_antigravity_defaults(gemini_home: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Detect silent Antigravity customization schema drift (missing rule trigger frontmatter or legacy snake_case CLI settings)."""
+    """Detect silent Antigravity customization schema drift (missing rule trigger frontmatter, legacy snake_case CLI settings, or broken hooks)."""
     base = gemini_home if gemini_home is not None else (Path.home() / ".gemini")
     findings: List[Dict[str, Any]] = []
     rules_dir = base / "config" / "rules"
     if rules_dir.is_dir():
         try:
             for rf in sorted(rules_dir.glob("*.md")):
-                head = rf.read_text(encoding="utf-8", errors="replace")[:300]
+                head = rf.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")[:300]
                 if not head.startswith("---\n") or "trigger:" not in head:
                     findings.append(
                         {
@@ -359,6 +396,87 @@ def _scan_antigravity_defaults(gemini_home: Optional[Path] = None) -> List[Dict[
                     )
         except Exception:
             pass
+    hooks_file = base / "config" / "hooks.json"
+    if hooks_file.is_file():
+        try:
+            hdata = json.loads(hooks_file.read_text(encoding="utf-8"))
+            for cmd_str in _iter_hook_commands(hdata):
+                quoted = [m.group(1) for m in _CMD_TARGET_RE.finditer(cmd_str)]
+                for qpath in quoted:
+                    if _is_explicit_fs_path(qpath) and not Path(qpath).exists():
+                        findings.append(
+                            {
+                                "category": "antigravity_broken_hook_target",
+                                "severity": "medium",
+                                "path": str(hooks_file),
+                                "missing_target": qpath,
+                                "remediation": f"Repair or remove hook referencing missing file {qpath}.",
+                            }
+                        )
+        except Exception:
+            pass
+    return findings
+
+
+def _scan_mcp_config_drift(gemini_home: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Detect enabled stdio MCP server entries pointing to missing executables or script paths."""
+    base = gemini_home if gemini_home is not None else (Path.home() / ".gemini")
+    cfg_paths = (
+        base / "antigravity" / "mcp_config.json",
+        base / "config" / "mcp_config.json",
+        base / "antigravity-cli" / "mcp_config.json",
+        base / "antigravity-ide" / "mcp_config.json",
+    )
+    findings: List[Dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    script_exts = (".py", ".js", ".mjs", ".cjs", ".exe")
+    for cfg in cfg_paths:
+        if not cfg.is_file():
+            continue
+        try:
+            data = json.loads(cfg.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        if not isinstance(servers, dict):
+            continue
+        for srv_name, sdef in sorted(servers.items()):
+            if not isinstance(sdef, dict) or sdef.get("disabled") or sdef.get("enabled") is False:
+                continue
+            cmd = str(sdef.get("command") or "").strip()
+            if not cmd:
+                continue
+            if _is_explicit_fs_path(cmd) and not Path(cmd).exists():
+                key = (str(cfg), srv_name, cmd)
+                if key not in seen:
+                    seen.add(key)
+                    findings.append(
+                        {
+                            "category": "mcp_broken_entrypoint",
+                            "severity": "high",
+                            "server": srv_name,
+                            "path": str(cfg),
+                            "missing_target": cmd,
+                            "remediation": f"Repair or disable MCP server {srv_name} (missing command {cmd}).",
+                        }
+                    )
+                continue
+            for raw_arg in sdef.get("args") or []:
+                arg = str(raw_arg).strip()
+                if _is_explicit_fs_path(arg) and arg.lower().endswith(script_exts) and not Path(arg).exists():
+                    key = (str(cfg), srv_name, arg)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(
+                            {
+                                "category": "mcp_broken_entrypoint",
+                                "severity": "high",
+                                "server": srv_name,
+                                "path": str(cfg),
+                                "missing_target": arg,
+                                "remediation": f"Repair or disable MCP server {srv_name} (missing script {arg}).",
+                            }
+                        )
     return findings
 
 
@@ -397,6 +515,8 @@ def scan_ecosystem(
         default_shim_dirs = [
             user_home / ".local" / "bin",
             user_home / ".gemini" / "antigravity" / "bin",
+            user_home / ".gemini" / "antigravity-cli" / "bin",
+            user_home / ".gemini" / "antigravity-ide" / "bin",
         ]
 
     scan_repos: List[Path] = [Path(p) for p in (repo_paths or [])]
@@ -412,7 +532,10 @@ def scan_ecosystem(
     p_dir = Path(plugins_dir).expanduser() if plugins_dir is not None else None
     findings.extend(_scan_plugin_skill_drift(p_dir))
     gemini_base = p_dir.parent.parent if (p_dir is not None and p_dir.parent.name == "config") else None
-    findings.extend(_scan_antigravity_defaults(gemini_base))
+    ag_findings = _scan_antigravity_defaults(gemini_base)
+    mcp_findings = _scan_mcp_config_drift(gemini_base)
+    findings.extend(ag_findings)
+    findings.extend(mcp_findings)
 
     if missing_clis:
         findings.append(
@@ -477,6 +600,12 @@ def scan_ecosystem(
     except Exception:
         cua_stack = {}
 
+    ag_summary = omni_doctor._inspect_antigravity_defaults_summary(
+        home_dir=gemini_base.parent if gemini_base is not None else None
+    )
+    ag_summary["broken_hooks"] = sum(1 for f in ag_findings if f.get("category") == "antigravity_broken_hook_target")
+    ag_summary["broken_mcp_entrypoints"] = len(mcp_findings)
+
     return {
         "ok": True,
         "version": __version__,
@@ -499,6 +628,7 @@ def scan_ecosystem(
         },
         "audit_toolchain": toolchain,
         "cua_stack": cua_stack,
+        "antigravity_defaults": ag_summary,
         "findings": findings,
     }
 

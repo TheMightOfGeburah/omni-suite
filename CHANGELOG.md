@@ -4,6 +4,12 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.2] - 2026-12-25
+
+### Added
+- **Hook Target & MCP Entrypoint Drift Radar (`omni_suite.radar`)**: Extended `_scan_antigravity_defaults()` to detect broken `hooks.json` command script/binary targets (`antigravity_broken_hook_target`), added `_scan_mcp_config_drift()` to catch enabled stdio MCP configs referencing missing commands/scripts (`mcp_broken_entrypoint`), added broken POSIX symlink shim checks and `antigravity-{cli,ide}/bin` shim directories, and included structured `antigravity_defaults` telemetry in `scan_ecosystem()`.
+- **Antigravity Defaults Summary in `omni-doctor` (`omni_suite.doctor`)**: Added `_inspect_antigravity_defaults_summary()` reporting `rules_count`, `rules_valid`, `cli_settings_camelcase`, and `hooks_configured` across JSON and human-readable outputs without exposing secrets.
+
 ## [2.11.1] - 2026-12-25
 
 ### Fixed

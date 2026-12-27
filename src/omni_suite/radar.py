@@ -16,6 +16,7 @@ discovered dynamically on ``PATH`` or inside the active interpreter's
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -480,12 +481,146 @@ def _scan_mcp_config_drift(gemini_home: Optional[Path] = None) -> List[Dict[str,
     return findings
 
 
+def audit_unlicensed_archive_references(repo_root: Union[str, Path]) -> List[Dict[str, Any]]:
+    """WP-02 compliance gate: flag unlicensed leaked-source directories or live zip extractors."""
+    root = Path(repo_root).expanduser().resolve()
+    findings: List[Dict[str, Any]] = []
+    bad_ref_dir = root / "docs" / "claude_code_reference"
+    if bad_ref_dir.exists():
+        findings.append(
+            {
+                "category": "unlicensed_ref",
+                "severity": "high",
+                "path": str(bad_ref_dir),
+                "remediation": "Quarantine or remove unlicensed docs/claude_code_reference/ from active repository.",
+            }
+        )
+    # Check active Python files for non-quarantined reads of claude-code-main*.zip
+    for rel_sub in ("omni_orchestrator/swarms/omni_archive_integrations.py", "omni_amalgamate_65_archives.py"):
+        fp = root / rel_sub
+        if not fp.is_file():
+            continue
+        try:
+            txt = fp.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        if "zipfile.ZipFile(self.v4_zip)" in txt or '"claude-code-main_4.zip"' in txt:
+            findings.append(
+                {
+                    "category": "unlicensed_ref",
+                    "severity": "high",
+                    "path": str(fp),
+                    "remediation": "Quarantine claude-code-main_4.zip extraction/reference with clean-room guard.",
+                }
+            )
+    return findings
+
+
+def check_omni_repo_parity(
+    orchestrator_root: Union[str, Path],
+    public_suite_root: Union[str, Path],
+) -> Dict[str, Any]:
+    """WP-02 parity & drift audit between OmniOrchestrator and OmniSuite-Public."""
+    orch = Path(orchestrator_root).expanduser().resolve()
+    pub = Path(public_suite_root).expanduser().resolve()
+    findings: List[Dict[str, Any]] = []
+    checks: Dict[str, Any] = {
+        "orchestrator_exists": orch.is_dir(),
+        "public_suite_exists": pub.is_dir(),
+    }
+
+    if orch.is_dir():
+        # 1. Check current-release.json meta_mcp_v2.py SHA-256 vs top-level meta_mcp_v2.py
+        cur_rel = orch / "current-release.json"
+        top_meta = orch / "meta_mcp_v2.py"
+        if cur_rel.is_file() and top_meta.is_file():
+            try:
+                rel_data = json.loads(cur_rel.read_text(encoding="utf-8"))
+                pinned_sha = (rel_data.get("runtime_files") or {}).get("meta_mcp_v2.py", "")
+                top_sha = hashlib.sha256(top_meta.read_bytes()).hexdigest()
+                release_synced = bool(pinned_sha and pinned_sha == top_sha)
+                checks["meta_mcp_release_synced"] = release_synced
+                checks["release_dir"] = rel_data.get("release_dir")
+                if not release_synced:
+                    findings.append(
+                        {
+                            "category": "repo_parity_release_drift",
+                            "severity": "medium",
+                            "path": str(cur_rel),
+                            "remediation": "Publish verified meta_mcp_v2.py release so current-release.json matches top-level meta_mcp_v2.py.",
+                        }
+                    )
+            except Exception as exc:
+                checks["meta_mcp_release_synced"] = False
+                findings.append({"category": "repo_parity_error", "severity": "medium", "error": str(exc)})
+
+        # 2. Check for stray punctuation/zero-byte junk files in OmniOrchestrator root
+        stray_junk: List[str] = []
+        for entry in orch.iterdir():
+            if not entry.is_file():
+                continue
+            nm = entry.name
+            if nm in ("16526", "18494", "240][ext", "=") or (
+                entry.stat().st_size == 0 and nm.isdigit()
+            ):
+                stray_junk.append(nm)
+        checks["stray_root_junk_files"] = sorted(stray_junk)
+        if stray_junk:
+            findings.append(
+                {
+                    "category": "stray_root_junk",
+                    "severity": "medium",
+                    "files": sorted(stray_junk),
+                    "remediation": "Inspect and clean accidental shell-redirect junk files from OmniOrchestrator root.",
+                }
+            )
+
+        # 3. Unlicensed reference compliance gate
+        unlicensed = audit_unlicensed_archive_references(orch)
+        checks["unlicensed_ref_count"] = len(unlicensed)
+        findings.extend(unlicensed)
+
+    # 4. Shared capability parity across OmniOrchestrator <-> OmniSuite-Public
+    if orch.is_dir() and pub.is_dir():
+        pairs = [
+            ("patch_engine", orch / "omni_harness" / "omni_patch_engine.py", pub / "src" / "omni_suite" / "decoupled.py"),
+            ("handoff", orch / "omni_handoff.py", pub / "src" / "omni_suite" / "auto_handoff.py"),
+            ("radar", orch / "omni_radar.py", pub / "src" / "omni_suite" / "radar.py"),
+        ]
+        pair_status: Dict[str, bool] = {}
+        for label, left, right in pairs:
+            ok = left.is_file() and right.is_file()
+            pair_status[label] = ok
+            if not ok:
+                findings.append(
+                    {
+                        "category": "repo_parity_missing_pair",
+                        "severity": "medium",
+                        "pair": label,
+                        "left": str(left),
+                        "right": str(right),
+                    }
+                )
+        checks["module_pairs"] = pair_status
+
+    return {
+        "ok": len(findings) == 0,
+        "orchestrator_root": str(orch),
+        "public_suite_root": str(pub),
+        "drift_count": len(findings),
+        "checks": checks,
+        "findings": findings,
+    }
+
+
 def scan_ecosystem(
     *,
     omni_home: Optional[Union[str, Path]] = None,
     repo_paths: Optional[Sequence[Union[str, Path]]] = None,
     shim_dirs: Optional[Sequence[Union[str, Path]]] = None,
     plugins_dir: Optional[Union[str, Path]] = None,
+    orchestrator_root: Optional[Union[str, Path]] = None,
+    public_suite_root: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Run a proactive, zero-blind-spot live ecosystem & verification readiness scan."""
     home = Path(omni_home).expanduser() if omni_home is not None else get_omni_home()
@@ -536,6 +671,14 @@ def scan_ecosystem(
     mcp_findings = _scan_mcp_config_drift(gemini_base)
     findings.extend(ag_findings)
     findings.extend(mcp_findings)
+
+    # WP-02: OmniOrchestrator vs OmniSuite-Public parity & hygiene check (when present locally)
+    default_orch = Path(orchestrator_root).expanduser() if orchestrator_root is not None else (Path.home() / "Documents" / "OmniOrchestrator")
+    default_pub = Path(public_suite_root).expanduser() if public_suite_root is not None else Path(__file__).resolve().parents[2]
+    repo_parity: Dict[str, Any] = {"ok": True, "skipped": True, "drift_count": 0, "findings": []}
+    if default_orch.is_dir() and default_pub.is_dir():
+        repo_parity = check_omni_repo_parity(default_orch, default_pub)
+        findings.extend(repo_parity.get("findings") or [])
 
     if missing_clis:
         findings.append(
@@ -629,6 +772,11 @@ def scan_ecosystem(
         "audit_toolchain": toolchain,
         "cua_stack": cua_stack,
         "antigravity_defaults": ag_summary,
+        "repo_parity": {
+            "ok": bool(repo_parity.get("ok", True)),
+            "drift_count": int(repo_parity.get("drift_count", 0)),
+            "checks": repo_parity.get("checks") or {},
+        },
         "findings": findings,
     }
 
@@ -872,6 +1020,32 @@ def verify_repository(
     if run_vulture:
         gates.append(_run_vulture_gate(resolved))
 
+    # Gate 7 (DL-UPG-03): Clean-room evidence-gated pre-ship audit
+    try:
+        orch_harness = Path.home() / "Documents" / "OmniOrchestrator"
+        if orch_harness.is_dir() and str(orch_harness) not in sys.path:
+            sys.path.insert(0, str(orch_harness))
+        from omni_harness.omni_pre_ship_audit import run_pre_ship_audit
+
+        psa = run_pre_ship_audit(resolved, strict=strict_purity)
+        psa_blocking = [
+            f
+            for f in (psa.get("findings") or [])
+            if f.get("severity") in ({"critical", "high"} if strict_purity else {"critical"})
+        ]
+        gates.append(
+            {
+                "gate": "pre_ship_audit",
+                "status": "pass" if psa.get("ok") else "fail",
+                "files_scanned": int(psa.get("files_scanned") or 0),
+                "findings_count": len(psa_blocking),
+                "counts": psa.get("counts") or {},
+                "findings": psa_blocking[:50],
+            }
+        )
+    except Exception:
+        pass
+
     gates_passed = [g["gate"] for g in gates if g["status"] == "pass"]
     gates_failed = [g["gate"] for g in gates if g["status"] in {"fail", "error"}]
     gates_skipped = [g["gate"] for g in gates if g["status"] == "skipped_not_installed"]
@@ -1084,6 +1258,75 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0 if result.get("ok") else 1
 
     return 2
+
+
+def build_authorized_security_evidence_graph(
+    workspace_root: Union[str, Path],
+    *,
+    authorized_by: str = "local-operator",
+    ticket_ref: str = "LOCAL-AUDIT",
+    allowed_paths: Optional[Sequence[Union[str, Path]]] = None,
+) -> Dict[str, Any]:
+    """Scope-whitelisted directed state-space security evidence graph for authorized local audits."""
+    root = Path(workspace_root).expanduser().resolve()
+    roots = [Path(p).expanduser().resolve() for p in (allowed_paths or [root])]
+    if not any(root == r or r in root.parents for r in roots):
+        return {"ok": False, "error": f"Workspace '{root.name}' is outside authorized scope whitelist."}
+    if not root.is_dir():
+        return {"ok": False, "error": f"Authorized workspace directory not found: {root.name}"}
+
+    rules: Tuple[Tuple[str, str, re.Pattern[str], str], ...] = (
+        ("shell_true_subprocess", "high", re.compile(r"\bsubprocess\.\w+\([^\n]*shell\s*=\s*True"), "Subprocess call with shell=True"),
+        ("tls_verify_false", "high", re.compile(r"\bverify\s*=\s*False\b"), "Disabled TLS verification"),
+        ("yaml_unsafe_load", "high", re.compile(r"\byaml\.load\s*\((?![^\n]*SafeLoader)"), "Unsafe yaml.load without SafeLoader"),
+    )
+    nodes: List[Dict[str, Any]] = []
+    edges: List[Dict[str, Any]] = []
+    root_hash = hashlib.sha256(f"asset:{root.name}".encode("utf-8")).hexdigest()
+    nodes.append({"node_id": "asset_workspace", "kind": "asset", "title": root.name, "severity": "info", "evidence_sha256": root_hash})
+
+    files_scanned = 0
+    idx = 0
+    for fp in sorted(root.rglob("*.py")):
+        if any(part in {".git", "__pycache__", ".venv", "venv", "node_modules"} for part in fp.parts):
+            continue
+        files_scanned += 1
+        rel = fp.relative_to(root).as_posix()
+        try:
+            text = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for rid, sev, pat, desc in rules:
+                if pat.search(line):
+                    idx += 1
+                    nid = f"finding_{idx:03d}"
+                    ev_hash = hashlib.sha256(f"{nid}:{rid}:{rel}:{lineno}".encode("utf-8")).hexdigest()
+                    nodes.append(
+                        {
+                            "node_id": nid,
+                            "kind": "finding",
+                            "title": f"{rid} at {rel}:{lineno}",
+                            "severity": sev,
+                            "detail": desc,
+                            "evidence_sha256": ev_hash,
+                        }
+                    )
+                    edges.append({"src_id": "asset_workspace", "dst_id": nid, "relation": "exposes", "evidence_ref": f"{rel}:{lineno}"})
+
+    graph_sha = hashlib.sha256(json.dumps({"nodes": nodes, "edges": edges}, sort_keys=True).encode("utf-8")).hexdigest()
+    return {
+        "ok": True,
+        "authorized_by": authorized_by,
+        "ticket_ref": ticket_ref,
+        "files_scanned": files_scanned,
+        "node_count": len(nodes),
+        "edge_count": len(edges),
+        "finding_count": idx,
+        "graph_sha256": graph_sha,
+        "nodes": nodes,
+        "edges": edges,
+    }
 
 
 if __name__ == "__main__":

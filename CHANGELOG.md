@@ -4,6 +4,19 @@ All notable changes to Omni Suite are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.0] - 2026-12-26
+
+### Added
+- **Hardened Codex V4A & Hashline Patch Engine (`omni_suite.decoupled`)**: Added `PatchSecurityError`, symlink/traversal-safe `resolve_jailed_path()`, 4-pass Unicode-normalized fuzzy `seek_sequence_4pass()`, atomic byte writes (`_atomic_write_bytes`), `format_hashlines()`, `apply_hashline_edits()`, and `compile_structured_patch()`.
+- **Hierarchical Instruction Discovery & 2-Phase Memory Consolidation (`omni_suite.lineage`)**: Added `discover_hierarchical_instructions()` (`AGENTS.md`/`CLAUDE.md`/`GEMINI.md`), session-scoped `InstructionInjectionCache`, and byte-bounded deduplicating `consolidate_memory_entries()`.
+- **Isolated Guardian Risk Reviewer & Credential-Scrubbing Child Environment (`omni_suite.guard`)**: Added fail-closed budget-bounded `GuardianReviewer` / `GuardianVerdict` and `build_scrubbed_child_env()` for local egress proxy routing without exposing host API keys to child tools.
+- **OpenTelemetry JSONL Trace Diagnostics (`omni_suite.token_telemetry`, `omni_suite.doctor`)**: Added `get_otel_trace_path()` and `summarize_trace_jsonl()` computing p50/p95 latencies, error rates, and slow-hook (`>2,000 ms`) counts, exposed directly via `omni-doctor --telemetry` (`--trace-path`, `--window-hours`).
+- **Skill-Embedded MCP Manifest Parser & Selective Curated Agent Sync (`omni_suite.starter_skills`)**: Added `parse_skill_mcp_manifest()` for `SKILL.md` frontmatter `mcp:` blocks and `sync_curated_agents()` for budget-bounded agent-roster synchronization.
+- **Declarative Trigger Contracts, Polyglot Round-Trip Parity & Bot Routines (`omni_suite.automation`, `omni_suite.schema_and_audit`, `omni_suite.bots`)**: Added `dry_run_trigger_contract()` (cron/webhook/event), `generate_polyglot_bundle()` + `verify_polyglot_roundtrip_parity()`, and `schedule_bot_routine()` + `build_context_drop_launcher_contract()`.
+- **Clean-Room Compliance, Cross-Repo Parity & Authorized Security Evidence Graph (`omni_suite.radar`)**: Added `audit_unlicensed_archive_references()`, `check_omni_repo_parity()`, and `build_authorized_security_evidence_graph()` wired into `scan_ecosystem()` and `verify_repository()`.
+- **Swarm-Worker Auto-Handoff Guard & Chain-Depth Controls (`omni_suite.auto_handoff`)**: Added `_is_swarm_worker_transcript()`, `suppress_swarm_worker`, `max_chain_depth_override` (`OMNI_MAX_CHAIN_DEPTH`), and `reset_chain_depth` to prevent runaway handoffs in ephemeral sub-agent workers.
+- **Regression Suite (`tests/test_wave3_cleanroom_wiring.py`)**: Added full coverage for all v2.12.0 clean-room modules, type-checked with zero findings across all 7 deep verification gates (`purity`, `ruff`, `ty`, `mypy`, `bandit`, `vulture`, `pre_ship_audit`).
+
 ## [2.11.2] - 2026-12-25
 
 ### Added

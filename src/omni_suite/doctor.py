@@ -472,6 +472,9 @@ def run_doctor(
     probe_mcps: bool = False,
     probe_timeout: float = 10.0,
     config_path: Optional[Union[str, Path]] = None,
+    include_telemetry: bool = False,
+    trace_path: Optional[Union[str, Path]] = None,
+    telemetry_window_hours: int = 24,
 ) -> Dict[str, Any]:
     """Collect cross-platform diagnostics without reading or returning any credentials."""
     omni_home = get_omni_home()
@@ -514,6 +517,21 @@ def run_doctor(
     providers_summary = _build_providers_summary()
     auto_compact_override = _build_auto_compact_summary()
     antigravity_defaults = _inspect_antigravity_defaults_summary(home_dir=home_dir)
+    repo_parity: Dict[str, Any] = {"ok": True, "skipped": True}
+    try:
+        from . import radar as omni_radar
+
+        orch_dir = (Path(home_dir).expanduser() if home_dir else Path.home()) / "Documents" / "OmniOrchestrator"
+        pub_dir = Path(__file__).resolve().parents[2]
+        if orch_dir.is_dir() and pub_dir.is_dir():
+            rp = omni_radar.check_omni_repo_parity(orch_dir, pub_dir)
+            repo_parity = {
+                "ok": bool(rp.get("ok")),
+                "drift_count": int(rp.get("drift_count", 0)),
+                "checks": rp.get("checks") or {},
+            }
+    except Exception as exc:
+        repo_parity = {"ok": False, "error": str(exc)}
     try:
         from . import permissions as omni_permissions
 
@@ -613,11 +631,17 @@ def run_doctor(
         "providers_summary": providers_summary,
         "auto_compact_override": auto_compact_override,
         "antigravity_defaults": antigravity_defaults,
+        "repo_parity": repo_parity,
         "elevation_status": elevation_status,
         "recommendations": tips,
     }
     if mcp_probe is not None:
         report["mcp_probe"] = mcp_probe
+    if include_telemetry:
+        report["otel_telemetry"] = token_telemetry.summarize_trace_jsonl(
+            trace_path=trace_path,
+            window_hours=int(telemetry_window_hours),
+        )
     return report
 
 
@@ -638,6 +662,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=10.0,
         help="Per-server timeout in seconds when --probe-mcps is enabled (default: 10)",
     )
+    parser.add_argument(
+        "--telemetry",
+        action="store_true",
+        help="Include OpenTelemetry JSONL trace latency & slow-hook (>2,000 ms) diagnostics",
+    )
+    parser.add_argument(
+        "--trace-path",
+        default=None,
+        help="Optional explicit OTel JSONL trace file path for --telemetry",
+    )
+    parser.add_argument(
+        "--window-hours",
+        type=int,
+        default=24,
+        help="Lookback window in hours for --telemetry (default: 24)",
+    )
     args = parser.parse_args(argv)
 
     report = run_doctor(
@@ -645,6 +685,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         probe_mcps=bool(args.probe_mcps),
         probe_timeout=float(args.timeout),
         config_path=args.config,
+        include_telemetry=bool(args.telemetry),
+        trace_path=args.trace_path,
+        telemetry_window_hours=int(args.window_hours),
     )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))

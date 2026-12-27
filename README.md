@@ -10,7 +10,7 @@ Modern agent setups often register 30 to 60+ MCP servers across multiple editors
 
 Omni Suite solves these problems cleanly using only the Python standard library in core (`dependencies = []`), with strictly optional extras (`[gui]`, `[cua]`, `[audio]`, `[browser]`, `[all]`):
 
-| Workload | Baseline | With Omni Suite v2.11.2 | Measured Reduction / Guarantee |
+| Workload | Baseline | With Omni Suite v2.12.0 | Measured Reduction / Guarantee |
 | --- | --- | --- | --- |
 | Multi-server MCP tool prefix (48 servers -> `core-coding` + 5-tool `omni-gateway`) | Full eager schema injection | 5 lazy meta-tools + focused profile | **~91% fewer prefix tokens** |
 | Verbose build / test / ANSI terminal logs (`omni-run`, `compress_cli_output`, `compress_cli_delta`) | Raw stdout/stderr | Deduplicated / diff-aware summary + full raw log on disk | **Up to ~97% compression** |
@@ -95,7 +95,7 @@ flowchart LR
 
 ## One-Command Install
 
-Omni Suite installs into an isolated virtual environment (`%LOCALAPPDATA%\omni-suite\.venv` on Windows, `$HOME/.local/share/omni-suite/.venv` on macOS/Linux) using `uv` when available or `python -m venv` + `pip`, and wires all 20 CLI commands onto your user `PATH` without duplicates.
+Omni Suite installs into an isolated virtual environment (`%LOCALAPPDATA%\omni-suite\.venv` on Windows, `$HOME/.local/share/omni-suite/.venv` on macOS/Linux) using `uv` when available or `python -m venv` + `pip`, and wires all 31 CLI commands onto your user `PATH` without duplicates.
 
 ### Windows (PowerShell)
 
@@ -261,12 +261,13 @@ Omni Suite v1.9.1 adds zero-dependency structured interchange utilities and stru
 
 ## Bundled Starter Skills (`omni-skills`, 49 Original MIT Skills)
 
-Omni Suite ships **49 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 5 categories (`--pack core` installs the original 8, `--pack full` installs all 49, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
+Omni Suite ships **49 original, portable, MIT-licensed `SKILL.md` playbooks** with validated YAML frontmatter aligned with the [Agent Skills (`SKILL.md`)](https://github.com/anthropics/skills) format, organized into 6 categories (`--pack core` installs the original 8, `--pack full` installs all 49, or pass any category name), plus trigger-based progressive disclosure (`omni-skills match`) and installation across **7 client directories** (`gemini-cli`, `claude-code`, `codex`, `antigravity`, `cursor`, `opencode`, `openhands`):
 
-- **Core (8):** `omni-gateway-workflow`, `omni-token-efficiency`, `omni-multi-agent-collab`, `omni-safety-guard`, `omni-mcp-fleet-doctor`, `omni-memory-and-todos`, `omni-web-extraction-tiers`, `omni-cua-safety`
-- **Orchestration (15):** `omni-acp-extensions-registry`, `omni-checkpoints-worktrees`, `omni-collaboration`, `omni-cua-senses`, `omni-expert-prompting`, `omni-goal-execution`, `omni-harnesses`, `omni-motherbox-harness`, `omni-openhands-sdk-automation`, `omni-parallel-boost`, `omni-precision-and-linguistics`, `omni-quota-cache-discipline`, `omni-recursive-harness`, `omni-session-handoff`, `omni-surface-auto-wiring`
-- **Engineering (11):** `omni-ai-ml`, `omni-backend-api`, `omni-browser-automation`, `omni-code-quality`, `omni-data-cloud`, `omni-devops-git`, `omni-lifecycle-hooks-review`, `omni-python-systems`, `omni-reveng-analysis`, `omni-security-audit`, `omni-web-mobile`
-- **Creative (5):** `omni-3d-blender`, `omni-audio-midi`, `omni-gamedev`, `omni-office-docs`, `omni-sprites-pixelart`
+- **Core (8):** `omni-cua-safety`, `omni-gateway-workflow`, `omni-mcp-fleet-doctor`, `omni-memory-and-todos`, `omni-multi-agent-collab`, `omni-safety-guard`, `omni-token-efficiency`, `omni-web-extraction-tiers`
+- **Orchestration (16):** `omni-acp-extensions-registry`, `omni-bot-fleet`, `omni-checkpoints-worktrees`, `omni-collaboration`, `omni-cua-senses`, `omni-expert-prompting`, `omni-goal-execution`, `omni-harnesses`, `omni-motherbox-harness`, `omni-openhands-sdk-automation`, `omni-parallel-boost`, `omni-precision-and-linguistics`, `omni-quota-cache-discipline`, `omni-recursive-harness`, `omni-session-handoff`, `omni-surface-auto-wiring`
+- **Engineering (12):** `omni-ai-ml`, `omni-backend-api`, `omni-browser-automation`, `omni-code-quality`, `omni-data-cloud`, `omni-devops-git`, `omni-lifecycle-hooks-review`, `omni-method-build-for-failure`, `omni-python-systems`, `omni-reveng-analysis`, `omni-security-audit`, `omni-web-mobile`
+- **Creative (6):** `omni-3d-blender`, `omni-audio-midi`, `omni-gamedev`, `omni-gamedev-curriculum`, `omni-office-docs`, `omni-sprites-pixelart`
+- **General (5):** `omni-agent-workspace`, `omni-cua-driver`, `omni-first-principles-mastery`, `omni-kinetic-video`, `omni-noca-multi-desktop-cua`
 - **Science (2):** `omni-google-research-patterns`, `omni-science-bio`
 
 Create validated custom skills at any time with `omni-skills create --name my-playbook --description "..." --body "..."`.
@@ -293,8 +294,9 @@ Raw keys are never printed or returned in JSON output; all status, audit, key ma
 ## Quick Examples
 
 ```bash
-# 1. Inspect your environment, all 20 CLIs, 84 native MCP tools, 9 surfaces, extras, and masked providers
+# 1. Inspect your environment, all 31 CLIs, 84 native MCP tools, 9 surfaces, extras, and masked providers
 omni-doctor --json
+omni-doctor --telemetry --json
 
 # 2. Preview one-command cross-surface wiring (hooks + discipline rules + native MCPs) or full-parity setup
 omni-wire discover --json

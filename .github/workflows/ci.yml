@@ -45,6 +45,7 @@ jobs:
           TMP_OMNI_HOME="$(mktemp -d)"
           export OMNI_HOME="$TMP_OMNI_HOME"
           omni-doctor --json
+          omni-doctor --telemetry --json
           omni-tokens bench --json
           omni-mcp-profile list --json
           omni-setup --dry-run --profile core-coding --json

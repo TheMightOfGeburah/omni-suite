@@ -1107,5 +1107,67 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0 if res.get("ok", False) else 1
 
 
+def schedule_bot_routine(
+    bot_slug: str,
+    routine_id: str,
+    schedule_cron: str,
+    prompt: str,
+    *,
+    omni_home: Optional[Path] = None,
+    enabled: bool = True,
+) -> Dict[str, Any]:
+    """Attach a declarative scheduled routine to a persistent bot directory."""
+    slug = slugify(bot_slug)
+    roster = _load_roster(omni_home)
+    if slug not in roster.get("bots", {}):
+        return {"ok": False, "error": f"Unknown bot '{bot_slug}'."}
+    bot_dir = _bots_root(omni_home) / slug
+    bot_dir.mkdir(parents=True, exist_ok=True)
+    rpath = bot_dir / "routines.json"
+    routines: List[Dict[str, Any]] = []
+    if rpath.is_file():
+        try:
+            loaded = json.loads(rpath.read_text(encoding="utf-8"))
+            raw_list = loaded.get("routines") if isinstance(loaded, dict) else loaded
+            if isinstance(raw_list, list):
+                routines = [r for r in raw_list if isinstance(r, dict) and r.get("routine_id") != routine_id]
+        except (OSError, json.JSONDecodeError):
+            routines = []
+    entry = {
+        "routine_id": str(routine_id).strip(),
+        "schedule_cron": str(schedule_cron).strip(),
+        "prompt": sanitize_text(prompt, max_lines=3, max_chars=260),
+        "enabled": bool(enabled),
+        "updated_at": _utc_now_iso(),
+    }
+    routines.append(entry)
+    _atomic_write_json(rpath, {"routines": routines})
+    return {"ok": True, "bot": slug, "routine": entry, "routines_path": sanitize_path_display(rpath)}
+
+
+def build_context_drop_launcher_contract(
+    bot_slug: str,
+    *,
+    channels: Sequence[str] = INBOX_CHANNELS,
+    omni_home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Emit a declarative zero-PII context-drop launcher contract for a persistent bot."""
+    slug = slugify(bot_slug)
+    bot_dir = _bots_root(omni_home) / slug
+    return {
+        "ok": True,
+        "schema_version": "omni-context-drop/1.0",
+        "bot": slug,
+        "bot_dir": sanitize_path_display(bot_dir),
+        "channels": list(channels),
+        "cli_command_template": f'omni-bots drop {slug} --channel {{channel}} --text "{{text}}" --file "{{path}}" --json',
+        "invariants": {
+            "zero_pii_redaction": True,
+            "isolated_bot_directory": True,
+            "no_auto_exec": True,
+        },
+    }
+
+
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

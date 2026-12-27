@@ -588,5 +588,65 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0 if res.get("ok", False) else 1
 
 
+def generate_polyglot_bundle(
+    schema: Union[str, Path, Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Generate Python, Go, and TypeScript models simultaneously from one versioned schema."""
+    parsed = dict(schema) if (isinstance(schema, Mapping) and schema.get("ok") and "entities" in schema) else parse_entity_schema(schema)
+    if not parsed.get("ok"):
+        return parsed
+    targets: Dict[str, Dict[str, Any]] = {}
+    for tgt in SUPPORTED_CODEGEN_TARGETS:
+        res = generate_schema_code(parsed, target=tgt)
+        if not res.get("ok"):
+            return res
+        targets[tgt] = {"code": res["code"], "sha256": res["sha256"]}
+    return {
+        "ok": True,
+        "schema_version": parsed["schema_version"],
+        "entities": sorted(parsed["entities"]),
+        "targets": targets,
+    }
+
+
+def verify_polyglot_roundtrip_parity(
+    schema: Union[str, Path, Mapping[str, Any]],
+    sample_payloads: Mapping[str, Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Verify payload validation and cross-language field parity across Python, Go, and TypeScript outputs."""
+    parsed = parse_entity_schema(schema)
+    if not parsed.get("ok"):
+        return parsed
+    bundle = generate_polyglot_bundle(parsed)
+    if not bundle.get("ok"):
+        return bundle
+    ts_code = str(bundle["targets"]["typescript"]["code"])
+    go_code = str(bundle["targets"]["go"]["code"])
+    py_code = str(bundle["targets"]["python"]["code"])
+    errors: List[str] = []
+    checked = 0
+    for ename, espec in parsed["entities"].items():
+        if f"class {ename}:" not in py_code:
+            errors.append(f"Python output missing class {ename}")
+        if f"export interface {ename}" not in ts_code:
+            errors.append(f"TypeScript output missing interface {ename}")
+        if f"type {ename} struct" not in go_code:
+            errors.append(f"Go output missing struct {ename}")
+        for fn in espec["fields"]:
+            if f'json:"{fn}' not in go_code:
+                errors.append(f"Go output missing JSON tag for {ename}.{fn}")
+        if ename in sample_payloads:
+            val_res = validate_entity_payload(parsed, ename, sample_payloads[ename])
+            if not val_res.get("ok"):
+                errors.extend(val_res.get("errors") or [str(val_res.get("error"))])
+            checked += 1
+    return {
+        "ok": len(errors) == 0,
+        "schema_version": parsed["schema_version"],
+        "checked_entities": checked,
+        "errors": errors,
+    }
+
+
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

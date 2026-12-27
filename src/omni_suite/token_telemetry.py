@@ -429,12 +429,149 @@ def reset_telemetry(
     }
 
 
+def get_otel_trace_path(trace_path: Optional[Union[str, Path]] = None) -> Path:
+    """Resolve the rotating OTel JSONL trace sink path."""
+    if trace_path is not None and str(trace_path).strip():
+        return Path(trace_path).expanduser()
+    env_path = os.environ.get("OMNI_OTEL_TRACE_PATH", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    return get_omni_home() / "state" / "otel_traces.jsonl"
+
+
+def _otel_percentile(sorted_vals: List[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return round(float(sorted_vals[0]), 3)
+    k = (len(sorted_vals) - 1) * (pct / 100.0)
+    lo = int(k)
+    hi = min(len(sorted_vals) - 1, lo + 1)
+    if lo == hi:
+        return round(float(sorted_vals[lo]), 3)
+    return round(float(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (k - lo)), 3)
+
+
+def summarize_trace_jsonl(
+    trace_path: Optional[Union[str, Path]] = None,
+    window_hours: int = 24,
+    *,
+    slow_hook_threshold_ms: float = 2000.0,
+) -> Dict[str, Any]:
+    """Summarize rotating OTel JSONL spans (p50/p95 latencies, error rates, hooks > 2,000 ms)."""
+    p = get_otel_trace_path(trace_path).resolve()
+    cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=max(1, int(window_hours)))
+    files = [f for f in [p, *(p.with_name(f"{p.name}.{i}") for i in range(1, 10))] if f.is_file()]
+
+    spans: List[Dict[str, Any]] = []
+    for fpath in files:
+        try:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            s = line.strip()
+            if not s or not s.startswith("{"):
+                continue
+            try:
+                obj = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            ts_raw = str(obj.get("timestamp_utc") or "")
+            if ts_raw:
+                try:
+                    ts_dt = _dt.datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                    if ts_dt < cutoff:
+                        continue
+                except ValueError:
+                    pass
+            spans.append(obj)
+
+    all_durs: List[float] = []
+    errors = 0
+    buckets: Dict[str, Dict[str, Dict[str, Any]]] = {"tool": {}, "hook": {}, "mcp_server": {}, "other": {}}
+    slow_hooks: List[Dict[str, Any]] = []
+
+    for sp in spans:
+        dur = float(sp.get("duration_ms") or 0.0)
+        is_err = str(sp.get("status", "OK")).upper() == "ERROR"
+        all_durs.append(dur)
+        if is_err:
+            errors += 1
+        raw_attrs = sp.get("attributes")
+        attrs: Dict[str, Any] = raw_attrs if isinstance(raw_attrs, dict) else {}
+        name = str(sp.get("name") or "unknown")
+        if "hook" in attrs or name.lower().startswith("hook"):
+            bkind, bkey = "hook", str(attrs.get("hook") or attrs.get("hook.event") or name)
+        elif "mcp_server" in attrs or "mcp.server" in attrs or name.lower().startswith("mcp"):
+            bkind, bkey = "mcp_server", str(attrs.get("mcp_server") or attrs.get("mcp.server") or name)
+        elif "tool" in attrs or "tool.name" in attrs or name.lower().startswith("tool"):
+            bkind, bkey = "tool", str(attrs.get("tool") or attrs.get("tool.name") or name)
+        else:
+            bkind, bkey = "other", name
+        rec = buckets[bkind].setdefault(bkey, {"durs": [], "errors": 0, "count": 0})
+        rec["durs"].append(dur)
+        rec["count"] += 1
+        if is_err:
+            rec["errors"] += 1
+        if bkind == "hook" and dur > slow_hook_threshold_ms:
+            slow_hooks.append(
+                {
+                    "hook": bkey,
+                    "name": name,
+                    "trace_id": sp.get("trace_id"),
+                    "span_id": sp.get("span_id"),
+                    "duration_ms": round(dur, 3),
+                    "threshold_ms": slow_hook_threshold_ms,
+                }
+            )
+
+    def _agg(m: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        out: Dict[str, Dict[str, Any]] = {}
+        for k, v in sorted(m.items()):
+            sd = sorted(v["durs"])
+            c = v["count"]
+            out[k] = {
+                "count": c,
+                "error_count": v["errors"],
+                "error_rate": round(v["errors"] / c, 4) if c else 0.0,
+                "p50_ms": _otel_percentile(sd, 50.0),
+                "p95_ms": _otel_percentile(sd, 95.0),
+                "max_ms": round(max(sd), 3) if sd else 0.0,
+            }
+        return out
+
+    all_sorted = sorted(all_durs)
+    total = len(spans)
+    return {
+        "ok": True,
+        "trace_path": str(p),
+        "window_hours": int(window_hours),
+        "total_spans": total,
+        "error_count": errors,
+        "error_rate": round(errors / total, 4) if total else 0.0,
+        "p50_ms": _otel_percentile(all_sorted, 50.0),
+        "p95_ms": _otel_percentile(all_sorted, 95.0),
+        "max_ms": round(max(all_sorted), 3) if all_sorted else 0.0,
+        "by_tool": _agg(buckets["tool"]),
+        "by_hook": _agg(buckets["hook"]),
+        "by_mcp_server": _agg(buckets["mcp_server"]),
+        "slow_hook_threshold_ms": slow_hook_threshold_ms,
+        "slow_hooks_count": len(slow_hooks),
+        "slow_hooks": slow_hooks,
+    }
+
+
 __all__ = [
     "get_db_path",
     "get_summary_path",
     "get_cmd_log_dir",
+    "get_otel_trace_path",
     "save_raw_log",
     "record_savings",
     "get_summary",
     "reset_telemetry",
+    "summarize_trace_jsonl",
 ]

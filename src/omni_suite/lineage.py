@@ -1001,6 +1001,116 @@ def build_versioned_handoff_record(
     }
 
 
+DEFAULT_INSTRUCTION_FILENAMES: Tuple[str, ...] = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
+
+
+def discover_hierarchical_instructions(
+    target_path: Path,
+    repo_root: Path,
+    filenames: Tuple[str, ...] = DEFAULT_INSTRUCTION_FILENAMES,
+) -> List[Path]:
+    """Walk deterministically root -> leaf from ``repo_root`` to ``target_path`` for instruction files."""
+    root = Path(repo_root).expanduser().resolve()
+    target = Path(target_path).expanduser().resolve()
+    leaf_dir = target if target.is_dir() else target.parent
+    chain: List[Path] = []
+    try:
+        rel = leaf_dir.relative_to(root)
+        cur = root
+        chain.append(cur)
+        for part in rel.parts:
+            cur = cur / part
+            chain.append(cur)
+    except ValueError:
+        chain.append(leaf_dir)
+
+    found: List[Path] = []
+    seen: Set[str] = set()
+    for d in chain:
+        if not d.is_dir():
+            continue
+        for fname in filenames:
+            cand = d / fname
+            if cand.is_file():
+                key = str(cand.resolve()).lower() if os.name == "nt" else str(cand.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    found.append(cand.resolve())
+    return found
+
+
+class InstructionInjectionCache:
+    """Session-scoped path + SHA-256 deduplication cache for hierarchical instruction files."""
+
+    def __init__(self) -> None:
+        self._seen: Dict[str, Dict[str, str]] = {}
+
+    def select_unseen(self, session_id: str, paths: Sequence[Path]) -> List[Dict[str, Any]]:
+        sid = str(session_id or "default")
+        sess = self._seen.setdefault(sid, {})
+        out: List[Dict[str, Any]] = []
+        for raw in paths:
+            p = Path(raw).expanduser().resolve()
+            if not p.is_file():
+                continue
+            data = p.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            key = str(p).lower() if os.name == "nt" else str(p)
+            prev = sess.get(key)
+            if prev == digest:
+                continue
+            sess[key] = digest
+            out.append(
+                {
+                    "path": sanitize_path_display(p),
+                    "resolved_path": str(p),
+                    "sha256": digest,
+                    "bytes": len(data),
+                    "changed": prev is not None,
+                    "content": data.decode("utf-8", errors="replace"),
+                }
+            )
+        return out
+
+
+def consolidate_memory_entries(
+    existing_entries: Sequence[str],
+    new_candidates: Sequence[str],
+    *,
+    max_bytes: int = 12_288,
+) -> Dict[str, Any]:
+    """Pure-stdlib sanitized deduplication and overflow split for persistent memory entries."""
+    kept: List[str] = []
+    seen_norms: List[str] = []
+    skipped = 0
+
+    for item in [*existing_entries, *new_candidates]:
+        clean = sanitize_text(str(item or ""), max_lines=2, max_chars=260)
+        if len(clean) < 5:
+            continue
+        norm = " ".join(clean.lower().split())
+        if norm in seen_norms:
+            skipped += 1
+            continue
+        seen_norms.append(norm)
+        kept.append(clean)
+
+    archived: List[str] = []
+    budget = max(512, int(max_bytes))
+    while kept and len("\n".join(f"- {e}" for e in kept).encode("utf-8")) > budget:
+        archived.append(kept.pop(0))
+
+    return {
+        "ok": True,
+        "kept_count": len(kept),
+        "archived_count": len(archived),
+        "skipped_duplicates": skipped,
+        "kept": kept,
+        "archived": archived,
+        "bytes": len("\n".join(f"- {e}" for e in kept).encode("utf-8")),
+    }
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     configure_utf8_stdio()
     parser = argparse.ArgumentParser(

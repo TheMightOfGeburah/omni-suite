@@ -117,41 +117,195 @@ def _resolve_state_home(omni_home: Optional[Union[str, Path]] = None) -> Path:
 
 
 # =============================================================================
-# 1. Codex V4A `*** Begin Patch` Parser & Strict Workspace Atomic Applier
+# 1. Hardened Transactional Patch & Hash-Anchored Edit Engine (WP-01)
 # =============================================================================
 
 
+class PatchSecurityError(ValueError):
+    """Raised when a patch or edit attempts to escape workspace_root or traverse symlinks."""
+
+
+_UNICODE_NORM_TABLE = str.maketrans(
+    {
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201a": "'",
+        "\u201b": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u201e": '"',
+        "\u201f": '"',
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u00a0": " ",
+        "\u2007": " ",
+        "\u202f": " ",
+    }
+)
+_HASH_ANCHOR_RE = re.compile(r"^(\d+)#([0-9a-fA-F]{2})$")
+
+
+def _normalize_unicode_line(line: str) -> str:
+    return line.translate(_UNICODE_NORM_TABLE).replace("\u2026", "...").strip()
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def _safe_workspace_path(workspace_root: Path, raw_path: str) -> Path:
-    """Resolve ``raw_path`` inside ``workspace_root``; raise ``ValueError`` on escape or absolute path."""
+    """Resolve ``raw_path`` inside ``workspace_root``; fail closed on traversal, absolute escape, or symlink exit."""
     cleaned = str(raw_path or "").strip()
     if not cleaned:
-        raise ValueError("Patch file path cannot be empty")
+        raise PatchSecurityError("Patch file path cannot be empty")
     if "\x00" in cleaned:
-        raise ValueError(f"Patch path contains NUL byte: {raw_path!r}")
+        raise PatchSecurityError(f"Patch path contains NUL byte: {raw_path!r}")
     if cleaned.startswith(("/", "\\")) or _WIN_DRIVE_RE.match(cleaned) or Path(cleaned).is_absolute():
-        raise ValueError(f"Absolute path is forbidden in workspace patch: {raw_path!r}")
+        raise PatchSecurityError(f"Absolute path is forbidden in workspace patch: {raw_path!r}")
 
-    norm_parts = cleaned.replace("\\", "/").split("/")
+    norm_parts = [p for p in cleaned.replace("\\", "/").split("/") if p not in ("", ".")]
     if any(part == ".." for part in norm_parts):
-        raise ValueError(f"Path traversal ('..') escapes workspace root: {raw_path!r}")
+        raise PatchSecurityError(f"Path traversal ('..') escapes workspace root: {raw_path!r}")
 
-    root_resolved = workspace_root.resolve()
-    candidate = (root_resolved / Path(*norm_parts)).resolve()
-    try:
-        candidate.relative_to(root_resolved)
-    except ValueError as exc:
-        raise ValueError(f"Resolved path escapes workspace root: {raw_path!r}") from exc
+    root_resolved = workspace_root.expanduser().resolve()
+    cur = root_resolved
+    for part in norm_parts:
+        cur = cur / part
+        if cur.exists() or cur.is_symlink():
+            if not cur.resolve().is_relative_to(root_resolved):
+                raise PatchSecurityError(f"Symlink component escapes workspace root: {raw_path!r}")
+
+    candidate = cur.resolve()
+    if not candidate.is_relative_to(root_resolved) or candidate == root_resolved:
+        raise PatchSecurityError(f"Resolved path escapes workspace root: {raw_path!r}")
     return candidate
 
 
-def _apply_hunks(orig_lines: Sequence[str], hunks: Sequence[Sequence[str]]) -> List[str]:
+def resolve_jailed_path(workspace_root: Union[str, Path], rel_path: Union[str, Path]) -> Path:
+    """Resolve `rel_path` strictly inside `workspace_root`, failing closed on escape or symlink exit."""
+    root = Path(workspace_root).expanduser().resolve()
+    raw = str(rel_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise PatchSecurityError(f"Invalid target path: {rel_path!r}")
+    if raw.startswith(("\\\\", "//")):
+        raise PatchSecurityError(f"UNC path forbidden outside workspace_root: {raw!r}")
+    cand_in = Path(raw)
+    if cand_in.is_absolute() or _WIN_DRIVE_RE.match(raw):
+        resolved_abs = cand_in.expanduser().resolve()
+        if not resolved_abs.is_relative_to(root) or resolved_abs == root:
+            raise PatchSecurityError(f"Absolute path escapes workspace_root: {raw!r}")
+        rel_posix = resolved_abs.relative_to(root).as_posix()
+        return _safe_workspace_path(root, rel_posix)
+    return _safe_workspace_path(root, raw)
+
+
+def seek_sequence_4pass(
+    lines: Sequence[str],
+    pattern: Sequence[str],
+    start: int = 0,
+    anchor: Optional[str] = None,
+    eof: bool = False,
+) -> Optional[int]:
+    """4-pass fuzzy line matcher (exact, rstrip, strip, unicode-norm) with `@@` anchor and EOF support."""
+    if not pattern:
+        return len(lines) if eof else max(0, min(start, len(lines)))
+
+    transforms: Tuple[Optional[Any], ...] = (
+        None,
+        lambda s: s.rstrip(),
+        lambda s: s.strip(),
+        _normalize_unicode_line,
+    )
+
+    def _matches(idx: int, tf: Any) -> bool:
+        plen = len(pattern)
+        if idx < 0 or idx + plen > len(lines):
+            return False
+        if tf is None:
+            return list(lines[idx : idx + plen]) == list(pattern)
+        return all(tf(lines[idx + o]) == tf(pattern[o]) for o in range(plen))
+
+    eff_start = max(0, start)
+    anchored = False
+    if anchor and anchor.strip():
+        atxt = anchor.strip()
+        for tf in transforms:
+            hit_a: Optional[int] = None
+            for idx in list(range(min(eff_start, len(lines)), len(lines))) + list(range(0, min(eff_start, len(lines)))):
+                cand = lines[idx] if tf is None else tf(lines[idx])
+                tgt = atxt if tf is None else tf(atxt)
+                if cand == tgt or (tf is not None and tgt in cand):
+                    hit_a = idx
+                    break
+            if hit_a is not None:
+                eff_start = hit_a
+                anchored = True
+                break
+
+    max_idx = len(lines) - len(pattern)
+    if max_idx < 0:
+        return None
+    clamped = max(0, min(eff_start, max_idx))
+
+    if (anchored or clamped > 0) and not eof:
+        for tf in transforms:
+            for idx in range(clamped, max_idx + 1):
+                if _matches(idx, tf):
+                    return idx
+
+    for tf in transforms:
+        if eof:
+            if _matches(max_idx, tf):
+                return max_idx
+            for idx in range(max_idx - 1, -1, -1):
+                if _matches(idx, tf):
+                    return idx
+        else:
+            for idx in range(clamped, max_idx + 1):
+                if _matches(idx, tf):
+                    return idx
+            for idx in range(0, clamped):
+                if _matches(idx, tf):
+                    return idx
+    return None
+
+
+def _apply_hunks(orig_lines: Sequence[str], hunks: Sequence[Any]) -> List[str]:
     lines = list(orig_lines)
     search_start = 0
 
     for hunk in hunks:
+        if isinstance(hunk, dict):
+            h_lines = hunk.get("lines") or []
+            anchor = hunk.get("anchor")
+            eof = bool(hunk.get("eof", False))
+        else:
+            h_lines = list(hunk)
+            anchor = None
+            eof = False
+
         old_seq: List[str] = []
         new_seq: List[str] = []
-        for raw in hunk:
+        for raw in h_lines:
             if raw.startswith(" "):
                 old_seq.append(raw[1:])
                 new_seq.append(raw[1:])
@@ -161,38 +315,17 @@ def _apply_hunks(orig_lines: Sequence[str], hunks: Sequence[Sequence[str]]) -> L
                 new_seq.append(raw[1:])
 
         if not old_seq:
-            lines.extend(new_seq)
+            if anchor and not eof:
+                apos = seek_sequence_4pass(lines, [anchor], start=search_start, eof=False)
+                ins = (apos + 1) if apos is not None else len(lines)
+                lines = lines[:ins] + new_seq + lines[ins:]
+                search_start = ins + len(new_seq)
+            else:
+                lines.extend(new_seq)
+                search_start = len(lines)
             continue
 
-        match_idx: Optional[int] = None
-        max_idx = len(lines) - len(old_seq)
-
-        # 1. Exact match from search_start forward
-        for idx in range(search_start, max_idx + 1):
-            if lines[idx : idx + len(old_seq)] == old_seq:
-                match_idx = idx
-                break
-
-        # 2. Exact match from start of file (handles out-of-order hunks)
-        if match_idx is None and search_start > 0:
-            for idx in range(0, min(search_start, max_idx + 1)):
-                if lines[idx : idx + len(old_seq)] == old_seq:
-                    match_idx = idx
-                    break
-
-        # 3. Trailing-whitespace-tolerant match
-        if match_idx is None:
-            stripped_old = [s.rstrip() for s in old_seq]
-            for idx in range(search_start, max_idx + 1):
-                if [s.rstrip() for s in lines[idx : idx + len(old_seq)]] == stripped_old:
-                    match_idx = idx
-                    break
-            if match_idx is None:
-                for idx in range(0, min(search_start, max_idx + 1)):
-                    if [s.rstrip() for s in lines[idx : idx + len(old_seq)]] == stripped_old:
-                        match_idx = idx
-                        break
-
+        match_idx = seek_sequence_4pass(lines, old_seq, start=search_start, anchor=anchor, eof=eof)
         if match_idx is None:
             preview = old_seq[:3]
             raise ValueError(f"Patch hunk context not found: {preview}")
@@ -208,7 +341,7 @@ def codex_apply_patch(
     patch_text: str,
     dry_run: bool = False,
 ) -> Dict[str, Any]:
-    """Parse and atomically apply a Codex V4A ``*** Begin Patch`` envelope inside ``workspace_root``."""
+    """Parse and transactionally apply a Codex V4A ``*** Begin Patch`` envelope inside ``workspace_root``."""
     root = Path(workspace_root).expanduser().resolve()
     raw_lines = str(patch_text or "").replace("\r\n", "\n").splitlines()
     if "*** Begin Patch" not in raw_lines or "*** End Patch" not in raw_lines:
@@ -244,91 +377,143 @@ def codex_apply_patch(
             if i < len(body) and body[i].startswith("*** Move to: "):
                 move_to = body[i][len("*** Move to: ") :].strip()
                 i += 1
-            hunks: List[List[str]] = []
+            hunks: List[Dict[str, Any]] = []
             cur_hunk: List[str] = []
-            while i < len(body) and not body[i].startswith("*** "):
+            cur_anchor: Optional[str] = None
+            cur_eof = False
+
+            def _flush(target_hunks: List[Dict[str, Any]] = hunks) -> None:
+                nonlocal cur_hunk, cur_anchor, cur_eof
+                if cur_hunk:
+                    target_hunks.append({"anchor": cur_anchor, "lines": cur_hunk, "eof": cur_eof})
+                    cur_hunk = []
+                    cur_anchor = None
+                    cur_eof = False
+
+            while i < len(body):
                 cur = body[i]
+                if cur.strip() == "*** End of File":
+                    cur_eof = True
+                    _flush()
+                    i += 1
+                    continue
+                if cur.startswith("*** "):
+                    break
                 if cur.startswith("@@"):
-                    if cur_hunk:
-                        hunks.append(cur_hunk)
-                        cur_hunk = []
+                    _flush()
+                    ab = cur[2:].strip()
+                    if ab.endswith("@@"):
+                        ab = ab[:-2].strip()
+                    cur_anchor = None if re.match(r"^-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?$", ab) else (ab or None)
                 elif cur.startswith((" ", "+", "-")):
                     cur_hunk.append(cur)
                 i += 1
-            if i < len(body) and body[i].strip() == "*** End of File":
-                i += 1
-            if cur_hunk:
-                hunks.append(cur_hunk)
+            _flush()
             ops.append({"op": "update", "path": rel, "move_to": move_to, "hunks": hunks})
         else:
             i += 1
 
-    # Pre-validate all paths before mutating anything on disk
-    validated_ops: List[Tuple[Dict[str, Any], Path, Optional[Path]]] = []
+    # Phase 1: Validate all jailed paths and simulate all edits in memory before touching disk
+    virtual_fs: Dict[Path, Optional[bytes]] = {}
+    touched: List[Path] = []
+    results: List[Dict[str, Any]] = []
+
+    def _track(p: Path) -> None:
+        if p not in touched:
+            touched.append(p)
+
+    def _vread(p: Path) -> Optional[bytes]:
+        if p in virtual_fs:
+            return virtual_fs[p]
+        return p.read_bytes() if p.is_file() else None
+
     for item in ops:
         target = _safe_workspace_path(root, item["path"])
         dest = _safe_workspace_path(root, item["move_to"]) if item.get("move_to") else None
-        validated_ops.append((item, target, dest))
-
-    results: List[Dict[str, Any]] = []
-    for item, target, dest in validated_ops:
         op = item["op"]
+
         if op == "add":
             content = str(item["content"])
-            new_sha = _sha256_text(content)
-            if not dry_run:
-                _atomic_write_text(target, content)
+            new_bytes = content.encode("utf-8")
+            virtual_fs[target] = new_bytes
+            _track(target)
             results.append(
                 {
                     "op": "add",
                     "path": str(target),
                     "relative_path": target.relative_to(root).as_posix(),
-                    "sha256": new_sha,
-                    "bytes": len(content.encode("utf-8")),
+                    "sha256": _sha256_bytes(new_bytes),
+                    "bytes": len(new_bytes),
                     "dry_run": bool(dry_run),
                 }
             )
         elif op == "delete":
-            if not target.is_file():
+            existing = _vread(target)
+            if existing is None:
                 raise FileNotFoundError(f"Cannot delete missing file: {target}")
-            old_sha = _sha256_file(target)
-            if not dry_run:
-                target.unlink()
+            virtual_fs[target] = None
+            _track(target)
             results.append(
                 {
                     "op": "delete",
                     "path": str(target),
                     "relative_path": target.relative_to(root).as_posix(),
-                    "old_sha256": old_sha,
+                    "old_sha256": _sha256_bytes(existing),
                     "dry_run": bool(dry_run),
                 }
             )
         elif op == "update":
-            if not target.is_file():
+            existing = _vread(target)
+            if existing is None:
                 raise FileNotFoundError(f"Cannot update missing file: {target}")
-            old_text = target.read_text(encoding="utf-8", errors="replace")
-            old_sha = _sha256_text(old_text)
+            old_text = existing.decode("utf-8", errors="replace").replace("\r\n", "\n")
             trailing_nl = old_text.endswith("\n")
             new_lines = _apply_hunks(old_text.splitlines(), item["hunks"])
             new_text = "\n".join(new_lines) + ("\n" if trailing_nl and new_lines else "")
-            new_sha = _sha256_text(new_text)
+            new_bytes = new_text.encode("utf-8")
             final_dest = dest or target
-            if not dry_run:
-                _atomic_write_text(final_dest, new_text)
-                if final_dest != target and target.exists():
-                    target.unlink()
+            virtual_fs[final_dest] = new_bytes
+            _track(final_dest)
+            if final_dest != target:
+                virtual_fs[target] = None
+                _track(target)
             rec: Dict[str, Any] = {
                 "op": "move_update" if dest is not None else "update",
                 "path": str(final_dest),
                 "relative_path": final_dest.relative_to(root).as_posix(),
-                "old_sha256": old_sha,
-                "sha256": new_sha,
+                "old_sha256": _sha256_bytes(existing),
+                "sha256": _sha256_bytes(new_bytes),
                 "hunks": len(item["hunks"]),
                 "dry_run": bool(dry_run),
             }
             if dest is not None:
                 rec["moved_from"] = target.relative_to(root).as_posix()
             results.append(rec)
+
+    # Phase 2: Atomic commit with full rollback on any I/O failure
+    if not dry_run:
+        pre_images: Dict[Path, Optional[bytes]] = {p: (p.read_bytes() if p.is_file() else None) for p in touched}
+        written: List[Path] = []
+        try:
+            for p in touched:
+                desired = virtual_fs[p]
+                if desired is None:
+                    if p.exists():
+                        p.unlink()
+                else:
+                    _atomic_write_bytes(p, desired)
+                written.append(p)
+        except Exception:
+            for p in reversed(written):
+                orig = pre_images[p]
+                try:
+                    if orig is None:
+                        p.unlink(missing_ok=True)
+                    else:
+                        _atomic_write_bytes(p, orig)
+                except Exception:
+                    pass
+            raise
 
     return {
         "ok": True,
@@ -338,6 +523,123 @@ def codex_apply_patch(
         "operation_count": len(results),
         "operations": results,
     }
+
+
+apply_patch_transactional = codex_apply_patch
+
+
+def format_hashlines(text: str, start_line: int = 1) -> List[str]:
+    """Emit `<line>#<2-char-tag>|<content>` hashlines using BLAKE2s."""
+    raw_lines = str(text or "").replace("\r\n", "\n").splitlines()
+    start = max(1, int(start_line))
+    return [
+        f"{start + i}#{hashlib.blake2s(ln.encode('utf-8'), digest_size=2).hexdigest()[:2]}|{ln}"
+        for i, ln in enumerate(raw_lines)
+    ]
+
+
+def apply_hashline_edits(
+    target_path: Union[str, Path],
+    workspace_root: Union[str, Path],
+    edits: Sequence[Dict[str, Any]],
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Apply hash-anchored `N#HH` edits with stale-hash rejection inside `workspace_root`."""
+    root = Path(workspace_root).expanduser().resolve()
+    target = resolve_jailed_path(root, target_path)
+    if not target.is_file():
+        raise FileNotFoundError(f"Target file not found: {target}")
+    orig_text = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    trailing_nl = orig_text.endswith("\n")
+    lines = orig_text.splitlines()
+
+    def _verify(anchor: str) -> int:
+        tok = str(anchor).strip().split("|", 1)[0].strip()
+        m = _HASH_ANCHOR_RE.match(tok)
+        if not m:
+            raise ValueError(f"Invalid hash anchor {anchor!r}")
+        ln_no = int(m.group(1))
+        if ln_no < 1 or ln_no > len(lines):
+            raise ValueError(f"Anchor line {ln_no} out of range (1..{len(lines)})")
+        actual = hashlib.blake2s(lines[ln_no - 1].encode("utf-8"), digest_size=2).hexdigest()[:2]
+        if actual != m.group(2).lower():
+            raise ValueError(f"Stale hash at line {ln_no}: expected {m.group(2).lower()!r}, actual {actual!r}")
+        return ln_no - 1
+
+    parsed: List[Tuple[int, int, str, List[str]]] = []
+    for e in edits:
+        op = str(e.get("op") or "replace").lower()
+        s_idx = _verify(str(e["start_anchor"] if "start_anchor" in e else e["anchor"]))
+        e_idx = _verify(str(e["end_anchor"])) if "end_anchor" in e else s_idx
+        nlines = list(e.get("new_lines") or [])
+        parsed.append((s_idx, e_idx, op, nlines))
+    parsed.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    out_lines = list(lines)
+    for s_idx, e_idx, op, nlines in parsed:
+        if op == "replace":
+            out_lines = out_lines[:s_idx] + nlines + out_lines[e_idx + 1 :]
+        elif op == "delete":
+            out_lines = out_lines[:s_idx] + out_lines[e_idx + 1 :]
+        elif op == "insert_after":
+            out_lines = out_lines[: e_idx + 1] + nlines + out_lines[e_idx + 1 :]
+        elif op == "insert_before":
+            out_lines = out_lines[:s_idx] + nlines + out_lines[s_idx:]
+    new_text = "\n".join(out_lines) + ("\n" if trailing_nl and out_lines else "")
+    if not dry_run:
+        _atomic_write_text(target, new_text)
+    return {
+        "ok": True,
+        "applied": not dry_run,
+        "dry_run": bool(dry_run),
+        "path": str(target),
+        "old_sha256": _sha256_text(orig_text),
+        "sha256": _sha256_text(new_text),
+        "edits_applied": len(parsed),
+    }
+
+
+def compile_structured_patch(operations: Sequence[Dict[str, Any]]) -> str:
+    """Validate strict JSON patch operations and compile a V4A `*** Begin Patch` envelope."""
+    if not operations:
+        raise ValueError("operations must be non-empty")
+    out: List[str] = ["*** Begin Patch"]
+    allowed_ops = {"add": {"op", "path", "lines"}, "delete": {"op", "path"}, "update": {"op", "path", "move_to", "hunks"}}
+    for op_obj in operations:
+        op_type = op_obj.get("op")
+        if op_type not in allowed_ops:
+            raise ValueError(f"Invalid op: {op_type!r}")
+        unk = set(op_obj.keys()) - allowed_ops[op_type]
+        if unk:
+            raise ValueError(f"Unknown keys in {op_type}: {sorted(unk)}")
+        path = str(op_obj.get("path") or "").strip()
+        if not path or "\n" in path or "\r" in path:
+            raise ValueError("Invalid path in operation")
+        if op_type == "add":
+            out.append(f"*** Add File: {path}")
+            for ln in op_obj.get("lines") or []:
+                if "\n" in ln or "\r" in ln:
+                    raise ValueError("Embedded newline forbidden in logical line")
+                out.append(f"+{ln}")
+        elif op_type == "delete":
+            out.append(f"*** Delete File: {path}")
+        elif op_type == "update":
+            out.append(f"*** Update File: {path}")
+            if op_obj.get("move_to"):
+                out.append(f"*** Move to: {str(op_obj['move_to']).strip()}")
+            hunks = op_obj.get("hunks") or []
+            if not hunks:
+                raise ValueError("update operation requires non-empty hunks")
+            for h in hunks:
+                anc = h.get("anchor")
+                out.append(f"@@ {anc}" if anc else "@@")
+                for ln in h.get("lines") or []:
+                    if "\n" in ln or "\r" in ln:
+                        raise ValueError("Embedded newline forbidden in hunk line")
+                    out.append(ln)
+                if h.get("eof"):
+                    out.append("*** End of File")
+    out.append("*** End Patch")
+    return "\n".join(out) + "\n"
 
 
 # =============================================================================

@@ -568,6 +568,26 @@ def _compose_continuation_prompt(
     )
 
 
+def _is_swarm_worker_transcript(transcript_path: Optional[Union[str, Path]]) -> bool:
+    if str(os.environ.get("OMNI_FORCE_SWARM_HANDOFF", "")).strip().lower() in ("1", "true", "yes"):
+        return False
+    for env_key in ("ANTIGRAVITY_SWARM_WORKER", "OMNI_SWARM_WORKER", "SWARM_WORKER_NAME", "AGY_SWARM_WORKER"):
+        val = str(os.environ.get(env_key, "")).strip().lower()
+        if val and val not in ("0", "false", "no", "coordinator"):
+            return True
+    if transcript_path is not None and str(transcript_path).strip():
+        p = Path(transcript_path).expanduser()
+        if p.is_file():
+            try:
+                with p.open("rb") as fh:
+                    head = fh.read(8192).decode("utf-8", errors="ignore")
+                if "<swarm_worker>" in head or "Your assignment (recorded on the board as #" in head:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
 def execute_auto_handoff(
     *,
     surface: str = "antigravity",
@@ -583,6 +603,9 @@ def execute_auto_handoff(
     mode_override: Optional[str] = None,
     active_tokens: Optional[int] = None,
     chain_depth: Optional[int] = None,
+    max_chain_depth_override: Optional[int] = None,
+    reset_chain_depth: bool = False,
+    suppress_swarm_worker: bool = True,
     force: bool = False,
     dry_run: bool = False,
     config_path: Optional[Union[str, Path]] = None,
@@ -614,6 +637,18 @@ def execute_auto_handoff(
             "message": "Omni Auto-Handoff is disabled in configuration.",
         }
 
+    if suppress_swarm_worker and not force and _is_swarm_worker_transcript(transcript_path):
+        return {
+            "ok": True,
+            "status": "skipped_swarm_worker",
+            "skipped_reason": "swarm_worker_subconversation",
+            "surface": canon_surface,
+            "mode": effective_mode,
+            "conversation_id": str(conversation_id or "swarm-worker"),
+            "spawned": False,
+            "message": "Auto-handoff suppressed for ephemeral swarm worker sub-conversation (pass --force to override).",
+        }
+
     conv_id = str(
         conversation_id
         or os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
@@ -629,7 +664,13 @@ def execute_auto_handoff(
     warn_threshold = int(opts.get("warn_tokens", 150_000))
     max_words = min(handoff.HARD_WORD_CAP, max(100, int(opts.get("max_handoff_words", 500))))
     cooldown_sec = int(opts.get("cooldown_sec", 300))
-    max_chain_depth = int(opts.get("max_chain_depth", 5))
+    env_max_depth = os.environ.get("OMNI_MAX_CHAIN_DEPTH", "").strip()
+    if max_chain_depth_override is not None:
+        max_chain_depth = max(1, int(max_chain_depth_override))
+    elif env_max_depth.isdigit():
+        max_chain_depth = max(1, int(env_max_depth))
+    else:
+        max_chain_depth = int(opts.get("max_chain_depth", 5))
     http_timeout = float(opts.get("http_timeout_sec", 8.0))
 
     if effective_mode == "warn_only":
@@ -813,15 +854,21 @@ def execute_auto_handoff(
                         if ts and ts not in parent_tags:
                             parent_tags.append(ts)
 
-    # Anti-loop guard 3: Chain-depth cap
-    current_depth = _resolve_chain_depth(
-        conv_id,
-        ledger,
-        int(tx_ctx.get("chain_depth_hint", 0)),
-        parent_tags,
-        chain_depth,
+    # Anti-loop guard 3: Chain-depth cap (with clean override/reset support)
+    current_depth = (
+        0
+        if reset_chain_depth
+        else _resolve_chain_depth(
+            conv_id,
+            ledger,
+            int(tx_ctx.get("chain_depth_hint", 0)),
+            parent_tags,
+            chain_depth,
+        )
     )
     next_depth = current_depth + 1
+    if force and next_depth > max_chain_depth:
+        max_chain_depth = max(max_chain_depth, next_depth)
     degraded_for_depth = False
     if next_depth > max_chain_depth and not force and effective_mode in ("auto_spawn", "spawn_terminal"):
         degraded_for_depth = True

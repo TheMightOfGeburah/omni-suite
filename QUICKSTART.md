@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get Omni Suite v2.11.2 installed, verified, and wired into your AI coding clients in under 5 minutes.
+Get Omni Suite v2.12.0 installed, verified, and wired into your AI coding clients in under 5 minutes.
 
 ## 1. Install and Verify
 
@@ -49,12 +49,12 @@ What `omni-setup` guarantees:
 
 Ready-to-copy templates for supported clients live in [examples/](examples/).
 
-## 3. Install, Trigger-Match, Verify & Create Starter Skills (`omni-skills`, 41 Bundled)
+## 3. Install, Trigger-Match, Verify & Create Starter Skills (`omni-skills`, 49 Bundled)
 
-Omni Suite ships **41 original, portable MIT-licensed `SKILL.md` playbooks** across 5 categories (`core`: 8, `orchestration`: 15 including `omni-precision-and-linguistics`, `omni-surface-auto-wiring`, `omni-openhands-sdk-automation`, `omni-acp-extensions-registry`, `omni-checkpoints-worktrees`, `omni-expert-prompting`, `omni-recursive-harness`, `omni-quota-cache-discipline`, and `omni-session-handoff`, `engineering`: 11 including `omni-lifecycle-hooks-review`, `creative`: 5, `science`: 2 including `omni-google-research-patterns`) and supports **7 client skill directories** (including `openhands` -> `.openhands/skills`):
+Omni Suite ships **49 original, portable MIT-licensed `SKILL.md` playbooks** across 6 categories (`core`: 8, `orchestration`: 16, `engineering`: 12, `creative`: 6, `general`: 5, `science`: 2) and supports **7 client skill directories** (including `openhands` -> `.openhands/skills`):
 
 ```bash
-# List all 41 skills or filter by category
+# List all 49 skills or filter by category
 omni-skills list --json
 omni-skills list --category core --json
 omni-skills verify --json
@@ -68,7 +68,7 @@ omni-skills match "validate extension manifest" --files .openhands/skills/demo/S
 omni-skills search "checkpoints worktrees" --json
 omni-skills read omni-precision-and-linguistics
 
-# Install all 41 (--pack full), original 8 (--pack core), or one category
+# Install all 49 (--pack full), original 8 (--pack core), or one category
 omni-skills install --pack core --dry-run --json
 omni-skills install --pack full --clients gemini-cli,claude-code,codex,openhands
 

@@ -1090,11 +1090,169 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 1
 
 
+def parse_skill_mcp_manifest(skill_md: Union[str, Path]) -> List[Dict[str, Any]]:
+    """Parse optional ``mcp:`` frontmatter block from a ``SKILL.md`` document."""
+    p = Path(skill_md).expanduser().resolve()
+    if not p.is_file():
+        return []
+    text = p.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    end_idx: Optional[int] = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return []
+    fm_lines = lines[1:end_idx]
+    skill_name = p.parent.name
+    mcp_start: Optional[int] = None
+    inline_val = ""
+    for idx, line in enumerate(fm_lines):
+        if re.match(r"^name\s*:\s*", line):
+            skill_name = _strip_yaml_quotes(line.split(":", 1)[1].strip()) or skill_name
+        if re.match(r"^mcp\s*:", line):
+            mcp_start = idx
+            inline_val = line.split(":", 1)[1].strip()
+            break
+    if mcp_start is None:
+        return []
+
+    raw_entries: List[Dict[str, Any]] = []
+    if inline_val:
+        try:
+            loaded = json.loads(inline_val)
+            if isinstance(loaded, dict):
+                raw_entries.append(loaded)
+            elif isinstance(loaded, list):
+                raw_entries.extend(x for x in loaded if isinstance(x, dict))
+        except json.JSONDecodeError:
+            pass
+    else:
+        current: Dict[str, Any] = {}
+        for line in fm_lines[mcp_start + 1 :]:
+            if not line.strip():
+                continue
+            if not line.startswith((" ", "\t")):
+                break
+            st = line.strip()
+            if st.startswith("- "):
+                if current:
+                    raw_entries.append(current)
+                    current = {}
+                st = st[2:].strip()
+            if ":" in st:
+                k, v = st.split(":", 1)
+                key = k.strip()
+                val = v.strip()
+                if val.startswith("[") and val.endswith("]"):
+                    try:
+                        current[key] = json.loads(val)
+                    except json.JSONDecodeError:
+                        current[key] = [_strip_yaml_quotes(x.strip()) for x in val[1:-1].split(",") if x.strip()]
+                else:
+                    current[key] = _strip_yaml_quotes(val)
+        if current:
+            raw_entries.append(current)
+
+    out: List[Dict[str, Any]] = []
+    for idx, item in enumerate(raw_entries):
+        cmd = str(item.get("command") or "").strip()
+        if not cmd:
+            continue
+        raw_args = item.get("args", [])
+        args_list = [str(a) for a in raw_args] if isinstance(raw_args, list) else ([str(raw_args)] if raw_args else [])
+        out.append(
+            {
+                "name": str(item.get("name") or f"{skill_name}-{idx}").strip(),
+                "command": cmd,
+                "args": args_list,
+                "protocol_version": str(item.get("protocol_version") or "2024-11-05").strip(),
+                "idle_timeout_s": int(item.get("idle_timeout_s") or 180),
+                "skill_path": str(p),
+            }
+        )
+    return out
+
+
+def sync_curated_agents(
+    vault_dir: Union[str, Path],
+    target_dir: Union[str, Path],
+    *,
+    profile: str = "core",
+    dry_run: bool = True,
+    max_agents: int = 16,
+) -> Dict[str, Any]:
+    """Selectively sync curated specialist agent markdown files from ``vault_dir`` to ``target_dir`` under a cap."""
+    vdir = Path(vault_dir).expanduser().resolve()
+    tdir = Path(target_dir).expanduser().resolve()
+    if not vdir.is_dir():
+        return {"ok": False, "error": f"Agents vault directory not found: {vdir}"}
+    profiles: Dict[str, Tuple[str, ...]] = {
+        "core": (
+            "architect-reviewer.md",
+            "code-reviewer.md",
+            "debugger.md",
+            "security-auditor.md",
+            "test-automator.md",
+            "python-pro.md",
+            "performance-engineer.md",
+            "documentation-engineer.md",
+            "devops-engineer.md",
+            "ai-engineer.md",
+        ),
+        "security": (
+            "security-auditor.md",
+            "ad-security-reviewer.md",
+            "code-reviewer.md",
+            "architect-reviewer.md",
+        ),
+    }
+    prof = str(profile or "core").strip().lower()
+    if prof not in profiles:
+        return {"ok": False, "error": f"Unknown profile '{profile}'. Allowed: {', '.join(sorted(profiles))}"}
+    cap = max(1, int(max_agents))
+    available = {p.name: p for p in sorted(vdir.glob("*.md")) if p.is_file()}
+    existing = {p.name for p in sorted(tdir.glob("*.md")) if p.is_file()} if tdir.is_dir() else set()
+    chosen = [n for n in profiles[prof] if n in available] or sorted(available)[:cap]
+    slots = max(0, cap - len(existing))
+    already_present: List[str] = []
+    synced: List[str] = []
+    skipped_cap: List[str] = []
+    for name in chosen:
+        if name in existing:
+            already_present.append(name)
+            continue
+        if len(synced) >= slots:
+            skipped_cap.append(name)
+            continue
+        if not dry_run:
+            _atomic_write_text(tdir / name, available[name].read_text(encoding="utf-8", errors="replace"))
+        synced.append(name)
+    return {
+        "ok": True,
+        "profile": prof,
+        "dry_run": bool(dry_run),
+        "vault_available_count": len(available),
+        "existing_count": len(existing),
+        "roster_cap": cap,
+        "already_present": already_present,
+        "synced": synced,
+        "synced_count": len(synced),
+        "skipped_due_to_cap": skipped_cap,
+        "final_count": len(existing) + len(synced),
+    }
+
+
 __all__ = [
     "CLIENT_SKILL_RELPATHS",
     "CORE_SKILL_NAMES",
     "get_bundled_skills_dir",
     "parse_skill_frontmatter",
+    "parse_skill_mcp_manifest",
+    "sync_curated_agents",
     "list_starter_skills",
     "read_starter_skill",
     "search_starter_skills",

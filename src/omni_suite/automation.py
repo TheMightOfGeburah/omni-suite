@@ -2424,6 +2424,50 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0
 
 
+def dry_run_trigger_contract(
+    trigger_type: str,
+    *,
+    schedule: str = "",
+    event_type: str = "",
+    payload: Optional[Dict[str, Any]] = None,
+    event_filter: Optional[Dict[str, Any]] = None,
+    task_template: str = "",
+) -> Dict[str, Any]:
+    """Validate and dry-run a declarative cron or webhook trigger contract without side effects."""
+    ttype = str(trigger_type or "").strip().lower()
+    if ttype == "cron":
+        cron_check = validate_cron_expression(schedule)
+        if not cron_check.get("ok"):
+            return {"ok": False, "dry_run": True, "trigger_type": "cron", "error": cron_check.get("error")}
+        nxt = next_cron_run(schedule)
+        return {
+            "ok": True,
+            "dry_run": True,
+            "trigger_type": "cron",
+            "schedule": cron_check.get("expanded") or schedule,
+            "next_run_utc": nxt.get("next_run") if isinstance(nxt, dict) else nxt,
+            "task_preview": task_template,
+        }
+    if ttype in ("webhook", "event"):
+        ev = dict(payload or {})
+        matched = True
+        if event_filter:
+            fres = evaluate_event_filter(event_filter, ev)
+            matched = bool(fres.get("matched", fres)) if isinstance(fres, dict) else bool(fres)
+        rendered = task_template
+        for k, v in ev.items():
+            rendered = rendered.replace("{" + str(k) + "}", str(v))
+        return {
+            "ok": True,
+            "dry_run": True,
+            "trigger_type": ttype,
+            "event_type": event_type,
+            "matched": matched,
+            "task_preview": rendered,
+        }
+    return {"ok": False, "dry_run": True, "error": f"Unsupported trigger_type '{trigger_type}'."}
+
+
 __all__ = [
     "DEFAULT_STUCK_THRESHOLDS",
     "TRIGGER_TYPES",
@@ -2435,6 +2479,7 @@ __all__ = [
     "validate_cron_expression",
     "next_cron_run",
     "evaluate_event_filter",
+    "dry_run_trigger_contract",
     "automation_create",
     "automation_list",
     "automation_get",

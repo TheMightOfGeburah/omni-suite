@@ -3055,12 +3055,175 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0
 
 
+class GuardianVerdict(dict):
+    """Structured dictionary/attribute verdict returned by ``GuardianReviewer.assess``."""
+
+    def __init__(
+        self,
+        *,
+        verdict: str,
+        risk_score: float,
+        evidence: Sequence[str] = (),
+        reason: str = "",
+        fail_closed: bool = False,
+        budget_used: Optional[Dict[str, int]] = None,
+    ) -> None:
+        super().__init__(
+            verdict=verdict,
+            risk_score=round(float(risk_score), 3),
+            evidence=list(evidence),
+            reason=reason,
+            fail_closed=bool(fail_closed),
+            budget_used=dict(budget_used or {}),
+        )
+        self.verdict = verdict
+        self.risk_score = round(float(risk_score), 3)
+        self.evidence = list(evidence)
+        self.reason = reason
+        self.fail_closed = bool(fail_closed)
+        self.budget_used = dict(budget_used or {})
+
+
+class GuardianReviewer:
+    """Isolated token- and call-budgeted risk reviewer that fails closed to ``'prompt'``."""
+
+    def __init__(self, *, reviewer_backend: Optional[Any] = None) -> None:
+        self._backend = reviewer_backend
+        self.calls_used = 0
+        self.tokens_consumed = 0
+
+    def assess(
+        self,
+        action_envelope: Dict[str, Any],
+        *,
+        max_input_tokens: int = 2000,
+        budget_calls: int = 5,
+    ) -> GuardianVerdict:
+        if not isinstance(action_envelope, dict):
+            return GuardianVerdict(
+                verdict="prompt",
+                risk_score=1.0,
+                evidence=["invalid_envelope"],
+                reason="Fail-closed: action envelope must be a dict.",
+                fail_closed=True,
+                budget_used={"calls_used": self.calls_used, "budget_calls": budget_calls},
+            )
+        serialized = json.dumps(action_envelope, sort_keys=True, default=str)
+        est_tokens = max((len(serialized) + 3) // 4, len(serialized.split()))
+        if budget_calls <= 0 or self.calls_used >= budget_calls:
+            return GuardianVerdict(
+                verdict="prompt",
+                risk_score=0.75,
+                evidence=["budget_calls_exhausted"],
+                reason="Fail-closed: Guardian call budget exhausted.",
+                fail_closed=True,
+                budget_used={"calls_used": self.calls_used, "budget_calls": budget_calls, "input_tokens": est_tokens},
+            )
+        if max_input_tokens <= 0 or est_tokens > max_input_tokens:
+            return GuardianVerdict(
+                verdict="prompt",
+                risk_score=0.75,
+                evidence=["input_token_budget_exceeded"],
+                reason="Fail-closed: action envelope exceeds Guardian input-token budget.",
+                fail_closed=True,
+                budget_used={"calls_used": self.calls_used, "budget_calls": budget_calls, "input_tokens": est_tokens},
+            )
+        self.calls_used += 1
+        self.tokens_consumed += est_tokens
+        budget_info = {
+            "calls_used": self.calls_used,
+            "budget_calls": budget_calls,
+            "input_tokens": est_tokens,
+            "max_input_tokens": max_input_tokens,
+        }
+        cmd = str(action_envelope.get("command") or action_envelope.get("CommandLine") or "")
+        if cmd:
+            cmd_eval = evaluate_command(cmd)
+            if not cmd_eval.get("allowed", True):
+                return GuardianVerdict(
+                    verdict="deny",
+                    risk_score=0.95,
+                    evidence=[str(cmd_eval.get("reason") or "Blocked by guard rule.")],
+                    reason=str(cmd_eval.get("reason") or "Blocked by guard rule."),
+                    fail_closed=False,
+                    budget_used=budget_info,
+                )
+            risk_res = analyze_command_risk(cmd)
+            if str(risk_res.get("risk", "")).upper() == "HIGH":
+                return GuardianVerdict(
+                    verdict="prompt",
+                    risk_score=0.75,
+                    evidence=list(risk_res.get("rail_hits") or []),
+                    reason=str(risk_res.get("rationale") or "High-risk command."),
+                    fail_closed=False,
+                    budget_used=budget_info,
+                )
+        if callable(self._backend):
+            try:
+                resp = self._backend(action_envelope)
+                if not isinstance(resp, dict) or resp.get("verdict") not in ("allow", "prompt", "deny"):
+                    raise ValueError("Invalid reviewer response")
+                return GuardianVerdict(
+                    verdict=str(resp["verdict"]),
+                    risk_score=float(resp.get("risk_score", 0.2)),
+                    evidence=[str(e) for e in (resp.get("evidence") or [])],
+                    reason=str(resp.get("reason") or "Backend verdict"),
+                    fail_closed=False,
+                    budget_used=budget_info,
+                )
+            except Exception as exc:
+                return GuardianVerdict(
+                    verdict="prompt",
+                    risk_score=0.70,
+                    evidence=[f"backend_error:{type(exc).__name__}"],
+                    reason="Fail-closed: Guardian reviewer backend error.",
+                    fail_closed=True,
+                    budget_used=budget_info,
+                )
+        return GuardianVerdict(
+            verdict="allow",
+            risk_score=0.1,
+            evidence=["low_risk"],
+            reason="Low-risk action allowed.",
+            fail_closed=False,
+            budget_used=budget_info,
+        )
+
+
+_SCRUB_ENV_RE = re.compile(
+    r"(?i)(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|CREDENTIAL|AUTH_HEADER|ACCESS_KEY)"
+)
+
+
+def build_scrubbed_child_env(
+    base_env: Dict[str, str],
+    proxy_url: str,
+    secret_keys: Optional[Sequence[str]] = None,
+) -> Dict[str, str]:
+    """Scrub secret keys from a child process environment and bind proxy variables."""
+    strip = {str(k).upper() for k in (secret_keys or [])}
+    out: Dict[str, str] = {}
+    for k, v in base_env.items():
+        ku = str(k).upper()
+        if ku in strip or _SCRUB_ENV_RE.search(ku):
+            continue
+        out[str(k)] = str(v)
+    out["HTTP_PROXY"] = proxy_url
+    out["HTTPS_PROXY"] = proxy_url
+    out["http_proxy"] = proxy_url
+    out["https_proxy"] = proxy_url
+    return out
+
+
 __all__ = [
     "DEFAULT_RULES",
     "SUPPORTED_HOOK_CLIENTS",
     "SECURITY_RISK_LEVELS",
     "CONFIRMATION_POLICIES",
     "LIFECYCLE_EVENTS",
+    "GuardianVerdict",
+    "GuardianReviewer",
+    "build_scrubbed_child_env",
     "default_rules_path",
     "load_rules",
     "init_rules_file",

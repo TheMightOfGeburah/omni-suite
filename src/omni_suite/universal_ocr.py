@@ -286,10 +286,142 @@ def ocr_region_with_boxes(
     }
 
 
+def assess_ocr_quality(
+    boxes: list[dict[str, Any]],
+    text: str,
+    scripts: list[str],
+    lang_used: str,
+    width: int = 0,
+    height: int = 0,
+) -> dict[str, Any]:
+    """Evaluate Tesseract baseline OCR reliability and flag scans needing Vision-LLM / human review.
+
+    Tesseract + PyMuPDF is a fast, searchable baseline for clean print and digital PDFs,
+    not an infallible reader for stylized game UI fonts, heavy scan noise, curved magazine
+    spreads, handwritten notes, or complex vertical manga layouts.
+    """
+    confs = [float(b.get("conf", 0.0)) for b in boxes if isinstance(b, dict) and "conf" in b]
+    word_count = len(confs)
+    mean_conf = round(sum(confs) / word_count, 1) if word_count else 0.0
+    min_conf = round(min(confs), 1) if word_count else 0.0
+    low_conf_count = sum(1 for c in confs if c < 60.0)
+    low_conf_ratio = round(low_conf_count / word_count, 3) if word_count else 1.0
+
+    reasons: list[str] = []
+    if word_count < 3 and min(width, height) >= 200:
+        reasons.append("minimal_text_detected_on_large_image_possible_stylized_ui_or_artwork")
+    if word_count >= 3 and mean_conf < 68.0:
+        reasons.append(f"low_mean_confidence_{mean_conf}")
+    if word_count >= 4 and low_conf_ratio > 0.35:
+        reasons.append(f"high_low_confidence_word_ratio_{low_conf_ratio}")
+    if any(sc in scripts for sc in ("japanese", "greek", "hebrew", "arabic")) and mean_conf < 74.0:
+        reasons.append("non_latin_or_vertical_script_below_high_confidence_threshold")
+    if "jpn_vert" in (lang_used or ""):
+        reasons.append("vertical_japanese_layout_recommend_vision_llm_verification")
+
+    return {
+        "ocr_tier": "tesseract_fast_baseline",
+        "word_count": word_count,
+        "mean_conf": mean_conf,
+        "min_conf": min_conf,
+        "low_conf_ratio": low_conf_ratio,
+        "needs_vision_llm_review": bool(reasons),
+        "review_reasons": reasons,
+    }
+
+
+def escalate_to_vision_llm(
+    image_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+    prompt: str | None = None,
+) -> dict[str, Any]:
+    """Optional Vision-LLM escalation hook for low-confidence, stylized, or load-bearing scans.
+
+    Uses GEMINI_API_KEY (Google Gemini Vision REST API) or OPENAI_API_KEY if configured in
+    the environment. Never fabricates output when offline or unconfigured.
+    """
+    import base64
+    import json
+    import urllib.request
+
+    p = Path(image_path)
+    if not p.exists():
+        return {"escalated": False, "verified_by": "none", "reason": f"File not found: {p}"}
+
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not gemini_key and not openai_key:
+        return {
+            "escalated": False,
+            "verified_by": "tesseract_baseline_only",
+            "reason": "No GEMINI_API_KEY or OPENAI_API_KEY configured; flagged for human or Vision-LLM review.",
+        }
+
+    default_prompt = (
+        "Transcribe ALL visible text in this image verbatim in its original language(s) "
+        "(including stylized game UI, vertical Japanese, captions, and footnotes), then provide "
+        "a concise, faithful English translation for any non-English text without speculation."
+    )
+    user_prompt = prompt or default_prompt
+    mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+    b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+
+    if gemini_key:
+        model = os.environ.get("OMNI_VISION_GEMINI_MODEL", "gemini-2.5-flash")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"text": user_prompt},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ]
+            }]
+        }
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            txt = "\n".join(pt.get("text", "") for pt in parts if isinstance(pt, dict)).strip()
+            return {"escalated": True, "verified_by": "vision_llm", "provider": "gemini", "model": model, "text": txt}
+        except Exception as e:
+            return {"escalated": False, "verified_by": "tesseract_baseline_only", "reason": f"Gemini escalation error: {e}"}
+
+    model = os.environ.get("OMNI_VISION_OPENAI_MODEL", "gpt-4o-mini")
+    payload = {
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": user_prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+            ],
+        }],
+        "max_tokens": 1200,
+    }
+    try:
+        req = urllib.request.Request(
+            "https://api.openai.com/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {openai_key}"},
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        txt = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+        return {"escalated": True, "verified_by": "vision_llm", "provider": "openai", "model": model, "text": txt}
+    except Exception as e:
+        return {"escalated": False, "verified_by": "tesseract_baseline_only", "reason": f"OpenAI escalation error: {e}"}
+
+
 def inspect_image_all_directions(
     image_path: str | Path,
     lang_profile: str = "auto",
     deep_regions: bool = True,
+    escalate_vision_llm: bool = False,
 ) -> dict[str, Any]:
     """Inspect any image file across FULL + 5 directional views (UP/DOWN/LEFT/RIGHT/CENTER) with word boxes."""
     p = Path(image_path)
@@ -321,7 +453,8 @@ def inspect_image_all_directions(
         for rk in ("up_top", "down_bottom", "left_side", "right_side", "center_focus"):
             regions[rk] = ""
 
-    return {
+    quality = assess_ocr_quality(boxes, full_res["text"], full_res["scripts"], full_res["lang_used"], width=w, height=h)
+    res: dict[str, Any] = {
         "ok": True,
         "path": str(p),
         "format": im.format or p.suffix.lstrip(".").upper(),
@@ -332,10 +465,14 @@ def inspect_image_all_directions(
         "lang_used": full_res["lang_used"],
         "scripts_detected": full_res["scripts"],
         "mean_conf": full_res["mean_conf"],
+        "quality": quality,
         "ocr": regions,
         "ocr_chars": len(full_res["text"]),
         "boxes": full_res["boxes"],
     }
+    if escalate_vision_llm and quality["needs_vision_llm_review"]:
+        res["vision_llm_escalation"] = escalate_to_vision_llm(p, baseline_result=res)
+    return res
 
 
 def inspect_pdf_front_to_back(

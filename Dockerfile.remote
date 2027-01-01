@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    OMP_THREAD_LIMIT=1
+
+# Install Tesseract + 16 language packs, Poppler, Node.js 22 (for qualien-mcp / mcp-remote)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl ca-certificates gnupg \
+    tesseract-ocr \
+    tesseract-ocr-ara tesseract-ocr-chi-sim tesseract-ocr-chi-tra \
+    tesseract-ocr-deu tesseract-ocr-ell tesseract-ocr-eng tesseract-ocr-fra \
+    tesseract-ocr-grc tesseract-ocr-heb tesseract-ocr-ita tesseract-ocr-jpn \
+    tesseract-ocr-jpn-vert tesseract-ocr-kor tesseract-ocr-lat \
+    tesseract-ocr-rus tesseract-ocr-spa tesseract-ocr-osd \
+    poppler-utils \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY . /app
+RUN pip install --no-cache-dir -e . pymupdf pillow opencv-python-headless
+
+EXPOSE 8765
+# Set OMNI_REMOTE_BRIDGE_TOKEN in production before exposing over HTTPS!
+CMD ["python", "-m", "omni_suite.remote_bridge", "--host", "0.0.0.0", "--port", "8765"]

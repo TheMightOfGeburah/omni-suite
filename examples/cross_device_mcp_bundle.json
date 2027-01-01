@@ -1,10 +1,22 @@
 {
-  "$comment": "Omni-Suite Universal Cross-Device MCP Bundle (Mobile, Tablet, Web, Laptop & Desktop AI Clients)",
+  "$comment": "Omni-Suite v2.13.1 Cross-Device MCP Bundle — Honest Two-Tier Architecture (Remote-First on Mobile/Tablet/Web; Full Local+Remote on Laptop/Desktop/Devbox)",
+  "architecture_notes": {
+    "mobile_tablet_web_native": "Mobile/tablet/web AI clients cannot run local stdio binaries (npx qualien-mcp, local Playwright, or local Tesseract OCR) natively on iOS/Android. Connect remote Streamable HTTP MCPs directly (Composio Connect + your self-hosted omni-remote-bridge container).",
+    "desktop_laptop_devbox_full": "Desktop/laptop/remote Linux hosts run BOTH remote Streamable HTTP MCPs and local stdio MCPs (qualien-mcp via npx, omni-senses, local 16-language Tesseract + PyMuPDF + optional Vision-LLM escalation)."
+  },
   "remote_mobile_and_web_clients": {
     "composio-connect": {
       "url": "https://connect.composio.dev/mcp",
       "transport": "streamable-http",
-      "notes": "Works directly on Mobile/Web/Desktop MCP clients (Claude Mobile/Web, ChatGPT Connectors, Cursor, Windsurf, VS Code, Antigravity) with zero local binaries."
+      "notes": "Zero-install remote Streamable HTTP MCP usable natively on iOS/Android/Web/Desktop AI clients."
+    },
+    "omni-remote-bridge": {
+      "url": "https://YOUR_REMOTE_HOST_OR_CLOUD_RUN_URL/mcp",
+      "transport": "streamable-http",
+      "headers": {
+        "Authorization": "Bearer ${OMNI_REMOTE_BRIDGE_TOKEN}"
+      },
+      "notes": "Host via `docker build -f Dockerfile.remote -t omni-remote .` so mobile/tablet clients can invoke 16-language OCR, PDF inspection, and Wayback archival tools over HTTPS."
     }
   },
   "mcpServers": {
@@ -18,11 +30,13 @@
     },
     "qualien": {
       "command": "npx",
-      "args": ["-y", "qualien-mcp"]
+      "args": ["-y", "qualien-mcp"],
+      "notes": "Requires Node.js on desktop/laptop or remote Linux host."
     },
     "omni-senses": {
       "command": "python",
-      "args": ["-m", "omni_suite.senses_mcp"]
+      "args": ["-m", "omni_suite.senses_mcp"],
+      "notes": "Requires Python + Tesseract/PyMuPDF on desktop/laptop or remote Linux host."
     },
     "omni-gateway": {
       "command": "python",

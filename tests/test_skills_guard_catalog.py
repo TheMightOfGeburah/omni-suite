@@ -356,7 +356,7 @@ def test_catalog_list_bm25_search_and_wire_with_backup_and_secret_preservation(
 ) -> None:
     listed = catalog.list_catalog()
     assert listed["ok"] is True
-    assert listed["count"] == 46
+    assert listed["count"] == 48
     ids = {e["id"] for e in listed["entries"]}
     for required_id in (
         "filesystem",

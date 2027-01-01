@@ -24,8 +24,8 @@ def test_v210_version_skills_and_catalog_counts() -> None:
 
     cat = catalog.list_catalog()
     entries = cat["entries"]
-    assert cat["count"] == 46
-    assert len(entries) == 46
+    assert cat["count"] == 48
+    assert len(entries) == 48
     ids = {e["id"] for e in entries}
     assert "nvidia-noca" in ids
     noca_entry = next(e for e in entries if e["id"] == "nvidia-noca")

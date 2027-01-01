@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Sonic Master Lore Archive — All-Angles Forensic Inspector",
+  "version": "5.0.0",
+  "description": "Inspect archive scans on sonic-master-lore-archive.pages.dev across all angles (Full/Top/Bottom/Left/Right/Center/Rotate), read 17-language OCR & scholarly notations, download original plates, and trigger accessible audio read-aloud.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Sonic Archive All-Angles Forensic Inspector"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://sonic-master-lore-archive.pages.dev/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "host_permissions": [
+    "https://sonic-master-lore-archive.pages.dev/*"
+  ]
+}

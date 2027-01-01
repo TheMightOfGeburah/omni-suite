@@ -1,0 +1,32 @@
+{
+  "$comment": "Omni-Suite Universal Cross-Device MCP Bundle (Mobile, Tablet, Web, Laptop & Desktop AI Clients)",
+  "remote_mobile_and_web_clients": {
+    "composio-connect": {
+      "url": "https://connect.composio.dev/mcp",
+      "transport": "streamable-http",
+      "notes": "Works directly on Mobile/Web/Desktop MCP clients (Claude Mobile/Web, ChatGPT Connectors, Cursor, Windsurf, VS Code, Antigravity) with zero local binaries."
+    }
+  },
+  "mcpServers": {
+    "composio-connect": {
+      "url": "https://connect.composio.dev/mcp",
+      "transport": "streamable-http"
+    },
+    "composio-connect-stdio-fallback": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://connect.composio.dev/mcp"]
+    },
+    "qualien": {
+      "command": "npx",
+      "args": ["-y", "qualien-mcp"]
+    },
+    "omni-senses": {
+      "command": "python",
+      "args": ["-m", "omni_suite.senses_mcp"]
+    },
+    "omni-gateway": {
+      "command": "python",
+      "args": ["-m", "omni_suite.meta_gateway"]
+    }
+  }
+}

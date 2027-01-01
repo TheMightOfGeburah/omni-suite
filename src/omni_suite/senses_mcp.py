@@ -16,6 +16,12 @@ from typing import Any, BinaryIO, Dict, List, Optional, Sequence, Union
 from . import __version__, configure_utf8_stdio, get_omni_home
 from .decoupled import lcu_computer_use
 from .sensory import SensoryEngine, UniversalAdapter
+from .universal_ocr import (
+    inspect_any_media,
+    inspect_image_all_directions,
+    inspect_pdf_front_to_back,
+    list_installed_ocr_languages,
+)
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -37,7 +43,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "vision_ocr",
-        "description": "Extract visible text from an image file or live screen via pytesseract, tesseract CLI, or WinRT OCR.",
+        "description": "Extract visible text from any image, PDF, GIF, or live screen across 17+ languages (EN, JP horizontal/vertical, Greek, Hebrew, Arabic, Latin, CJK, Cyrillic, EU) with OSD rotation correction and 6-direction forensic region scanning.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -45,6 +51,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "monitor": {"type": "integer", "default": 1},
                 "window_title": {"type": "string"},
                 "region": {"type": ["object", "array"]},
+                "mode": {
+                    "type": "string",
+                    "enum": ["standard", "universal", "all_directions", "pdf_front_to_back"],
+                    "default": "standard",
+                },
+                "lang_profile": {"type": "string", "default": "auto"},
+                "list_languages": {"type": "boolean", "default": False},
             },
         },
     },
@@ -278,8 +291,19 @@ class OmniSensesServer:
                 max_width=args.get("max_width"),
             )
         if name == "vision_ocr":
+            if bool(args.get("list_languages", False)):
+                return {"ok": True, "languages": list_installed_ocr_languages()}
+            mode = str(args.get("mode", "standard")).strip().lower()
+            img_path = args.get("image_path")
+            lang_prof = str(args.get("lang_profile", "auto"))
+            if img_path and mode == "pdf_front_to_back":
+                return inspect_pdf_front_to_back(str(img_path))
+            if img_path and mode == "all_directions":
+                return inspect_image_all_directions(str(img_path), lang_profile=lang_prof, deep_regions=True)
+            if img_path and mode == "universal":
+                return inspect_any_media(str(img_path), lang_profile=lang_prof)
             return self.sensory.vision_ocr(
-                image_path=args.get("image_path"),
+                image_path=img_path,
                 monitor=int(args.get("monitor", 1)),
                 window_title=args.get("window_title"),
                 region=args.get("region"),

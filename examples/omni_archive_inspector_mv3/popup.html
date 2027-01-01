@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Omni Archive Inspector v5.0</title>
+  <style>
+    body { width: 320px; margin: 0; padding: 14px; background: #0a1020; color: #f0f4ff; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }
+    h1 { font-size: 15px; margin: 0 0 8px; color: #38bdf8; }
+    p { margin: 0 0 10px; color: #cbd5e1; line-height: 1.45; }
+    .links { display: flex; flex-direction: column; gap: 6px; }
+    a, button { display: block; text-align: center; padding: 8px 10px; border-radius: 7px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; text-decoration: none; font-weight: 600; cursor: pointer; }
+    a:hover, button:hover { background: #0284c7; border-color: #38bdf8; }
+    .status { margin-top: 10px; font-size: 11px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <h1>Omni Archive Inspector v5.0</h1>
+  <p>Click any scan on <strong>sonic-master-lore-archive.pages.dev</strong> to zoom Top/Bottom/Left/Right/Center, rotate, read 17-language OCR, and listen aloud.</p>
+  <div class="links">
+    <a href="https://sonic-master-lore-archive.pages.dev/" target="_blank" rel="noopener">Open Live Archive (All 40 Docs)</a>
+    <a href="https://sonic-master-lore-archive.pages.dev/notations.html" target="_blank" rel="noopener">Open 17-Language OCR &amp; Notations Hub</a>
+    <a href="https://sonic-master-lore-archive.pages.dev/watch.html" target="_blank" rel="noopener">Open Watch Hub &amp; Captions</a>
+    <a href="https://www.youtube.com/playlist?list=PLFJl80jWiP7s" target="_blank" rel="noopener">Open Official YouTube Playlist</a>
+  </div>
+  <div class="status" id="live-status">Checking 24/7 Cloud Auto-Publisher...</div>
+  <script src="popup.js"></script>
+</body>
+</html>

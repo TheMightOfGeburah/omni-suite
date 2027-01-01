@@ -736,6 +736,44 @@
       "tags": ["standard", "nvidia", "noca", "cua", "computer-use", "multi-desktop", "sandbox", "five-controls", "apache-2.0"],
       "install": null,
       "security_notes": "Verify SHA-256 checksums, signed manifests, and SPDX SBOMs on release archives; keep provider credentials on the host via *_ref/*_file rather than inside agent sandboxes."
+    },
+    {
+      "id": "composio-connect",
+      "name": "Composio Connect Remote MCP",
+      "category": "mcp-server",
+      "description": "Zero-install remote Streamable HTTP MCP gateway (connect.composio.dev/mcp) bridging 250+ SaaS, productivity, GitHub, Drive, and workflow apps across mobile, tablet, web, laptop, and desktop AI clients.",
+      "homepage": "https://connect.composio.dev/mcp",
+      "package": "composio-connect-mcp",
+      "min_version": "",
+      "tags": ["mcp", "remote", "http", "mobile", "cross-device", "composio", "saas", "oauth", "universal"],
+      "install": {
+        "url": "https://connect.composio.dev/mcp",
+        "transport": "streamable-http",
+        "stdio_bridge": {
+          "command": "npx",
+          "args": ["-y", "mcp-remote", "https://connect.composio.dev/mcp"]
+        },
+        "env": {}
+      },
+      "security_notes": "Uses Composio OAuth consent per connected app; never hardcode API keys or OAuth tokens in client config files."
+    },
+    {
+      "id": "qualien-mcp",
+      "name": "Qualien Composite QE MCP Gateway",
+      "category": "mcp-server",
+      "description": "MIT-licensed composite MCP gateway for SDET/QE workflows aggregating Playwright browser automation, scoped Filesystem access, and a curated catalog of 21 testing/engineering servers behind one connection with read-only-by-default guardrails.",
+      "homepage": "https://github.com/qualienai/qualien-mcp",
+      "repo": "https://github.com/qualienai/qualien-mcp",
+      "license": "MIT",
+      "package": "qualien-mcp",
+      "min_version": "",
+      "tags": ["mcp", "gateway", "qualien", "playwright", "filesystem", "qa", "testing", "sdet", "browser", "cross-client"],
+      "install": {
+        "command": "npx",
+        "args": ["-y", "qualien-mcp"],
+        "env": {}
+      },
+      "security_notes": "Keep default read-only guardrails enabled and scope Filesystem root paths to the active workspace folder."
     }
   ]
 }

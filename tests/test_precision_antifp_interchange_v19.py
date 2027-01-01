@@ -689,7 +689,7 @@ def test_doctor_v19_counts_and_interchange_formats(tmp_path: Path) -> None:
     assert len(report["omni_clis"]) == 31
     assert report["starter_skills_count"] == 49
     assert report["interchange_formats_count"] == 5
-    assert report["catalog_entries_count"] == 46
+    assert report["catalog_entries_count"] == 48
     assert report["hook_clients_count"] == 5
     assert report["lifecycle_hook_events_count"] == 6
     assert report["risk_tiers_count"] == 4
@@ -794,7 +794,7 @@ def test_gui_tab6_v19_smoke_offscreen(
         assert summary["tab_titles"][5] == "6. Skills (48), Catalog, Parity, Auto, Wire & Guard"
         assert summary["starter_skills_count"] == 49
         assert summary["interchange_formats_count"] == 5
-        assert summary["catalog_entries_count"] == 46
+        assert summary["catalog_entries_count"] == 48
         assert summary["harness_tools_count"] == 32
         assert summary["hook_clients_count"] == 5
         assert summary["errors"] == []

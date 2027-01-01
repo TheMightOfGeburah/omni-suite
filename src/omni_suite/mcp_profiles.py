@@ -155,8 +155,13 @@ DEFAULT_DOMAIN_PACKS: Dict[str, Dict[str, Any]] = {
     },
     "web-browser": {
         "label": "Web & Browser",
-        "description": "Playwright, Puppeteer, and Chrome DevTools automation.",
-        "servers": ["playwright", "omni-playwright", "chrome-devtools", "puppeteer", "fetch"],
+        "description": "Playwright, Qualien QE gateway, Puppeteer, and Chrome DevTools automation.",
+        "servers": ["playwright", "omni-playwright", "qualien-mcp", "chrome-devtools", "puppeteer", "fetch"],
+    },
+    "cross-device-remote": {
+        "label": "Cross-Device Remote (Mobile / Web / Desktop)",
+        "description": "Zero-install remote Streamable HTTP MCP connectors (Composio Connect) plus portable QE gateways.",
+        "servers": ["composio-connect", "qualien-mcp", "omni-gateway", "omni-senses"],
     },
     "code-review": {
         "label": "Code Review & Git",

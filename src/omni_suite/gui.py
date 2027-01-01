@@ -1983,12 +1983,12 @@ def _build_control_center_class() -> type:
             skills_layout.addLayout(sk_actions)
             splitter.addWidget(skills_group)
 
-            # 2) Upstream Catalog pane (46 entries)
+            # 2) Upstream Catalog pane (48 entries)
             cat_group = QGroupBox("Upstream Catalog (omni-catalog)")
             cat_layout = QVBoxLayout(cat_group)
             cat_bar = QHBoxLayout()
             self.catalog_search_input = QLineEdit()
-            self.catalog_search_input.setPlaceholderText("Filter 46 entries...")
+            self.catalog_search_input.setPlaceholderText("Filter 48 entries...")
             self.catalog_search_input.returnPressed.connect(self._refresh_catalog)
             cat_bar.addWidget(self.catalog_search_input, 1)
 

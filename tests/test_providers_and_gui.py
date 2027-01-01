@@ -292,7 +292,7 @@ def test_doctor_v12_fields_and_zero_secret_leakage(
     assert report["hook_clients_count"] == 5
     assert report["lifecycle_hook_events_count"] == 6
     assert report["risk_tiers_count"] == 4
-    assert report["catalog_entries_count"] == 46
+    assert report["catalog_entries_count"] == 48
     assert report["acp_agents_count"] == 8
     assert report["automation_engine_ready"] is True
     assert report["surfaces_discovered_count"] == 9
@@ -374,7 +374,7 @@ def test_gui_pyside6_offscreen_smoke_test(
     assert summary["hook_clients_count"] == 5
     assert summary["lifecycle_hook_events_count"] == 6
     assert summary["risk_tiers_count"] == 4
-    assert summary["catalog_entries_count"] == 46
+    assert summary["catalog_entries_count"] == 48
     assert summary["prompt_patterns_count"] == 12
     assert summary["harness_tools_count"] == 32
     assert summary["senses_tools_count"] == 19

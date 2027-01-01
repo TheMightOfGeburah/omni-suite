@@ -376,7 +376,7 @@ def test_peer_bridge_detect_consult_sync_audit_and_stdio_4_tools(
     assert audit["ok"] is True
     assert audit["version"] == "2.12.0"
     assert audit["bundled_skills_count"] == 49
-    assert audit["catalog_entries_count"] == 46
+    assert audit["catalog_entries_count"] == 48
     assert len(audit["native_mcp_servers"]) == 5
     assert dummy_key not in json.dumps(audit)
 
@@ -541,7 +541,7 @@ def test_omni_harness_v18_stdio_32_tools_and_expanded_calls(
         aud_res = _call("omni_harness_audit", {})
         assert aud_res["ok"] is True
         assert aud_res["bundled_skills_count"] == 49
-        assert aud_res["catalog_entries_count"] == 46
+        assert aud_res["catalog_entries_count"] == 48
 
         # 11. omni_mode_model_control
         mmc_status = _call("omni_mode_model_control", {"action": "status"})

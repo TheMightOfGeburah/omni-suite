@@ -326,8 +326,10 @@ def wire_catalog_entry(
         }
 
     install = entry.get("install")
-    if not isinstance(install, dict) or not install.get("command"):
-        return {"ok": False, "error": f"Entry '{entry['id']}' has no stdio install command."}
+    is_remote = isinstance(install, dict) and bool(install.get("url"))
+    is_stdio = isinstance(install, dict) and bool(install.get("command"))
+    if not is_remote and not is_stdio:
+        return {"ok": False, "error": f"Entry '{entry['id']}' has no stdio command or remote MCP URL."}
 
     target_norm = (target or "registry").strip().lower().replace("-", "_")
     if target_norm not in ("registry", "mcp_config"):
@@ -371,11 +373,24 @@ def wire_catalog_entry(
         install.get("env") or {},
     )
 
-    new_spec: Dict[str, Any] = {
-        "command": str(install["command"]),
-        "args": [str(a) for a in (install.get("args") or [])],
-        "env": merged_env,
-    }
+    if is_remote and not is_stdio:
+        new_spec: Dict[str, Any] = {
+            "url": str(install["url"]),
+            "transport": str(install.get("transport") or "streamable-http"),
+        }
+        if install.get("stdio_bridge"):
+            new_spec["stdio_bridge"] = copy.deepcopy(install["stdio_bridge"])
+        if merged_env:
+            new_spec["env"] = merged_env
+    else:
+        new_spec = {
+            "command": str(install["command"]),
+            "args": [str(a) for a in (install.get("args") or [])],
+            "env": merged_env,
+        }
+        if is_remote:
+            new_spec["url"] = str(install["url"])
+            new_spec["transport"] = str(install.get("transport") or "streamable-http")
     if target_norm == "registry":
         new_spec["tags"] = list(entry.get("tags") or [])
         new_spec["description"] = str(entry.get("description") or "")

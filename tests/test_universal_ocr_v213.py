@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from PIL import Image, ImageDraw
+
+import pytest
 
 from omni_suite import catalog, mcp_profiles, senses_mcp, universal_ocr
 
@@ -22,9 +23,17 @@ def test_universal_ocr_lists_languages_and_detects_scripts() -> None:
 
 
 def test_universal_ocr_all_directions_and_mcp_dispatch(tmp_path: Path) -> None:
+    srv = senses_mcp.OmniSensesServer(omni_home=tmp_path)
+    assert len(senses_mcp.TOOL_DEFINITIONS) == 19
+    lang_res = srv.call_tool("vision_ocr", {"list_languages": True})
+    assert lang_res["ok"] is True and "eng" in lang_res["languages"]
+
+    pil_img = pytest.importorskip("PIL.Image")
+    pil_draw = pytest.importorskip("PIL.ImageDraw")
+
     img_path = tmp_path / "sample_proof.png"
-    im = Image.new("RGB", (900, 500), color=(255, 255, 255))
-    draw = ImageDraw.Draw(im)
+    im = pil_img.new("RGB", (900, 500), color=(255, 255, 255))
+    draw = pil_draw.Draw(im)
     draw.text((40, 40), "SONIC MASTER LORE ARCHIVE TOP HEADER", fill=(0, 0, 0))
     draw.text((40, 380), "BOTTOM PROVENANCE CITATION SEGA", fill=(0, 0, 0))
     im.save(img_path)
@@ -35,10 +44,6 @@ def test_universal_ocr_all_directions_and_mcp_dispatch(tmp_path: Path) -> None:
     assert "full" in res["ocr"] and "up_top" in res["ocr"] and "down_bottom" in res["ocr"]
     assert "left_side" in res["ocr"] and "right_side" in res["ocr"] and "center_focus" in res["ocr"]
 
-    srv = senses_mcp.OmniSensesServer(omni_home=tmp_path)
-    assert len(senses_mcp.TOOL_DEFINITIONS) == 19
-    lang_res = srv.call_tool("vision_ocr", {"list_languages": True})
-    assert lang_res["ok"] is True and "eng" in lang_res["languages"]
     uni_res = srv.call_tool("vision_ocr", {"image_path": str(img_path), "mode": "all_directions"})
     assert uni_res["ok"] is True and uni_res["width"] == 900
 
@@ -96,14 +101,21 @@ def test_ocr_quality_scoring_and_vision_llm_escalation_fallback(tmp_path: Path, 
     assert q_high["needs_vision_llm_review"] is False
     assert q_high["review_reasons"] == []
 
-    # Escalation with no API keys returns honest fallback
-    img = tmp_path / "blank.png"
-    Image.new("RGB", (300, 300), color=(15, 15, 15)).save(img)
-    res = universal_ocr.inspect_image_all_directions(img, escalate_vision_llm=True)
-    assert res["ok"] is True
-    assert res["quality"]["needs_vision_llm_review"] is True
-    assert res["vision_llm_escalation"]["escalated"] is False
-    assert res["vision_llm_escalation"]["verified_by"] == "tesseract_baseline_only"
+    # Escalation with no API keys returns honest fallback (no PIL needed for escalate_to_vision_llm)
+    dummy = tmp_path / "dummy.png"
+    dummy.write_bytes(b"\x89PNG\r\n\x1a\n")
+    esc = universal_ocr.escalate_to_vision_llm(dummy)
+    assert esc["escalated"] is False
+    assert esc["verified_by"] == "tesseract_baseline_only"
+
+    if universal_ocr.Image is not None:
+        img = tmp_path / "blank.png"
+        universal_ocr.Image.new("RGB", (300, 300), color=(15, 15, 15)).save(img)
+        res = universal_ocr.inspect_image_all_directions(img, escalate_vision_llm=True)
+        assert res["ok"] is True
+        assert res["quality"]["needs_vision_llm_review"] is True
+        assert res["vision_llm_escalation"]["escalated"] is False
+        assert res["vision_llm_escalation"]["verified_by"] == "tesseract_baseline_only"
 
 
 def test_web_archive_fallback_capture_policies() -> None:

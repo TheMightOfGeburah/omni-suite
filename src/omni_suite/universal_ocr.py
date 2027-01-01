@@ -22,7 +22,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageEnhance, ImageOps
+try:
+    from PIL import Image, ImageEnhance, ImageOps
+except Exception:
+    Image = None  # type: ignore[assignment]
+    ImageEnhance = None  # type: ignore[assignment]
+    ImageOps = None  # type: ignore[assignment]
 
 try:
     import cv2
@@ -427,6 +432,8 @@ def inspect_image_all_directions(
     p = Path(image_path)
     if not p.exists():
         return {"ok": False, "error": f"File not found: {p}"}
+    if Image is None:
+        return {"ok": False, "error": "Pillow (PIL) is not installed; install optional vision extras (pip install pillow)"}
     im = Image.open(p)
     n_frames = getattr(im, "n_frames", 1)
     im_rgb = im.convert("RGB")
